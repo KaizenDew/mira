@@ -195,23 +195,123 @@ def _is_process_running(name: str) -> bool:
     return False
 
 
+def _find_spotify_track_url(query: str) -> str | None:
+    """Şarkı adından doğrudan open.spotify.com/track/<id> linkini bulur."""
+    try:
+        from duckduckgo_search import DDGS
+
+        with DDGS() as ddgs:
+            for item in ddgs.text(f"site:open.spotify.com/track {query}", max_results=5):
+                href = item.get("href", "")
+                m = re.search(r"https?://open\.spotify\.com/(?:intl-[a-z]{2}/)?track/([A-Za-z0-9]{22})", href)
+                if m:
+                    return f"https://open.spotify.com/track/{m.group(1)}"
+    except Exception:
+        pass
+    return None
+
+
+def _click_play_button_uia(window_keyword: str = "Spotify") -> bool:
+    """Windows UIAutomation ile Chrome/Spotify penceresindeki 'Çal' / 'Play' butonuna gerçek tıklama yapar."""
+    if platform.system() != "Windows":
+        return False
+
+    ps_script = r"""
+$kw = $env:MIRA_WIN_KW
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class MiraMouse {
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+    public static void Click(int x, int y) {
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(40);
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(30);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+}
+"@
+
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+$targetWin = $null
+foreach ($w in $wins) {
+    $nm = $w.Current.Name
+    if ($nm -and ($nm.ToLower().Contains($kw.ToLower()) -or $nm.ToLower().Contains("chrome"))) {
+        if ($nm.ToLower().Contains($kw.ToLower())) { $targetWin = $w; break }
+        if (-not $targetWin) { $targetWin = $w }
+    }
+}
+if (-not $targetWin) { Write-Output "NO_WIN"; exit 0 }
+
+$btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+)
+$btns = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+foreach ($b in $btns) {
+    $bn = ($b.Current.Name -as [string])
+    if (-not $bn) { continue }
+    $low = $bn.Trim().ToLower()
+    if ($low -eq "çal" -or $low -eq "play" -or $low -eq "oynat" -or $low.StartsWith("çal ") -or $low.StartsWith("play ")) {
+        $rect = $b.Current.BoundingRectangle
+        if ($rect.Width -gt 20 -and $rect.Height -gt 20 -and $rect.Top -gt 100) {
+            try {
+                $pat = $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $pat.Invoke()
+                Write-Output "INVOKED:$bn"
+                exit 0
+            } catch {
+                $cx = [int]($rect.Left + $rect.Width / 2)
+                $cy = [int]($rect.Top + $rect.Height / 2)
+                [MiraMouse]::Click($cx, $cy)
+                Write-Output "CLICKED:$bn"
+                exit 0
+            }
+        }
+    }
+}
+Write-Output "NO_BTN"
+"""
+    try:
+        env = {**os.environ, "MIRA_WIN_KW": window_keyword}
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+        )
+        out = (res.stdout or "").strip()
+        return out.startswith("INVOKED:") or out.startswith("CLICKED:")
+    except Exception:
+        return False
+
+
 def _play_spotify_web_sync(query: str, browser: str = "chrome") -> dict[str, Any]:
     q = query.strip()
-    url = f"https://open.spotify.com/search/{urllib.parse.quote(q)}" if q else "https://open.spotify.com/"
+    track_url = _find_spotify_track_url(q) if q else None
+    url = track_url or (f"https://open.spotify.com/search/{urllib.parse.quote(q)}" if q else "https://open.spotify.com/")
     opened_with = open_in_browser(url, preferred_browser=browser or "chrome")
+    clicked = False
 
     if platform.system() == "Windows":
-        # Spotify Web Player'ın yüklenmesini bekle, pencereyi öne getir ve oynatmayı tetikle
-        time.sleep(4.5)
+        # Spotify Web Player'ın yüklenmesini bekle, pencereyi öne getir ve Play/Çal butonuna bas
+        time.sleep(5.0)
         focused = focus_window("spotify")
         if not focused.get("ok"):
             focus_window("chrome")
-        time.sleep(0.4)
-        # Spotify Web Player'da Space ve donanım Play/Pause tuşu oynatmayı başlatır
-        _tap_vk(VK_MEDIA_PLAY_PAUSE)
-        if not q:
-            time.sleep(0.3)
-            _tap_vk(SIMPLE_VK["space"])
+        time.sleep(0.5)
+        clicked = _click_play_button_uia("Spotify")
+        if not clicked:
+            _tap_vk(VK_MEDIA_PLAY_PAUSE)
+            if not q:
+                time.sleep(0.3)
+                _tap_vk(SIMPLE_VK["space"])
 
     return {
         "ok": True,
@@ -219,7 +319,13 @@ def _play_spotify_web_sync(query: str, browser: str = "chrome") -> dict[str, Any
         "browser": opened_with,
         "url": url,
         "query": q,
-        "note": "Spotify Web Chrome'da yeni sekmede açıldı ve oynatma sinyali gönderildi.",
+        "direct_track": bool(track_url),
+        "auto_played": clicked,
+        "note": (
+            "Şarkı Chrome'da açıldı ve Çal butonuna basıldı."
+            if clicked
+            else "Şarkı Chrome'da açıldı ve oynatma sinyali gönderildi."
+        ),
     }
 
 
