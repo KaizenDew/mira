@@ -5,6 +5,14 @@ import re
 
 import httpx
 
+ELEVENLABS_VOICES: list[dict[str, str]] = [
+    {"id": "elevenlabs:EXAVITQu4vr4xnSDxMaL", "label": "★ Sarah (ElevenLabs — Ultra Gerçekçi)"},
+    {"id": "elevenlabs:cgSgspJ2msm6clMCkdW9", "label": "★ Jessica (ElevenLabs — Doğal Kadın)"},
+    {"id": "elevenlabs:9BWtsMINqrJLrRacOk9x", "label": "★ Aria (ElevenLabs — Sıcak Kadın)"},
+    {"id": "elevenlabs:CwhRBWXzGAHq8TQ4Fs17", "label": "★ Roger (ElevenLabs — Jarvis Erkek)"},
+    {"id": "elevenlabs:iP95p4xoKVk53GoZ742B", "label": "★ Chris (ElevenLabs — Samimi Erkek)"},
+]
+
 VOICE_PRESETS: list[dict[str, str]] = [
     {"id": "en-US-AvaMultilingualNeural", "label": "Ava — Doğal Kadın (Önerilen)"},
     {"id": "en-US-EmmaMultilingualNeural", "label": "Emma — Samimi Kadın"},
@@ -116,9 +124,10 @@ async def synthesize_speech_mp3(
     if not cleaned:
         return b""
 
-    if elevenlabs_api_key and voice == "elevenlabs":
+    if elevenlabs_api_key and voice.startswith("elevenlabs"):
+        vid = voice.split(":", 1)[1] if ":" in voice else elevenlabs_voice_id
         try:
-            return await _elevenlabs_tts(cleaned, elevenlabs_api_key, elevenlabs_voice_id)
+            return await _elevenlabs_tts(cleaned, elevenlabs_api_key, vid or elevenlabs_voice_id)
         except Exception:
             voice = "en-US-AvaMultilingualNeural"
 

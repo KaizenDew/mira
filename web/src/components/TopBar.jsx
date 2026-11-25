@@ -1,5 +1,5 @@
 import React from "react";
-import { Play, Volume2, VolumeX, Brain, Radio, Trash2, ShieldCheck } from "lucide-react";
+import { Play, Volume2, VolumeX, Brain, Radio, Trash2, ShieldCheck, Settings2 } from "lucide-react";
 
 export default function TopBar({
   assistantName,
@@ -10,6 +10,8 @@ export default function TopBar({
   voices,
   setVoice,
   onTestVoice,
+  onOpenVoiceModal,
+  hasElevenLabs,
   testingVoice,
   speak,
   setSpeak,
@@ -60,6 +62,13 @@ export default function TopBar({
             title="Seçili sesi önizle"
           >
             <Play size={12} />
+          </button>
+          <button
+            className={`btn-icon-sm ${hasElevenLabs ? "active-el" : ""}`}
+            onClick={onOpenVoiceModal}
+            title="Ultra gerçekçi insan sesi (ElevenLabs) ayarları"
+          >
+            <Settings2 size={12} />
           </button>
         </div>
 

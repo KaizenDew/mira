@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Mic, MicOff, Plus, Sparkles, Monitor, ClipboardList, Music, X } from "lucide-react";
+import { Mic, MicOff, Plus, Sparkles, Monitor, ClipboardList, Music, X, SkipBack, Play, SkipForward } from "lucide-react";
 
 const QUICK_ACTIONS = [
+  { name: "Spotify'da Müzik Çal", icon: Music, prompt: "Spotify'da rahatlatıcı lo-fi müzik çal." },
   { name: "Ekranıma Bak", icon: Monitor, prompt: "Ekranıma bak ve ne gördüğünü kısaca özetle." },
   { name: "Panoyu Özetle", icon: ClipboardList, prompt: "Panomdaki metni oku ve kısaca özetle." },
-  { name: "Çalışma Müziği", icon: Music, prompt: "YouTube'da rahatlatıcı çalışma müziği aç." },
 ];
 
 export default function MiraCore({
@@ -16,6 +16,7 @@ export default function MiraCore({
   onToggleMic,
   onRunPrompt,
   onAddRoutine,
+  onMediaAction,
 }) {
   const [showForm, setShowForm] = useState(false);
   const [rName, setRName] = useState("");
@@ -109,6 +110,18 @@ export default function MiraCore({
             ? "Konuşmak için çekirdeğe tıkla veya aşağıdan yaz"
             : "Mikrofon için Edge veya Chrome tarayıcı kullan"}
         </p>
+
+        <div className="media-strip" title="Spotify / YouTube Medya Kontrolü">
+          <button onClick={() => onMediaAction("previous")} title="Önceki parça">
+            <SkipBack size={14} />
+          </button>
+          <button onClick={() => onMediaAction("play_pause")} title="Oynat / Duraklat">
+            <Play size={14} />
+          </button>
+          <button onClick={() => onMediaAction("next")} title="Sonraki parça">
+            <SkipForward size={14} />
+          </button>
+        </div>
       </div>
 
       <div className="section-block">

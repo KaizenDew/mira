@@ -14,8 +14,9 @@ from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
+from mira.tools.media import media_control
 from mira.tools.system import get_system_status
-from mira.voice import VOICE_PRESETS, SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
+from mira.voice import ELEVENLABS_VOICES, VOICE_PRESETS, SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 
@@ -47,6 +48,28 @@ class TTSRequest(BaseModel):
     voice: str | None = None
 
 
+class VoiceSettingsRequest(BaseModel):
+    elevenlabs_api_key: str = ""
+
+
+def _upsert_env_var(key: str, value: str) -> None:
+    env_path = PROJECT_ROOT / ".env"
+    if not env_path.exists():
+        return
+    lines = env_path.read_text(encoding="utf-8").splitlines()
+    updated = False
+    out: list[str] = []
+    for line in lines:
+        if line.strip().startswith(f"{key}=") or line.strip().startswith(f"# {key}="):
+            out.append(f"{key}={value}")
+            updated = True
+        else:
+            out.append(line)
+    if not updated:
+        out.append(f"{key}={value}")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 def create_app(settings: Settings | None = None, brain_override: MiraBrain | None = None) -> FastAPI:
     cfg = settings or load_settings()
     memory = MemoryStore(cfg.db_path)
@@ -73,6 +96,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     app.state.settings = cfg
     app.state.memory = memory
     app.state.brain = brain
+    runtime_el = {"api_key": cfg.elevenlabs_api_key}
 
     assets_dir = WEB_DIST_DIR / "assets"
     if assets_dir.exists():
@@ -93,21 +117,43 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.get("/api/config")
     async def api_config():
-        voices = list(VOICE_PRESETS)
-        if cfg.elevenlabs_api_key:
-            voices.insert(0, {"id": "elevenlabs", "label": "ElevenLabs — Ultra Gerçekçi"})
+        has_el = bool(runtime_el["api_key"])
+        voices = (list(ELEVENLABS_VOICES) + list(VOICE_PRESETS)) if has_el else list(VOICE_PRESETS)
+        default_voice = ELEVENLABS_VOICES[0]["id"] if has_el else cfg.tts_voice
         return {
             "assistant_name": cfg.assistant_name,
             "model": cfg.nvidia_model,
             "vision_model": cfg.nvidia_vision_model,
             "has_api_key": cfg.has_api_key,
+            "has_elevenlabs": has_el,
             "security_mode": cfg.security_mode,
-            "tts_voice": "elevenlabs" if cfg.elevenlabs_api_key else cfg.tts_voice,
+            "tts_voice": default_voice,
             "voices": voices,
             "enable_thinking": cfg.enable_thinking,
             "data_dir": str(cfg.data_dir),
             "default_city": cfg.default_city,
         }
+
+    @app.post("/api/voice-settings")
+    async def api_voice_settings(req: VoiceSettingsRequest):
+        key = req.elevenlabs_api_key.strip()
+        runtime_el["api_key"] = key
+        try:
+            _upsert_env_var("ELEVENLABS_API_KEY", key)
+        except Exception:
+            pass
+        has_el = bool(key)
+        voices = (list(ELEVENLABS_VOICES) + list(VOICE_PRESETS)) if has_el else list(VOICE_PRESETS)
+        return {
+            "ok": True,
+            "has_elevenlabs": has_el,
+            "voices": voices,
+            "default_voice": ELEVENLABS_VOICES[0]["id"] if has_el else cfg.tts_voice,
+        }
+
+    @app.post("/api/media/{action}")
+    async def api_media(action: str):
+        return await asyncio.to_thread(media_control, action)
 
     @app.get("/api/status")
     async def api_status():
@@ -148,7 +194,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             req.text,
             voice=req.voice or cfg.tts_voice,
             rate=cfg.tts_rate,
-            elevenlabs_api_key=cfg.elevenlabs_api_key,
+            elevenlabs_api_key=runtime_el["api_key"],
             elevenlabs_voice_id=cfg.elevenlabs_voice_id,
         )
         if not audio:
@@ -175,7 +221,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                             sentence,
                             voice,
                             cfg.tts_rate,
-                            elevenlabs_api_key=cfg.elevenlabs_api_key,
+                            elevenlabs_api_key=runtime_el["api_key"],
                             elevenlabs_voice_id=cfg.elevenlabs_voice_id,
                         )
                         if audio_b64:

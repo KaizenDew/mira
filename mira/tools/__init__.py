@@ -6,7 +6,7 @@ from typing import Any
 
 from mira.config import Settings
 from mira.memory import MemoryStore
-from mira.tools import files, personal, system, vision, web
+from mira.tools import files, media, personal, system, vision, web
 
 # "safe": otomatik çalışır | "confirm": dengeli modda kullanıcı onayı ister
 TOOL_RISK: dict[str, str] = {
@@ -30,6 +30,10 @@ TOOL_RISK: dict[str, str] = {
     "set_clipboard": "safe",
     "save_routine": "safe",
     "list_routines": "safe",
+    "play_music": "safe",
+    "media_control": "safe",
+    "focus_window": "safe",
+    "send_hotkey": "safe",
     # Riskli / onaylı araçlar
     "close_app": "confirm",
     "power_action": "confirm",
@@ -353,6 +357,58 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "play_music",
+            "description": "Spotify veya YouTube'da şarkı/müzik arayıp doğrudan oynatır. Kullanıcı 'Spotify'da X çal', 'müziği başlat' veya 'YouTube'da X aç' dediğinde open_app yerine BUNU kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Şarkı, sanatçı veya müzik türü (boş bırakılırsa mevcut şarkıyı devam ettirir)"},
+                    "platform": {"type": "string", "enum": ["spotify", "youtube"], "default": "spotify"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "media_control",
+            "description": "Çalan müziği veya videoyu oynatır, duraklatır, sonraki veya önceki şarkıya geçer (Spotify, YouTube, VLC hepsinde çalışır).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["play_pause", "next", "previous", "stop"]},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "focus_window",
+            "description": "Açık bir uygulama penceresini öne getirir (ör: 'Spotify', 'Chrome', 'Visual Studio Code').",
+            "parameters": {
+                "type": "object",
+                "properties": {"title_query": {"type": "string"}},
+                "required": ["title_query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_hotkey",
+            "description": "Aktif pencereye klavye kısayolu gönderir (ör: 'space', 'alt+tab', 'win+d', 'f5', 'f', 'ctrl+t').",
+            "parameters": {
+                "type": "object",
+                "properties": {"keys": {"type": "string"}},
+                "required": ["keys"],
+            },
+        },
+    },
 ]
 
 
@@ -434,6 +490,14 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
             res = {"ok": True, "routine": memory.save_routine(args.get("name", ""), args.get("prompt", ""))}
         elif name == "list_routines":
             res = {"ok": True, "routines": memory.list_routines()}
+        elif name == "play_music":
+            res = await media.play_music(args.get("query", ""), args.get("platform", "spotify"))
+        elif name == "media_control":
+            res = await asyncio.to_thread(media.media_control, args.get("action", "play_pause"))
+        elif name == "focus_window":
+            res = await asyncio.to_thread(media.focus_window, args.get("title_query", ""))
+        elif name == "send_hotkey":
+            res = await asyncio.to_thread(media.send_hotkey, args.get("keys", ""))
         else:
             res = {"ok": False, "error": f"Bilinmeyen araç: {name}"}
     except Exception as exc:

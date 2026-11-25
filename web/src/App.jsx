@@ -30,6 +30,9 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [voice, setVoice] = useState("en-US-AvaMultilingualNeural");
   const [testingVoice, setTestingVoice] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [elKeyInput, setElKeyInput] = useState("");
+  const [savingVoice, setSavingVoice] = useState(false);
   const [speak, setSpeak] = useState(true);
   const [thinking, setThinking] = useState(false);
   const [wakeMode, setWakeMode] = useState(false);
@@ -368,6 +371,29 @@ export default function App() {
     await refreshMemory(false);
   };
 
+  const handleMediaAction = async (action) => {
+    await fetch(`/api/media/${action}`, { method: "POST" });
+  };
+
+  const handleSaveElevenLabs = async (e) => {
+    e.preventDefault();
+    setSavingVoice(true);
+    try {
+      const res = await fetch("/api/voice-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ elevenlabs_api_key: elKeyInput.trim() }),
+      }).then((r) => r.json());
+      if (res.ok) {
+        setConfig((prev) => ({ ...prev, has_elevenlabs: res.has_elevenlabs, voices: res.voices }));
+        setVoice(res.default_voice);
+        setVoiceModalOpen(false);
+      }
+    } finally {
+      setSavingVoice(false);
+    }
+  };
+
   return (
     <div className="app-shell">
       <div className="aurora aurora-1" />
@@ -382,6 +408,8 @@ export default function App() {
         voices={config.voices || DEFAULT_VOICES}
         setVoice={setVoice}
         onTestVoice={handleTestVoice}
+        onOpenVoiceModal={() => setVoiceModalOpen(true)}
+        hasElevenLabs={!!config.has_elevenlabs}
         testingVoice={testingVoice}
         speak={speak}
         setSpeak={setSpeak}
@@ -410,6 +438,7 @@ export default function App() {
           onToggleMic={handleToggleMic}
           onRunPrompt={sendPrompt}
           onAddRoutine={handleAddRoutine}
+          onMediaAction={handleMediaAction}
         />
 
         <ChatPanel
@@ -423,6 +452,39 @@ export default function App() {
 
         <TelemetrySidebar status={status} reminders={reminders} notes={notes} />
       </main>
+
+      {voiceModalOpen && (
+        <div className="modal-backdrop" onClick={() => setVoiceModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Ultra Gerçekçi İnsan Sesi (ElevenLabs)</h3>
+            <p className="modal-desc">
+              Gerçek insandan ayırt edilemeyen Türkçe ses için{" "}
+              <a href="https://elevenlabs.io" target="_blank" rel="noreferrer">
+                elevenlabs.io
+              </a>{" "}
+              üzerinden ücretsiz hesap açıp API anahtarını buraya yapıştırabilirsin (aylık 10.000 karakter ücretsiz).
+              Anahtar sadece yerel <code>.env</code> dosyana kaydedilir.
+            </p>
+            <form onSubmit={handleSaveElevenLabs} className="modal-form">
+              <input
+                type="password"
+                placeholder="sk_... (kaldırmak için boş bırak)"
+                value={elKeyInput}
+                onChange={(e) => setElKeyInput(e.target.value)}
+                autoFocus
+              />
+              <div className="modal-actions">
+                <button type="button" className="btn-ghost" onClick={() => setVoiceModalOpen(false)}>
+                  İptal
+                </button>
+                <button type="submit" className="btn-primary" disabled={savingVoice}>
+                  {savingVoice ? "Kaydediliyor..." : "Kaydet & Aktif Et"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
