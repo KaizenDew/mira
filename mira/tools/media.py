@@ -97,22 +97,31 @@ def _find_browser_exe(preferred: str = "chrome") -> str | None:
 
 
 def open_in_browser(url: str, preferred_browser: str = "") -> str:
-    """URL'yi tercihen Chrome/Edge'de yeni sekme olarak açar, bulunamazsa varsayılan tarayıcıyı kullanır."""
-    if preferred_browser:
-        exe = _find_browser_exe(preferred_browser)
-        if exe:
-            if platform.system() == "Windows":
-                # Windows Shell 'start' ile açmak arka plan sunucusundan bile aktif Chrome'da sekme açar
-                subprocess.Popen(["cmd", "/c", "start", "", exe, "--new-tab", url])
-            else:
-                subprocess.Popen([exe, "--new-tab", url])
-            return preferred_browser
+    """URL'yi tercihen Chrome/Edge'de yeni sekme olarak açar (cmd.exe kullanmadan, ShellExecuteW ile)."""
     if platform.system() == "Windows":
+        shell32 = ctypes.windll.shell32
+        if preferred_browser:
+            exe = _find_browser_exe(preferred_browser)
+            if exe:
+                # ShellExecuteW cmd.exe'den geçmez; '&', '%20', '=' karakterlerini bozmaz ve aktif Chrome'da sekme açar
+                rc = shell32.ShellExecuteW(None, "open", exe, f'--new-tab "{url}"', None, 1)
+                if rc > 32:
+                    return preferred_browser
+                subprocess.Popen([exe, "--new-tab", url])
+                return preferred_browser
+        rc = shell32.ShellExecuteW(None, "open", url, None, None, 1)
+        if rc > 32:
+            return "default_browser"
         try:
             os.startfile(url)  # type: ignore[attr-defined]
             return "default_browser"
         except OSError:
             pass
+    elif preferred_browser:
+        exe = _find_browser_exe(preferred_browser)
+        if exe:
+            subprocess.Popen([exe, "--new-tab", url])
+            return preferred_browser
     webbrowser.open_new_tab(url)
     return "default_browser"
 
@@ -130,36 +139,10 @@ def media_control(action: str) -> dict[str, Any]:
 
 
 def focus_window(title_query: str) -> dict[str, Any]:
-    """Başlığında verilen kelime geçen pencereyi öne getirir."""
-    if platform.system() != "Windows":
-        return {"ok": False, "error": "Pencere odaklama yalnızca Windows'ta destekleniyor."}
-    q = title_query.strip().lower()
-    if not q:
-        return {"ok": False, "error": "Pencere adı boş."}
+    """Başlığında verilen kelime geçen pencereyi öne getirir (64-bit Win32 windows.py üzerinden)."""
+    from mira.tools.windows import manage_window
 
-    user32 = ctypes.windll.user32
-    matched: list[tuple[int, str]] = []
-
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    def enum_cb(hwnd, _lparam):
-        if user32.IsWindowVisible(hwnd):
-            length = user32.GetWindowTextLengthW(hwnd)
-            if length > 0:
-                buf = ctypes.create_unicode_buffer(length + 1)
-                user32.GetWindowTextW(hwnd, buf, length + 1)
-                title = buf.value
-                if q in title.lower():
-                    matched.append((hwnd, title))
-        return True
-
-    user32.EnumWindows(enum_cb, 0)
-    if not matched:
-        return {"ok": False, "error": f"'{title_query}' başlıklı açık pencere bulunamadı."}
-
-    hwnd, title = matched[0]
-    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-    user32.SetForegroundWindow(hwnd)
-    return {"ok": True, "focused": title}
+    return manage_window(title_query, "focus")
 
 
 def send_hotkey(keys: str) -> dict[str, Any]:
@@ -257,7 +240,7 @@ foreach ($b in $btns) {
     $bn = ($b.Current.Name -as [string])
     if (-not $bn) { continue }
     $low = $bn.Trim().ToLower()
-    if ($low -eq "çal" -or $low -eq "play" -or $low -eq "oynat" -or $low.StartsWith("çal ") -or $low.StartsWith("play ")) {
+    if ($low -eq "çal" -or $low -eq "play" -or $low -eq "oynat" -or $low.StartsWith("çal ") -or $low.StartsWith("play ") -or $low.EndsWith(" çal") -or $low.Contains("oynat")) {
         $rect = $b.Current.BoundingRectangle
         if ($rect.Width -gt 20 -and $rect.Height -gt 20 -and $rect.Top -gt 100) {
             try {
