@@ -7,18 +7,29 @@ import TelemetrySidebar from "./components/TelemetrySidebar.jsx";
 let msgSeq = 1;
 const nextId = () => `m_${Date.now()}_${msgSeq++}`;
 
+const DEFAULT_VOICES = [
+  { id: "en-US-AvaMultilingualNeural", label: "Ava — Doğal Kadın (Önerilen)" },
+  { id: "en-US-EmmaMultilingualNeural", label: "Emma — Samimi Kadın" },
+  { id: "en-US-AndrewMultilingualNeural", label: "Andrew — Jarvis Erkek" },
+  { id: "en-US-BrianMultilingualNeural", label: "Brian — Sakin Erkek" },
+  { id: "tr-TR-EmelNeural", label: "Emel — Klasik Türkçe" },
+  { id: "tr-TR-AhmetNeural", label: "Ahmet — Klasik Türkçe" },
+];
+
 export default function App() {
   const [config, setConfig] = useState({
     assistant_name: "Mira",
     model: "nvidia/nemotron-3-ultra-550b-a55b",
     has_api_key: true,
     security_mode: "balanced",
-    tts_voice: "tr-TR-EmelNeural",
+    tts_voice: "en-US-AvaMultilingualNeural",
+    voices: DEFAULT_VOICES,
     enable_thinking: false,
   });
 
   const [connected, setConnected] = useState(false);
-  const [voice, setVoice] = useState("tr-TR-EmelNeural");
+  const [voice, setVoice] = useState("en-US-AvaMultilingualNeural");
+  const [testingVoice, setTestingVoice] = useState(false);
   const [speak, setSpeak] = useState(true);
   const [thinking, setThinking] = useState(false);
   const [wakeMode, setWakeMode] = useState(false);
@@ -44,7 +55,7 @@ export default function App() {
   useEffect(() => { speakRef.current = speak; }, [speak]);
   useEffect(() => { assistantNameRef.current = config.assistant_name || "Mira"; }, [config.assistant_name]);
 
-  // ---- Cümle Bazlı Ses Kuyruğu ----
+  // ---- Doğal Ses Kuyruğu ----
   const playNextAudio = useCallback(() => {
     const next = audioQueueRef.current.shift();
     if (!next) {
@@ -78,6 +89,37 @@ export default function App() {
     setReactor((r) => (r.state === "speaking" ? { state: "idle", label: "HAZIR" } : r));
   }, []);
 
+  // ---- Ses Önizleme ----
+  const handleTestVoice = async () => {
+    setTestingVoice(true);
+    stopSpeech();
+    try {
+      const resp = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: `Merhaba, ben ${assistantNameRef.current}. Yeni sesim nasıl geliyor?`,
+          voice,
+        }),
+      });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        playingAudioRef.current = audio;
+        setReactor({ state: "speaking", label: "SES TESTİ" });
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          playingAudioRef.current = null;
+          setReactor({ state: "idle", label: "HAZIR" });
+        };
+        audio.play().catch(() => {});
+      }
+    } finally {
+      setTestingVoice(false);
+    }
+  };
+
   // ---- API Yenileme ----
   const refreshMemory = useCallback(async (loadHistory = false, nameOverride = null) => {
     try {
@@ -90,7 +132,7 @@ export default function App() {
           setMessages(mem.messages.map((m) => ({ id: nextId(), role: m.role, text: m.content })));
         } else {
           const nm = nameOverride || assistantNameRef.current;
-          setMessages([{ id: nextId(), role: "assistant", text: `Merhaba, ben ${nm}. Nasıl yardımcı olabilirim?` }]);
+          setMessages([{ id: nextId(), role: "assistant", text: `Merhaba, ben ${nm}.`, isWelcome: true }]);
         }
       }
     } catch {}
@@ -111,17 +153,12 @@ export default function App() {
       if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
       stopSpeech();
       activeAssistantIdRef.current = null;
-      setMessages((prev) => [...prev, { id: nextId(), role: "user", text: clean }]);
+      setMessages((prev) => {
+        const base = prev.length === 1 && prev[0].isWelcome ? [] : prev;
+        return [...base, { id: nextId(), role: "user", text: clean }];
+      });
       setReactor({ state: "thinking", label: "DÜŞÜNÜYOR" });
-      ws.send(
-        JSON.stringify({
-          type: "chat",
-          text: clean,
-          thinking,
-          speak,
-          voice,
-        })
-      );
+      ws.send(JSON.stringify({ type: "chat", text: clean, thinking, speak, voice }));
     },
     [stopSpeech, thinking, speak, voice]
   );
@@ -218,8 +255,8 @@ export default function App() {
     (async () => {
       try {
         const cfg = await fetch("/api/config").then((r) => r.json());
-        setConfig(cfg);
-        setVoice(cfg.tts_voice || "tr-TR-EmelNeural");
+        setConfig((prev) => ({ ...prev, ...cfg, voices: cfg.voices || DEFAULT_VOICES }));
+        setVoice(cfg.tts_voice || "en-US-AvaMultilingualNeural");
         setThinking(!!cfg.enable_thinking);
         document.title = `${(cfg.assistant_name || "MIRA").toUpperCase()} — Kişisel AI Asistan`;
         await refreshMemory(true, cfg.assistant_name);
@@ -230,7 +267,7 @@ export default function App() {
     return () => clearInterval(id);
   }, [refreshMemory, refreshStatus]);
 
-  // ---- Tarayıcı Mikrofon & "Hey Mira" ----
+  // ---- Mikrofon & "Hey Mira" ----
   const speechSupported =
     typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
@@ -244,7 +281,10 @@ export default function App() {
 
     rec.onstart = () => {
       setListening(true);
-      setReactor({ state: "listening", label: wakeModeRef.current ? `HEY ${assistantNameRef.current.toUpperCase()}` : "DİNLİYOR" });
+      setReactor({
+        state: "listening",
+        label: wakeModeRef.current ? `HEY ${assistantNameRef.current.toUpperCase()}` : "DİNLİYOR",
+      });
     };
 
     rec.onresult = (event) => {
@@ -265,9 +305,7 @@ export default function App() {
     rec.onend = () => {
       setListening(false);
       if (wakeModeRef.current) {
-        setTimeout(() => {
-          try { rec.start(); } catch {}
-        }, 300);
+        setTimeout(() => { try { rec.start(); } catch {} }, 300);
       } else {
         setReactor((r) => (r.state === "listening" ? { state: "idle", label: "HAZIR" } : r));
       }
@@ -278,12 +316,9 @@ export default function App() {
       setReactor((r) => (r.state === "listening" ? { state: "idle", label: "HAZIR" } : r));
     };
 
-    return () => {
-      try { rec.stop(); } catch {}
-    };
+    return () => { try { rec.stop(); } catch {} };
   }, [speechSupported]);
 
-  // Esc ile sustur
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") stopSpeech(); };
     window.addEventListener("keydown", onKey);
@@ -315,15 +350,13 @@ export default function App() {
   };
 
   const handleApprove = (callId, approved) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.callId === callId ? { ...m, decision: approved } : m))
-    );
+    setMessages((prev) => prev.map((m) => (m.callId === callId ? { ...m, decision: approved } : m)));
     wsRef.current?.send(JSON.stringify({ type: "approval_response", id: callId, approved }));
   };
 
   const handleClear = async () => {
     await fetch("/api/clear", { method: "POST" });
-    setMessages([{ id: nextId(), role: "assistant", text: "Sohbet geçmişi temizlendi." }]);
+    setMessages([{ id: nextId(), role: "assistant", text: `Merhaba, ben ${config.assistant_name}.`, isWelcome: true }]);
   };
 
   const handleAddRoutine = async (name, prompt) => {
@@ -337,7 +370,8 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <div className="bg-grid" />
+      <div className="aurora aurora-1" />
+      <div className="aurora aurora-2" />
 
       <TopBar
         assistantName={config.assistant_name}
@@ -345,13 +379,17 @@ export default function App() {
         model={config.model}
         securityMode={config.security_mode}
         voice={voice}
+        voices={config.voices || DEFAULT_VOICES}
         setVoice={setVoice}
+        onTestVoice={handleTestVoice}
+        testingVoice={testingVoice}
         speak={speak}
         setSpeak={setSpeak}
         thinking={thinking}
         setThinking={setThinking}
         wakeMode={wakeMode}
         onToggleWake={handleToggleWake}
+        isSpeaking={reactor.state === "speaking"}
         onMute={stopSpeech}
         onClear={handleClear}
       />
@@ -374,7 +412,14 @@ export default function App() {
           onAddRoutine={handleAddRoutine}
         />
 
-        <ChatPanel messages={messages} onSend={sendPrompt} onApprove={handleApprove} />
+        <ChatPanel
+          assistantName={config.assistant_name}
+          messages={messages}
+          listening={listening}
+          onSend={sendPrompt}
+          onApprove={handleApprove}
+          onToggleMic={handleToggleMic}
+        />
 
         <TelemetrySidebar status={status} reminders={reminders} notes={notes} />
       </main>

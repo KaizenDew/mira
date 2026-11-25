@@ -1,5 +1,5 @@
 import React from "react";
-import { VolumeX, Trash2 } from "lucide-react";
+import { Play, Volume2, VolumeX, Brain, Radio, Trash2, ShieldCheck } from "lucide-react";
 
 export default function TopBar({
   assistantName,
@@ -7,13 +7,17 @@ export default function TopBar({
   model,
   securityMode,
   voice,
+  voices,
   setVoice,
+  onTestVoice,
+  testingVoice,
   speak,
   setSpeak,
   thinking,
   setThinking,
   wakeMode,
   onToggleWake,
+  isSpeaking,
   onMute,
   onClear,
 }) {
@@ -22,44 +26,77 @@ export default function TopBar({
   return (
     <header className="topbar">
       <div className="brand">
-        <span className={`dot ${connected ? "online" : ""}`} title={connected ? "Bağlı" : "Bağlanıyor..."} />
-        <h1>{(assistantName || "MIRA").toUpperCase()}</h1>
-        <span className="badge">{shortModel}</span>
-        <span className="badge badge-sec">güvenlik: {securityMode || "balanced"}</span>
+        <div className={`brand-orb ${connected ? "online" : ""}`} />
+        <div className="brand-text">
+          <h1>{(assistantName || "MIRA").toUpperCase()}</h1>
+          <span className="brand-sub">
+            <span className={`status-dot ${connected ? "online" : ""}`} />
+            {connected ? "Çevrimiçi" : "Bağlanıyor..."} · {shortModel}
+          </span>
+        </div>
+        <span className="pill-meta" title="Güvenlik politikası">
+          <ShieldCheck size={13} /> {securityMode || "balanced"}
+        </span>
       </div>
 
       <div className="top-controls">
-        <select
-          className="select-voice"
-          value={voice}
-          onChange={(e) => setVoice(e.target.value)}
-          title="Mira'nın Türkçe sesi"
+        <div className="voice-studio">
+          <select
+            className="select-voice"
+            value={voice}
+            onChange={(e) => setVoice(e.target.value)}
+            title="Mira'nın sesi"
+          >
+            {(voices || []).map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          <button
+            className="btn-icon-sm"
+            onClick={onTestVoice}
+            disabled={testingVoice}
+            title="Seçili sesi önizle"
+          >
+            <Play size={12} />
+          </button>
+        </div>
+
+        <button
+          className={`pill-toggle ${speak ? "active" : ""}`}
+          onClick={() => setSpeak((v) => !v)}
+          title="Sesli yanıtı aç/kapat"
         >
-          <option value="tr-TR-EmelNeural">Ses: Emel</option>
-          <option value="tr-TR-AhmetNeural">Ses: Ahmet</option>
-        </select>
+          <Volume2 size={14} /> Sesli
+        </button>
 
-        <label className="toggle" title="Cevapları cümle cümle sesli oku">
-          <input type="checkbox" checked={speak} onChange={(e) => setSpeak(e.target.checked)} />
-          <span>Sesli Yanıt</span>
-        </label>
+        <button
+          className={`pill-toggle ${thinking ? "active amber" : ""}`}
+          onClick={() => setThinking((v) => !v)}
+          title="Derin akıl yürütme modu"
+        >
+          <Brain size={14} /> Düşünme
+        </button>
 
-        <label className="toggle" title="Derin akıl yürütme modu">
-          <input type="checkbox" checked={thinking} onChange={(e) => setThinking(e.target.checked)} />
-          <span>Düşünme</span>
-        </label>
+        <button
+          className={`pill-toggle ${wakeMode ? "active emerald" : ""}`}
+          onClick={() => onToggleWake(!wakeMode)}
+          title={`'Hey ${assistantName || "Mira"}' sürekli dinleme`}
+        >
+          <Radio size={14} /> Hey {assistantName || "Mira"}
+        </button>
 
-        <label className="toggle" title="'Hey Mira' deyince otomatik dinle (Edge/Chrome)">
-          <input type="checkbox" checked={wakeMode} onChange={(e) => onToggleWake(e.target.checked)} />
-          <span>Hey {assistantName || "Mira"}</span>
-        </label>
-
-        <button className="btn-ghost" onClick={onMute} title="Konuşmayı sustur (Esc)">
+        <button
+          className={`btn-ghost ${isSpeaking ? "btn-danger-glow" : ""}`}
+          onClick={onMute}
+          title="Konuşmayı sustur (Esc)"
+        >
           <VolumeX size={14} /> Sustur
         </button>
 
         <button className="btn-ghost" onClick={onClear} title="Sohbet geçmişini temizle">
-          <Trash2 size={14} /> Temizle
+          <Trash2 size={14} />
         </button>
       </div>
     </header>

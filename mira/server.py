@@ -15,7 +15,7 @@ from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
 from mira.tools.system import get_system_status
-from mira.voice import SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
+from mira.voice import VOICE_PRESETS, SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 
@@ -93,13 +93,17 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.get("/api/config")
     async def api_config():
+        voices = list(VOICE_PRESETS)
+        if cfg.elevenlabs_api_key:
+            voices.insert(0, {"id": "elevenlabs", "label": "ElevenLabs — Ultra Gerçekçi"})
         return {
             "assistant_name": cfg.assistant_name,
             "model": cfg.nvidia_model,
             "vision_model": cfg.nvidia_vision_model,
             "has_api_key": cfg.has_api_key,
             "security_mode": cfg.security_mode,
-            "tts_voice": cfg.tts_voice,
+            "tts_voice": "elevenlabs" if cfg.elevenlabs_api_key else cfg.tts_voice,
+            "voices": voices,
             "enable_thinking": cfg.enable_thinking,
             "data_dir": str(cfg.data_dir),
             "default_city": cfg.default_city,
@@ -140,7 +144,13 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.post("/api/tts")
     async def api_tts(req: TTSRequest):
-        audio = await synthesize_speech_mp3(req.text, voice=req.voice or cfg.tts_voice, rate=cfg.tts_rate)
+        audio = await synthesize_speech_mp3(
+            req.text,
+            voice=req.voice or cfg.tts_voice,
+            rate=cfg.tts_rate,
+            elevenlabs_api_key=cfg.elevenlabs_api_key,
+            elevenlabs_voice_id=cfg.elevenlabs_voice_id,
+        )
         if not audio:
             return JSONResponse({"error": "Ses üretilemedi"}, status_code=400)
         return Response(content=audio, media_type="audio/mpeg")
@@ -161,7 +171,13 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     if sentence is None:
                         break
                     try:
-                        audio_b64 = await synthesize_speech_b64(sentence, voice, cfg.tts_rate)
+                        audio_b64 = await synthesize_speech_b64(
+                            sentence,
+                            voice,
+                            cfg.tts_rate,
+                            elevenlabs_api_key=cfg.elevenlabs_api_key,
+                            elevenlabs_voice_id=cfg.elevenlabs_voice_id,
+                        )
                         if audio_b64:
                             await ws.send_json({"type": "audio_chunk", "audio_b64": audio_b64})
                     except Exception:

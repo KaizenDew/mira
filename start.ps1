@@ -3,8 +3,10 @@ $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-if (-not (Test-Path $venvPy)) {
-    Write-Host "[*] İlk çalıştırma algılandı, kurulum başlatılıyor..." -ForegroundColor Cyan
+$uvicornExe = Join-Path $PSScriptRoot ".venv\Scripts\uvicorn.exe"
+$distIndex = Join-Path $PSScriptRoot "web\dist\index.html"
+if (-not (Test-Path $venvPy) -or -not (Test-Path $uvicornExe) -or -not (Test-Path $distIndex)) {
+    Write-Host "[*] Eksik paket veya React derlemesi algılandı, kurulum başlatılıyor..." -ForegroundColor Cyan
     & (Join-Path $PSScriptRoot "setup.ps1")
 }
 

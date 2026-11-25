@@ -3,23 +3,38 @@ from __future__ import annotations
 import base64
 import re
 
+import httpx
+
+VOICE_PRESETS: list[dict[str, str]] = [
+    {"id": "en-US-AvaMultilingualNeural", "label": "Ava — Doğal Kadın (Önerilen)"},
+    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma — Samimi Kadın"},
+    {"id": "en-US-AndrewMultilingualNeural", "label": "Andrew — Jarvis Erkek"},
+    {"id": "en-US-BrianMultilingualNeural", "label": "Brian — Sakin Erkek"},
+    {"id": "tr-TR-EmelNeural", "label": "Emel — Klasik Türkçe"},
+    {"id": "tr-TR-AhmetNeural", "label": "Ahmet — Klasik Türkçe"},
+]
+
 
 def clean_for_speech(text: str) -> str:
-    """Markdown, kod blokları ve URL'leri sesli okuma için temizler."""
+    """Markdown, kod blokları, emojiler ve URL'leri doğal sesli okuma için temizler."""
     s = re.sub(r"```[\s\S]*?```", " Kod bloğu ekranda gösteriliyor. ", text)
+    s = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", s)
     s = re.sub(r"`([^`]+)`", r"\1", s)
-    s = re.sub(r"https?://\S+", "bağlantı", s)
-    s = re.sub(r"[#*_~>|]", " ", s)
+    s = re.sub(r"https?://\S+", "", s)
+    s = re.sub(r"[#*_~>|•▪▸◆►]", " ", s)
+    # Emojileri ve özel sembolleri temizle (sesli okumada duraksama yapmasın)
+    s = re.sub(r"[\U00010000-\U0010ffff]", "", s)
+    s = re.sub(r"\s*[-–—]{2,}\s*", ", ", s)
     s = re.sub(r"\s+", " ", s).strip()
-    return s[:1200]
+    return s[:1500]
 
 
 class SentenceBuffer:
-    """Akış halindeki token'ları cümle sınırlarında bölerek canlı TTS'e besler."""
+    """Akış halindeki token'ları doğal tonlamayı bozmadan cümle bloklarına böler."""
 
     _END_RE = re.compile(r"([.!?…]+(?:\s+|$)|\n+)")
 
-    def __init__(self, min_chars: int = 24) -> None:
+    def __init__(self, min_chars: int = 80) -> None:
         self.min_chars = min_chars
         self._buf = ""
         self._in_code = False
@@ -33,7 +48,9 @@ class SentenceBuffer:
             if fence >= 0:
                 before = self._buf[:fence]
                 if not self._in_code and before.strip():
-                    ready.append(before.strip())
+                    cleaned = clean_for_speech(before)
+                    if cleaned:
+                        ready.append(cleaned)
                 self._buf = self._buf[fence + 3 :]
                 self._in_code = not self._in_code
                 continue
@@ -47,10 +64,12 @@ class SentenceBuffer:
 
             end_idx = match.end()
             candidate = self._buf[:end_idx].strip()
-            if len(candidate) < self.min_chars and "\n" not in match.group(0):
+
+            # Çok kısa parçaları birleştir ki tonlama doğal ve akıcı kalsın
+            while len(candidate) < self.min_chars:
                 next_match = self._END_RE.search(self._buf, end_idx)
                 if not next_match:
-                    break
+                    return ready
                 end_idx = next_match.end()
                 candidate = self._buf[:end_idx].strip()
 
@@ -71,11 +90,37 @@ class SentenceBuffer:
         return cleaned
 
 
-async def synthesize_speech_mp3(text: str, voice: str = "tr-TR-EmelNeural", rate: str = "+5%") -> bytes:
-    """Edge-TTS ile Türkçe doğal ses üretir (ücretsiz, API anahtarı gerektirmez)."""
+async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> bytes:
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+    headers = {"xi-api-key": api_key, "Content-Type": "application/json", "Accept": "audio/mpeg"}
+    payload = {
+        "text": text,
+        "model_id": "eleven_flash_v2_5",
+        "voice_settings": {"stability": 0.48, "similarity_boost": 0.78, "style": 0.25},
+    }
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
+        return resp.content
+
+
+async def synthesize_speech_mp3(
+    text: str,
+    voice: str = "en-US-AvaMultilingualNeural",
+    rate: str = "+0%",
+    elevenlabs_api_key: str = "",
+    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
+) -> bytes:
+    """Doğal Türkçe ses üretir. ElevenLabs anahtarı varsa onu, yoksa Edge Multilingual Neural kullanır."""
     cleaned = clean_for_speech(text)
     if not cleaned:
         return b""
+
+    if elevenlabs_api_key and voice == "elevenlabs":
+        try:
+            return await _elevenlabs_tts(cleaned, elevenlabs_api_key, elevenlabs_voice_id)
+        except Exception:
+            voice = "en-US-AvaMultilingualNeural"
 
     import edge_tts
 
@@ -87,6 +132,18 @@ async def synthesize_speech_mp3(text: str, voice: str = "tr-TR-EmelNeural", rate
     return b"".join(chunks)
 
 
-async def synthesize_speech_b64(text: str, voice: str = "tr-TR-EmelNeural", rate: str = "+5%") -> str:
-    audio = await synthesize_speech_mp3(text, voice=voice, rate=rate)
+async def synthesize_speech_b64(
+    text: str,
+    voice: str = "en-US-AvaMultilingualNeural",
+    rate: str = "+0%",
+    elevenlabs_api_key: str = "",
+    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
+) -> str:
+    audio = await synthesize_speech_mp3(
+        text,
+        voice=voice,
+        rate=rate,
+        elevenlabs_api_key=elevenlabs_api_key,
+        elevenlabs_voice_id=elevenlabs_voice_id,
+    )
     return base64.b64encode(audio).decode("ascii") if audio else ""

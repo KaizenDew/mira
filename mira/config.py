@@ -25,6 +25,8 @@ class Settings:
     enable_thinking: bool
     tts_voice: str
     tts_rate: str
+    elevenlabs_api_key: str
+    elevenlabs_voice_id: str
     host: str
     port: int
     data_dir: Path
@@ -58,8 +60,10 @@ def load_settings() -> Settings:
         nvidia_model=os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b").strip(),
         nvidia_vision_model=os.getenv("NVIDIA_VISION_MODEL", "meta/llama-3.2-11b-vision-instruct").strip(),
         enable_thinking=_as_bool(os.getenv("ENABLE_THINKING"), False),
-        tts_voice=os.getenv("TTS_VOICE", "tr-TR-EmelNeural").strip(),
-        tts_rate=os.getenv("TTS_RATE", "+5%").strip(),
+        tts_voice=os.getenv("TTS_VOICE", "en-US-AvaMultilingualNeural").strip(),
+        tts_rate=os.getenv("TTS_RATE", "+0%").strip(),
+        elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", "").strip(),
+        elevenlabs_voice_id=os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip(),
         host=os.getenv("HOST", "127.0.0.1").strip(),
         port=int(os.getenv("PORT", "8765")),
         data_dir=data_dir,
