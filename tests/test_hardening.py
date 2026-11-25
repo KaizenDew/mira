@@ -55,6 +55,8 @@ def test_execute_tool_unknown_and_log_redaction(tmp_path: Path):
         ("Bilgisayarım düzgün çalışıyor mu?", False),
         ("Bugün hava kesinlikle güzel", False),  # "kesin" içindeki "ses" yok, "ses" ortadan eşleşmemeli
         ("İSTANBUL'DA HAVA NASIL", False),
+        ("Bilgisayarımın durumu nasıl?", True),  # anlık veri: araç çağrılmalı
+        ("Ağaç nasıl büyür?", False),
     ],
 )
 def test_expects_action(text: str, expected: bool):
@@ -65,6 +67,7 @@ def test_claims_action():
     assert claims_action("Tamam, Chrome'da açtım.")
     assert claims_action("ŞARKI OYNATILIYOR")
     assert not claims_action("Bunu yapamam ama başka bir yol önerebilirim.")
+    assert claims_action("Sistem durumu: CPU %11, RAM %24")  # araçsız sayı = uydurma
 
 
 def test_parse_tool_args():
@@ -152,3 +155,17 @@ def test_vision_candidates_skip_dead_models(tmp_path: Path, monkeypatch):
     assert cfg.nvidia_vision_model not in vision.vision_candidates(cfg)
     vision._working_model["name"] = "qwen/qwen2.5-vl-72b-instruct"
     assert vision.vision_candidates(cfg)[0] == "qwen/qwen2.5-vl-72b-instruct"
+
+
+# ---- Spotify pencere yardımcıları (regresyon: list_windows sözlük döndürür, liste değil) ----
+def test_spotify_window_helpers_use_raw_window_list(monkeypatch):
+    from mira.tools import spotify, windows
+
+    fake = [{"hwnd": 0, "title": "Spotify Premium", "process": "Spotify.exe", "pid": 1, "state": "normal", "bounds": {}}]
+    monkeypatch.setattr(windows, "_enumerate_windows", lambda: fake)
+    monkeypatch.setattr(spotify.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(spotify, "_is_spotify_running", lambda: True)
+
+    assert spotify._ensure_spotify_desktop_open(0.1) == (True, False)
+    # hwnd 0 için GetWindowRect başarısız olur; önemli olan çökmeden None dönmesi
+    assert spotify._get_window_rect_for_target("spotify", "Spotify") is None

@@ -139,10 +139,10 @@ def _ensure_spotify_desktop_open(wait_timeout: float = 12.0) -> tuple[bool, bool
     if platform.system() != "Windows":
         return False, False
 
-    from mira.tools.windows import list_windows, manage_window
+    from mira.tools.windows import _enumerate_windows, manage_window
 
     def _has_spotify_window() -> bool:
-        for w in list_windows():
+        for w in _enumerate_windows():
             proc = (w.get("process") or "").lower()
             title = (w.get("title") or "").lower()
             if proc.startswith("spotify") or "spotify" in title:
@@ -796,9 +796,9 @@ def _get_window_rect_for_target(process_prefix: str, title_keyword: str = "") ->
     """Hedef uygulama penceresinin (left, top, right, bottom) ekran koordinatlarını döner."""
     if platform.system() != "Windows":
         return None
-    from mira.tools.windows import list_windows
+    from mira.tools.windows import _enumerate_windows
 
-    wins = list_windows()
+    wins = _enumerate_windows()
     pref = process_prefix.lower()
     kw = title_keyword.lower()
 

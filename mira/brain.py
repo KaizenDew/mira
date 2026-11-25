@@ -60,10 +60,14 @@ class _ThinkSplitter:
 _ACTION_HINTS = (
     "aç", "oynat", "çal", "başlat", "arat", "google", "chrome", "spotify", "youtube",
     "yan yana", "böl", "küçült", "kapat", "temizle", "yedekle", "hatırlat", "ses", "parlaklık",
+    # Anlık veri istekleri: cevap mutlaka araçtan gelmeli, geçmiş mesajdan kopyalanmamalı
+    "durum", "tara", "cpu", "ram", "bellek", "pil", "disk", "ağ bağlantı", "ağ bilgi", "internet", "wifi", "ne çalıyor", "ekranım",
 )
 _CLAIM_HINTS = (
     "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
-    "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı",
+    "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı", "tamamlandı",
+    # Araç çağırmadan sistem sayısı söylemek = uydurma
+    "cpu", "ram", "pil %", "disk %",
 )
 # "aç"/"çal" ön ekleri bilgi isteklerini ("açıkla", "çalışıyor mu") yakalamasın
 _ACTION_EXCLUDE = ("açıkla", "açıklama", "çalış")
@@ -141,7 +145,11 @@ class MiraBrain:
             "- Şarkı/müzik çalmak veya Spotify'ı kontrol etmek için open_app yerine mutlaka `spotify_play` (varsayılan mode='desktop' ile Spotify masaüstü uygulamasını kapalıysa kendisi açıp çalar; yalnızca kullanıcı Chrome/Web derse mode='web', browser='chrome' kullan), `spotify_now_playing`, `spotify_control`, `spotify_queue` veya YouTube için `play_music(platform='youtube')` aracını çağır.\n"
             "- Kullanıcı 'Chrome'da arat', 'Google'da arat', 'tarayıcıda aç' dediğinde web_search yerine MUTLAKA `open_url(target=..., platform='browser')` çağır! `web_search` tarayıcı sekmesi açmaz, sadece arka planda bilgi okur.\n"
             "- Bilgisayar kontrolü, çalışma profilleri (save_profile/launch_profile), pencere düzenleme ve ekran bölme (list_windows/manage_window/split_screen/minimize_all_windows), uygulama bazlı ses (set_app_volume), ağ/sistem bilgisi, dosya/hash/temizlik/yedekleme, pano yardımcısı, Ghost Type R ile odaktaki pencereye yazma (ghost_type_r) ve sistem tanı/onarım (diagnose_system/system_repair) gerektiğinde mutlaka ilgili aracı çağır.\n"
+            "- Anlık bilgiler (CPU/RAM/disk/pil, ağ, açık pencereler, çalan şarkı, ekran, dosyalar) her an değişir: "
+            "bunları sorulduğunda HER SEFERİNDE ilgili aracı çağır, önceki mesajlardaki sayıları ASLA tekrar kullanma.\n"
             "- Kullanıcı kendisiyle ilgili kalıcı bir bilgi paylaştığında (ad, şehir, tercih vb.) save_memory aracını çağır.\n"
+            "- Bir araç `\"ok\": false` dönerse işi YAPMADIN demektir: 'açtım/çalıyor' deme, ne olmadığını kısaca söyle ve "
+            "mümkünse başka bir yol dene (ör. spotify_play masaüstünde başarısızsa mode='web').\n"
             "- Kullanıcı bir riskli işlemi reddederse bunu saygıyla kabul et."
             f"{fact_block}"
         )

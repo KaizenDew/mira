@@ -9,6 +9,8 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import psutil
@@ -71,7 +73,49 @@ WINDOWS_APP_MAP: dict[str, list[str]] = {
 TR_WEEKDAYS = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 
 
+# ---- Pahalı ölçümler için önbellek ----
+# HUD her 4 sn'de bir durum ister (her açık sekme ayrı ayrı). Süreç taraması Windows'ta
+# ~3 sn sürdüğü için önbelleksiz hali sunucuyu sürekli meşgul ediyordu.
+_cache: dict[str, tuple[float, Any]] = {}
+_cache_locks: dict[str, threading.Lock] = {}
+_cache_guard = threading.Lock()
+
+
+def _cached(key: str, ttl: float, fn: Any) -> Any:
+    """Aynı anda gelen istekler hesabı tekrarlamaz: biri hesaplar, diğerleri onu bekler."""
+    with _cache_guard:
+        lock = _cache_locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = _cache.get(key)
+        now = time.monotonic()
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+        val = fn()
+        _cache[key] = (time.monotonic(), val)
+        return val
+
+
+def _top_processes(limit: int = 5) -> list[dict[str, Any]]:
+    procs: list[dict[str, Any]] = []
+    for p in psutil.process_iter(["name", "memory_percent"]):
+        try:
+            info = p.info
+            if info["name"] and (info["memory_percent"] or 0) > 0.5:
+                procs.append({"name": info["name"], "ram_pct": round(info["memory_percent"], 1)})
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    procs.sort(key=lambda x: x["ram_pct"], reverse=True)
+    return procs[:limit]
+
+
+psutil.cpu_percent(interval=None)  # ilk ölçümü hazırla; sonraki çağrılar beklemeden döner
+
+
 def _get_wifi_ssid() -> str | None:
+    return _cached("wifi_ssid", 30.0, _read_wifi_ssid)
+
+
+def _read_wifi_ssid() -> str | None:
     if platform.system() != "Windows":
         return None
     try:
@@ -138,22 +182,17 @@ def get_network_info() -> dict[str, Any]:
 
 
 def get_system_status() -> dict[str, Any]:
-    cpu = psutil.cpu_percent(interval=0.2)
+    return _cached("system_status", 2.5, _read_system_status)
+
+
+def _read_system_status() -> dict[str, Any]:
+    cpu = psutil.cpu_percent(interval=None)
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage(os.path.abspath(os.sep))
     battery = psutil.sensors_battery()
     now = datetime.now()
     uptime_hours = round((now.timestamp() - psutil.boot_time()) / 3600.0, 1)
-
-    procs: list[dict[str, Any]] = []
-    for p in psutil.process_iter(["name", "memory_percent"]):
-        try:
-            info = p.info
-            if info["name"] and (info["memory_percent"] or 0) > 0.5:
-                procs.append({"name": info["name"], "ram_pct": round(info["memory_percent"], 1)})
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    procs.sort(key=lambda x: x["ram_pct"], reverse=True)
+    procs = _cached("top_processes", 15.0, _top_processes)
 
     net = get_network_info()
 
@@ -178,7 +217,7 @@ def get_system_status() -> dict[str, Any]:
             "sent_mb": net["sent_mb"],
             "recv_mb": net["recv_mb"],
         },
-        "top_processes": procs[:5],
+        "top_processes": procs,
     }
 
 
