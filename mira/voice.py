@@ -6,7 +6,7 @@ import re
 import httpx
 
 ELEVENLABS_VOICES: list[dict[str, str]] = [
-    {"id": "elevenlabs:EXAVITQu4vr4xnSDxMaL", "label": "★ Sarah (ElevenLabs — Ultra Gerçekçi)"},
+    {"id": "elevenlabs:EXAVITQu4vr4xnSDxMaL", "label": "★ Sarah (ElevenLabs — Gerçekçi Türkçe)"},
     {"id": "elevenlabs:cgSgspJ2msm6clMCkdW9", "label": "★ Jessica (ElevenLabs — Doğal Kadın)"},
     {"id": "elevenlabs:9BWtsMINqrJLrRacOk9x", "label": "★ Aria (ElevenLabs — Sıcak Kadın)"},
     {"id": "elevenlabs:CwhRBWXzGAHq8TQ4Fs17", "label": "★ Roger (ElevenLabs — Jarvis Erkek)"},
@@ -14,25 +14,45 @@ ELEVENLABS_VOICES: list[dict[str, str]] = [
 ]
 
 VOICE_PRESETS: list[dict[str, str]] = [
-    {"id": "en-US-AvaMultilingualNeural", "label": "Ava — Doğal Kadın (Önerilen)"},
-    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma — Samimi Kadın"},
-    {"id": "en-US-AndrewMultilingualNeural", "label": "Andrew — Jarvis Erkek"},
-    {"id": "en-US-BrianMultilingualNeural", "label": "Brian — Sakin Erkek"},
-    {"id": "tr-TR-EmelNeural", "label": "Emel — Klasik Türkçe"},
-    {"id": "tr-TR-AhmetNeural", "label": "Ahmet — Klasik Türkçe"},
+    {"id": "tr-TR-EmelNeural", "label": "Emel — Anadil Türkçe (Önerilen)"},
+    {"id": "tr-TR-AhmetNeural", "label": "Ahmet — Anadil Türkçe Erkek"},
+    {"id": "en-US-AvaMultilingualNeural", "label": "Ava — Çok Dilli Kadın"},
+    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma — Çok Dilli Samimi"},
+    {"id": "en-US-AndrewMultilingualNeural", "label": "Andrew — Çok Dilli Erkek"},
+]
+
+# Türkçe seste yabancı kelimelerin ve büyük harflerin doğal okunması için düzeltmeler
+_TR_PRONUNCIATION: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bMIRA\b"), "Mira"),
+    (re.compile(r"\bMİRA\b"), "Mira"),
+    (re.compile(r"\bSpotify\b", re.I), "Sıpotifay"),
+    (re.compile(r"\bYouTube\b", re.I), "Yutub"),
+    (re.compile(r"\bVS\s*Code\b", re.I), "Vi Es Kod"),
+    (re.compile(r"\bWi-?Fi\b", re.I), "vayfay"),
+    (re.compile(r"\bCPU\b"), "işlemci"),
+    (re.compile(r"\bRAM\b"), "rem"),
+    (re.compile(r"\bPDF\b"), "pi di ef"),
+    (re.compile(r"\bPowerShell\b", re.I), "Pavırşel"),
+    (re.compile(r"\bChrome\b", re.I), "Krom"),
+    (re.compile(r"\bDiscord\b", re.I), "Diskord"),
+    (re.compile(r"\bWhatsApp\b", re.I), "Vatsap"),
+    (re.compile(r"\bAI\b"), "yapay zekâ"),
+    (re.compile(r"%(\d+)"), r"yüzde \1"),
 ]
 
 
-def clean_for_speech(text: str) -> str:
-    """Markdown, kod blokları, emojiler ve URL'leri doğal sesli okuma için temizler."""
+def clean_for_speech(text: str, turkish_phonetics: bool = True) -> str:
+    """Markdown, kod blokları, emojiler ve yabancı kelimeleri doğal Türkçe okuma için temizler."""
     s = re.sub(r"```[\s\S]*?```", " Kod bloğu ekranda gösteriliyor. ", text)
     s = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", s)
     s = re.sub(r"`([^`]+)`", r"\1", s)
     s = re.sub(r"https?://\S+", "", s)
     s = re.sub(r"[#*_~>|•▪▸◆►]", " ", s)
-    # Emojileri ve özel sembolleri temizle (sesli okumada duraksama yapmasın)
     s = re.sub(r"[\U00010000-\U0010ffff]", "", s)
     s = re.sub(r"\s*[-–—]{2,}\s*", ", ", s)
+    if turkish_phonetics:
+        for pat, repl in _TR_PRONUNCIATION:
+            s = pat.sub(repl, s)
     s = re.sub(r"\s+", " ", s).strip()
     return s[:1500]
 
@@ -73,7 +93,6 @@ class SentenceBuffer:
             end_idx = match.end()
             candidate = self._buf[:end_idx].strip()
 
-            # Çok kısa parçaları birleştir ki tonlama doğal ve akıcı kalsın
             while len(candidate) < self.min_chars:
                 next_match = self._END_RE.search(self._buf, end_idx)
                 if not next_match:
@@ -104,7 +123,8 @@ async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> bytes:
     payload = {
         "text": text,
         "model_id": "eleven_flash_v2_5",
-        "voice_settings": {"stability": 0.48, "similarity_boost": 0.78, "style": 0.25},
+        "language_code": "tr",
+        "voice_settings": {"stability": 0.45, "similarity_boost": 0.80, "style": 0.30},
     }
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
@@ -114,13 +134,15 @@ async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> bytes:
 
 async def synthesize_speech_mp3(
     text: str,
-    voice: str = "en-US-AvaMultilingualNeural",
-    rate: str = "+0%",
+    voice: str = "tr-TR-EmelNeural",
+    rate: str = "-2%",
+    pitch: str = "-2Hz",
     elevenlabs_api_key: str = "",
     elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
 ) -> bytes:
-    """Doğal Türkçe ses üretir. ElevenLabs anahtarı varsa onu, yoksa Edge Multilingual Neural kullanır."""
-    cleaned = clean_for_speech(text)
+    """Doğal Türkçe ses üretir. ElevenLabs anahtarı varsa saf Türkçe (language_code='tr'), yoksa Edge Neural kullanır."""
+    is_native_tr = voice.startswith("tr-TR")
+    cleaned = clean_for_speech(text, turkish_phonetics=is_native_tr)
     if not cleaned:
         return b""
 
@@ -129,11 +151,14 @@ async def synthesize_speech_mp3(
         try:
             return await _elevenlabs_tts(cleaned, elevenlabs_api_key, vid or elevenlabs_voice_id)
         except Exception:
-            voice = "en-US-AvaMultilingualNeural"
+            voice = "tr-TR-EmelNeural"
 
     import edge_tts
 
-    communicate = edge_tts.Communicate(cleaned, voice=voice, rate=rate)
+    # Anadil Türkçe seslerde hafif sıcak ton (-2Hz, -2%) metalik hissi azaltır
+    effective_rate = rate if is_native_tr else "+0%"
+    effective_pitch = pitch if is_native_tr else "+0Hz"
+    communicate = edge_tts.Communicate(cleaned, voice=voice, rate=effective_rate, pitch=effective_pitch)
     chunks: list[bytes] = []
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
@@ -143,8 +168,9 @@ async def synthesize_speech_mp3(
 
 async def synthesize_speech_b64(
     text: str,
-    voice: str = "en-US-AvaMultilingualNeural",
-    rate: str = "+0%",
+    voice: str = "tr-TR-EmelNeural",
+    rate: str = "-2%",
+    pitch: str = "-2Hz",
     elevenlabs_api_key: str = "",
     elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
 ) -> str:
@@ -152,6 +178,7 @@ async def synthesize_speech_b64(
         text,
         voice=voice,
         rate=rate,
+        pitch=pitch,
         elevenlabs_api_key=elevenlabs_api_key,
         elevenlabs_voice_id=elevenlabs_voice_id,
     )

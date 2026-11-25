@@ -8,12 +8,11 @@ let msgSeq = 1;
 const nextId = () => `m_${Date.now()}_${msgSeq++}`;
 
 const DEFAULT_VOICES = [
-  { id: "en-US-AvaMultilingualNeural", label: "Ava — Doğal Kadın (Önerilen)" },
-  { id: "en-US-EmmaMultilingualNeural", label: "Emma — Samimi Kadın" },
-  { id: "en-US-AndrewMultilingualNeural", label: "Andrew — Jarvis Erkek" },
-  { id: "en-US-BrianMultilingualNeural", label: "Brian — Sakin Erkek" },
-  { id: "tr-TR-EmelNeural", label: "Emel — Klasik Türkçe" },
-  { id: "tr-TR-AhmetNeural", label: "Ahmet — Klasik Türkçe" },
+  { id: "tr-TR-EmelNeural", label: "Emel — Anadil Türkçe (Önerilen)" },
+  { id: "tr-TR-AhmetNeural", label: "Ahmet — Anadil Türkçe Erkek" },
+  { id: "en-US-AvaMultilingualNeural", label: "Ava — Çok Dilli Kadın" },
+  { id: "en-US-EmmaMultilingualNeural", label: "Emma — Çok Dilli Samimi" },
+  { id: "en-US-AndrewMultilingualNeural", label: "Andrew — Çok Dilli Erkek" },
 ];
 
 export default function App() {
@@ -22,13 +21,13 @@ export default function App() {
     model: "nvidia/nemotron-3-ultra-550b-a55b",
     has_api_key: true,
     security_mode: "balanced",
-    tts_voice: "en-US-AvaMultilingualNeural",
+    tts_voice: "tr-TR-EmelNeural",
     voices: DEFAULT_VOICES,
     enable_thinking: false,
   });
 
   const [connected, setConnected] = useState(false);
-  const [voice, setVoice] = useState("en-US-AvaMultilingualNeural");
+  const [voice, setVoice] = useState("tr-TR-EmelNeural");
   const [testingVoice, setTestingVoice] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [elKeyInput, setElKeyInput] = useState("");
