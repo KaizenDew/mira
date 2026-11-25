@@ -40,22 +40,64 @@ async def analyze_screen(question: str, settings: Settings) -> dict[str, Any]:
     client = AsyncOpenAI(base_url=settings.nvidia_base_url, api_key=settings.nvidia_api_key)
     prompt = question.strip() or "Ekranda ne görüyorsun? Önemli noktaları Türkçe ve kısa özetle."
 
-    try:
-        resp = await client.chat.completions.create(
-            model=settings.nvidia_vision_model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": f"Türkçe yanıt ver. Kullanıcının sorusu: {prompt}"},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                    ],
-                }
-            ],
-            max_tokens=700,
-            temperature=0.3,
-        )
-        answer = (resp.choices[0].message.content or "").strip()
-        return {"ok": True, "vision_model": settings.nvidia_vision_model, "analysis": answer}
-    except Exception as exc:
-        return {"ok": False, "error": f"Görsel model hatası ({settings.nvidia_vision_model}): {exc}"}
+    # 1. Gemini API anahtarı varsa hızlı ve yüksek kaliteli Gemini 2.5 Flash görsel analizini dene
+    if settings.gemini_api_key:
+        try:
+            import httpx
+
+            g_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={settings.gemini_api_key}"
+            g_payload = {
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": f"Türkçe ve kısa yanıt ver. Kullanıcının sorusu: {prompt}"},
+                            {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                        ]
+                    }
+                ]
+            }
+            async with httpx.AsyncClient(timeout=20.0) as hclient:
+                gresp = await hclient.post(g_url, json=g_payload)
+                if gresp.status_code == 200:
+                    gdata = gresp.json()
+                    answer = (gdata["candidates"][0]["content"]["parts"][0].get("text") or "").strip()
+                    if answer:
+                        return {"ok": True, "vision_model": "gemini-2.5-flash", "analysis": answer}
+        except Exception:
+            pass
+
+    # 2. NVIDIA NIM aktif görsel model listesi (410/404 durumunda otomatik sıradakine geçer)
+    candidates = []
+    for m in (
+        "meta/llama-4-maverick-17b-128e-instruct",
+        "nvidia/nemotron-nano-12b-v2-vl",
+        "qwen/qwen2.5-vl-72b-instruct",
+        settings.nvidia_vision_model,
+    ):
+        if m and m not in candidates:
+            candidates.append(m)
+
+    last_err = ""
+    for model_name in candidates:
+        try:
+            resp = await client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": f"Türkçe yanıt ver. Kullanıcının sorusu: {prompt}"},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                        ],
+                    }
+                ],
+                max_tokens=700,
+                temperature=0.3,
+            )
+            answer = (resp.choices[0].message.content or "").strip()
+            return {"ok": True, "vision_model": model_name, "analysis": answer}
+        except Exception as exc:
+            last_err = f"{model_name}: {exc}"
+            continue
+
+    return {"ok": False, "error": f"Görsel model hatası: {last_err}"}
