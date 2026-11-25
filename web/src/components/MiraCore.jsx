@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Plus, Sparkles, Monitor, ClipboardList, Music, X, SkipBack, Play, SkipForward } from "lucide-react";
+import { Mic, MicOff, Plus, Sparkles, Monitor, ClipboardList, Music, X, SkipBack, Play, SkipForward, Layers } from "lucide-react";
 
 const QUICK_ACTIONS = [
   { name: "Chrome'da Spotify Aç", icon: Music, prompt: "Chrome'dan Spotify aç ve oynat." },
@@ -13,10 +13,12 @@ export default function MiraCore({
   listening,
   speechSupported,
   routines,
+  profiles,
   analyserRef,
   onToggleMic,
   onRunPrompt,
   onAddRoutine,
+  onLaunchProfile,
   onMediaAction,
 }) {
   const [showForm, setShowForm] = useState(false);
@@ -232,6 +234,25 @@ export default function MiraCore({
             >
               <span className="action-dot" />
               <span>{r.name}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="section-head" style={{ marginTop: 14 }}>
+          <h2>
+            <Layers size={13} /> Çalışma Profilleri
+          </h2>
+        </div>
+        <div className="action-list">
+          {(profiles || []).map((p) => (
+            <button
+              key={`p-${p.name}`}
+              className="action-item"
+              title={`${p.description || p.name} (${(p.apps || []).join(", ")})`}
+              onClick={() => onLaunchProfile && onLaunchProfile(p.name)}
+            >
+              <Layers size={13} className="action-ico" />
+              <span>{p.name}</span>
             </button>
           ))}
         </div>

@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import os
+from pathlib import Path
 import platform
+import re
 import shutil
+import socket
 import subprocess
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psutil
+
+if TYPE_CHECKING:
+    from mira.memory import MemoryStore
 
 # Yaygın uygulama takma adları (sabit kullanıcı yolu içermez, tüm Windows cihazlarda çalışır)
 WINDOWS_APP_MAP: dict[str, list[str]] = {
     "chrome": ["chrome"],
     "google chrome": ["chrome"],
     "edge": ["msedge"],
-    "tarayıcı": ["msedge"],
+    "microsoft edge": ["msedge"],
+    "tarayıcı": ["chrome", "msedge"],
+    "firefox": ["firefox"],
+    "brave": ["brave"],
+    "opera": ["opera"],
     "notepad": ["notepad"],
     "not defteri": ["notepad"],
     "calc": ["calc"],
@@ -22,24 +33,108 @@ WINDOWS_APP_MAP: dict[str, list[str]] = {
     "explorer": ["explorer"],
     "dosya gezgini": ["explorer"],
     "paint": ["mspaint"],
+    "snipping tool": ["ms-screenclip:"],
+    "ekran alıntısı": ["ms-screenclip:"],
     "cmd": ["cmd"],
+    "komut istemi": ["cmd"],
     "terminal": ["wt", "powershell"],
+    "windows terminal": ["wt"],
     "powershell": ["powershell"],
     "vscode": ["code"],
     "vs code": ["code"],
     "visual studio code": ["code"],
     "spotify": ["spotify:"],
     "whatsapp": ["whatsapp:"],
+    "telegram": ["telegram:", "Telegram"],
     "ayarlar": ["ms-settings:"],
     "settings": ["ms-settings:"],
+    "denetim masası": ["control"],
+    "control panel": ["control"],
     "görev yöneticisi": ["taskmgr"],
     "task manager": ["taskmgr"],
+    "aygıt yöneticisi": ["devmgmt.msc"],
     "word": ["winword"],
     "excel": ["excel"],
     "powerpoint": ["powerpnt"],
+    "outlook": ["outlook"],
     "discord": ["discord:"],
     "steam": ["steam:"],
+    "slack": ["slack:"],
+    "teams": ["msteams:"],
+    "zoom": ["zoommtg:", "Zoom"],
+    "vlc": ["vlc"],
+    "obs": ["obs64"],
+    "notion": ["notion:"],
+    "postman": ["postman"],
 }
+
+TR_WEEKDAYS = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
+
+
+def _get_wifi_ssid() -> str | None:
+    if platform.system() != "Windows":
+        return None
+    try:
+        res = subprocess.run(
+            ["netsh", "wlan", "show", "interfaces"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        for line in (res.stdout or "").splitlines():
+            m = re.match(r"^\s*SSID\s*:\s*(.+)$", line)
+            if m:
+                ssid = m.group(1).strip()
+                if ssid:
+                    return ssid
+    except Exception:
+        pass
+    return None
+
+
+def get_network_info() -> dict[str, Any]:
+    """Bilgisayarın ağ arayüzleri, yerel IP adresleri, Wi-Fi SSID ve veri kullanımını döner."""
+    hostname = socket.gethostname()
+    interfaces: list[dict[str, Any]] = []
+    addrs = psutil.net_if_addrs()
+    stats = psutil.net_if_stats()
+    primary_ip = ""
+
+    for name, addr_list in addrs.items():
+        st = stats.get(name)
+        is_up = bool(st.isup) if st else False
+        ipv4 = ""
+        mac = ""
+        for a in addr_list:
+            if a.family == socket.AF_INET and not a.address.startswith("127."):
+                ipv4 = a.address
+            elif getattr(psutil, "AF_LINK", -1) == a.family:
+                mac = a.address
+        if ipv4:
+            if is_up and not primary_ip:
+                primary_ip = ipv4
+            interfaces.append(
+                {
+                    "name": name,
+                    "ip": ipv4,
+                    "mac": mac,
+                    "up": is_up,
+                    "speed_mbps": st.speed if st else 0,
+                }
+            )
+
+    counters = psutil.net_io_counters()
+    wifi_ssid = _get_wifi_ssid()
+    return {
+        "ok": True,
+        "hostname": hostname,
+        "primary_ip": primary_ip or "Bağlantı yok",
+        "wifi_ssid": wifi_ssid,
+        "connected": bool(primary_ip),
+        "sent_mb": round(counters.bytes_sent / (1024**2), 1) if counters else 0.0,
+        "recv_mb": round(counters.bytes_recv / (1024**2), 1) if counters else 0.0,
+        "interfaces": interfaces[:6],
+    }
 
 
 def get_system_status() -> dict[str, Any]:
@@ -47,6 +142,8 @@ def get_system_status() -> dict[str, Any]:
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage(os.path.abspath(os.sep))
     battery = psutil.sensors_battery()
+    now = datetime.now()
+    uptime_hours = round((now.timestamp() - psutil.boot_time()) / 3600.0, 1)
 
     procs: list[dict[str, Any]] = []
     for p in psutil.process_iter(["name", "memory_percent"]):
@@ -58,8 +155,14 @@ def get_system_status() -> dict[str, Any]:
             continue
     procs.sort(key=lambda x: x["ram_pct"], reverse=True)
 
+    net = get_network_info()
+
     return {
         "os": f"{platform.system()} {platform.release()}",
+        "date": now.strftime("%d.%m.%Y"),
+        "time": now.strftime("%H:%M:%S"),
+        "weekday": TR_WEEKDAYS[now.weekday()],
+        "uptime_hours": uptime_hours,
         "cpu_percent": round(cpu, 1),
         "ram_percent": round(mem.percent, 1),
         "ram_used_gb": round(mem.used / (1024**3), 1),
@@ -68,8 +171,38 @@ def get_system_status() -> dict[str, Any]:
         "disk_free_gb": round(disk.free / (1024**3), 1),
         "battery_percent": round(battery.percent, 1) if battery else None,
         "battery_plugged": battery.power_plugged if battery else None,
+        "network": {
+            "primary_ip": net["primary_ip"],
+            "wifi_ssid": net["wifi_ssid"],
+            "connected": net["connected"],
+            "sent_mb": net["sent_mb"],
+            "recv_mb": net["recv_mb"],
+        },
         "top_processes": procs[:5],
     }
+
+
+def _find_start_menu_shortcut(query: str) -> str | None:
+    """Başlat Menüsü kısayolları (.lnk) içinde uygulama adını arar (her Windows PC'de çalışır)."""
+    if platform.system() != "Windows":
+        return None
+    q = query.strip().lower()
+    if len(q) < 2:
+        return None
+    roots = [
+        Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / r"Microsoft\Windows\Start Menu\Programs",
+        Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs",
+    ]
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            for lnk in root.rglob("*.lnk"):
+                if q in lnk.stem.lower():
+                    return str(lnk)
+        except Exception:
+            continue
+    return None
 
 
 def open_app(app_name: str) -> dict[str, Any]:
@@ -107,7 +240,54 @@ def open_app(app_name: str) -> dict[str, Any]:
         except OSError:
             continue
 
+    # Son çare: Başlat Menüsü kısayollarında ara
+    shortcut = _find_start_menu_shortcut(raw)
+    if shortcut:
+        try:
+            os.startfile(shortcut)  # type: ignore[attr-defined]
+            return {"ok": True, "opened": raw, "target": shortcut}
+        except OSError:
+            pass
+
     return {"ok": False, "error": f"'{raw}' uygulaması sistemde bulunamadı."}
+
+
+def launch_work_profile(memory: MemoryStore, profile_name: str) -> dict[str, Any]:
+    """Kayıtlı bir çalışma profilindeki tüm uygulamaları ve web adreslerini açar."""
+    profile = memory.get_profile(profile_name)
+    if not profile:
+        available = [p["name"] for p in memory.list_profiles()]
+        return {
+            "ok": False,
+            "error": f"'{profile_name}' adlı çalışma profili bulunamadı.",
+            "available_profiles": available,
+        }
+
+    opened_apps: list[str] = []
+    failed_apps: list[str] = []
+    for app in profile["apps"]:
+        res = open_app(app)
+        if res.get("ok"):
+            opened_apps.append(app)
+        else:
+            failed_apps.append(app)
+
+    opened_urls: list[str] = []
+    if profile["urls"]:
+        from mira.tools.media import open_in_browser
+
+        for url in profile["urls"]:
+            u = url if url.startswith(("http://", "https://")) else f"https://{url}"
+            open_in_browser(u, preferred_browser="chrome")
+            opened_urls.append(u)
+
+    return {
+        "ok": True,
+        "profile": profile["name"],
+        "opened_apps": opened_apps,
+        "failed_apps": failed_apps,
+        "opened_urls": opened_urls,
+    }
 
 
 def close_app(app_name: str) -> dict[str, Any]:
@@ -155,6 +335,92 @@ def set_volume(level: int | None = None, mute: bool | None = None) -> dict[str, 
             CoUninitialize()
     except Exception as exc:
         return {"ok": False, "error": f"Ses ayarlanamadı: {exc}"}
+
+
+def list_audio_apps() -> dict[str, Any]:
+    """Şu an ses oturumu açık olan Windows uygulamalarını ve ses seviyelerini listeler."""
+    if platform.system() != "Windows":
+        return {"ok": False, "error": "Uygulama sesi kontrolü yalnızca Windows'ta destekleniyor."}
+    try:
+        from comtypes import CoInitialize, CoUninitialize
+        from pycaw.pycaw import AudioUtilities, ISimpleAudioVolume
+
+        CoInitialize()
+        try:
+            sessions = AudioUtilities.GetAllSessions()
+            apps: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for s in sessions:
+                if not s.Process:
+                    continue
+                name = s.Process.name()
+                if name.lower() in seen:
+                    continue
+                seen.add(name.lower())
+                vol = s._ctl.QueryInterface(ISimpleAudioVolume)
+                apps.append(
+                    {
+                        "app": name,
+                        "volume_percent": round(vol.GetMasterVolume() * 100),
+                        "muted": bool(vol.GetMute()),
+                    }
+                )
+            return {"ok": True, "count": len(apps), "apps": apps}
+        finally:
+            CoUninitialize()
+    except Exception as exc:
+        return {"ok": False, "error": f"Ses oturumları okunamadı: {exc}"}
+
+
+def set_app_volume(app_name: str, level: int | None = None, mute: bool | None = None) -> dict[str, Any]:
+    """Belirli bir uygulamanın (ör. Chrome, Spotify, Discord) ses seviyesini veya sessiz durumunu ayarlar."""
+    if platform.system() != "Windows":
+        return {"ok": False, "error": "Uygulama sesi kontrolü yalnızca Windows'ta destekleniyor."}
+    target = app_name.strip().lower().removesuffix(".exe")
+    if not target:
+        return {"ok": False, "error": "Uygulama adı boş."}
+
+    try:
+        from comtypes import CoInitialize, CoUninitialize
+        from pycaw.pycaw import AudioUtilities, ISimpleAudioVolume
+
+        CoInitialize()
+        try:
+            sessions = AudioUtilities.GetAllSessions()
+            matched: list[str] = []
+            final_vol: int | None = None
+            final_mute: bool | None = None
+            for s in sessions:
+                if not s.Process:
+                    continue
+                pname = s.Process.name().lower().removesuffix(".exe")
+                if target == pname or target in pname:
+                    vol = s._ctl.QueryInterface(ISimpleAudioVolume)
+                    if level is not None:
+                        clamped = max(0, min(100, int(level)))
+                        vol.SetMasterVolume(clamped / 100.0, None)
+                    if mute is not None:
+                        vol.SetMute(1 if mute else 0, None)
+                    final_vol = round(vol.GetMasterVolume() * 100)
+                    final_mute = bool(vol.GetMute())
+                    matched.append(s.Process.name())
+
+            if not matched:
+                return {
+                    "ok": False,
+                    "error": f"'{app_name}' için aktif ses oturumu bulunamadı (uygulama şu an ses üretmiyor olabilir).",
+                }
+            return {
+                "ok": True,
+                "app": matched[0],
+                "sessions_updated": len(matched),
+                "volume_percent": final_vol,
+                "muted": final_mute,
+            }
+        finally:
+            CoUninitialize()
+    except Exception as exc:
+        return {"ok": False, "error": f"Uygulama sesi ayarlanamadı: {exc}"}
 
 
 def set_brightness(level: int) -> dict[str, Any]:

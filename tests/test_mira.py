@@ -11,7 +11,18 @@ from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.server import create_app
 from mira.tools import needs_confirmation
-from mira.tools.files import read_file_excerpt, search_files, write_file_safe
+from mira.tools.files import (
+    cleanup_downloads,
+    copy_file_safe,
+    create_local_backup,
+    hash_file,
+    inspect_file,
+    move_file_safe,
+    read_file_excerpt,
+    search_files,
+    write_file_safe,
+)
+from mira.tools.system import get_network_info, get_system_status
 from mira.voice import SentenceBuffer, clean_for_speech
 
 
@@ -119,6 +130,18 @@ def test_memory_store_crud(tmp_path: Path):
     assert any(r["name"] == "Oyun Modu" for r in mem.list_routines())
     assert mem.delete_routine("Oyun Modu") is True
 
+    # Çalışma profilleri & pano geçmişi
+    assert len(mem.list_profiles()) >= 3
+    prof = mem.save_profile("Yayın", ["obs", "chrome"], ["https://youtube.com"], "Canlı yayın")
+    assert prof["name"] == "Yayın" and "obs" in prof["apps"]
+    assert mem.get_profile("yayın")["description"] == "Canlı yayın"
+    assert mem.delete_profile("Yayın") is True
+
+    mem.add_clipboard_entry("İlk kopya")
+    mem.add_clipboard_entry("İkinci kopya")
+    hist = mem.list_clipboard_history(5)
+    assert len(hist) == 2 and hist[0]["text"] == "İkinci kopya"
+
 
 def test_sentence_buffer_and_file_tools(tmp_path: Path):
     sb = SentenceBuffer(min_chars=15)
@@ -136,9 +159,48 @@ def test_sentence_buffer_and_file_tools(tmp_path: Path):
     excerpt = read_file_excerpt(str(sample))
     assert excerpt["ok"] is True and "Mira test içeriği" in excerpt["content"]
 
+    insp = inspect_file(str(sample))
+    assert insp["ok"] is True and insp["line_count"] == 1
+
+    hashed = hash_file(str(sample), "sha256")
+    assert hashed["ok"] is True and len(hashed["digest"]) == 64
+
+    copied_path = tmp_path / "kopya.txt"
+    cp = copy_file_safe(str(sample), str(copied_path))
+    assert cp["ok"] is True and copied_path.exists()
+
+    moved_path = tmp_path / "tasinan.txt"
+    mv = move_file_safe(str(copied_path), str(moved_path))
+    assert mv["ok"] is True and moved_path.exists() and not copied_path.exists()
+
+    # İndirilenler önizleme & düzenleme + yerel ZIP yedekleme
+    dl_dir = tmp_path / "dl"
+    dl_dir.mkdir()
+    (dl_dir / "belge.pdf").write_bytes(b"%PDF-1.4")
+    (dl_dir / "foto.png").write_bytes(b"PNG")
+    prev = cleanup_downloads(mode="preview", folder=str(dl_dir))
+    assert prev["ok"] is True and prev["total_files"] == 2
+    org = cleanup_downloads(mode="organize", folder=str(dl_dir))
+    assert org["ok"] is True and org["moved_files"] == 2
+    assert (dl_dir / "Belgeler" / "belge.pdf").exists()
+
+    bkp_dir = tmp_path / "backups"
+    bkp = create_local_backup(str(dl_dir), backup_dir=str(bkp_dir), label="test_yedek")
+    assert bkp["ok"] is True and bkp["file_count"] == 2 and Path(bkp["backup_file"]).exists()
+
+    st = get_system_status()
+    assert "date" in st and "time" in st and "network" in st
+    net = get_network_info()
+    assert net["ok"] is True and "hostname" in net
+
 
 def test_security_modes():
     assert needs_confirmation("get_system_status", "balanced") == (False, "")
+    assert needs_confirmation("list_windows", "balanced") == (False, "")
+    assert needs_confirmation("split_screen", "balanced") == (False, "")
+    assert needs_confirmation("ghost_type_r", "balanced") == (True, "")
+    assert needs_confirmation("system_repair", "balanced") == (True, "")
+    assert needs_confirmation("cleanup_downloads", "balanced") == (True, "")
     assert needs_confirmation("run_powershell", "balanced") == (True, "")
     assert needs_confirmation("run_powershell", "autonomous") == (False, "")
     ask, blocked = needs_confirmation("run_powershell", "safe_only")

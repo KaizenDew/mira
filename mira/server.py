@@ -15,7 +15,7 @@ from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
 from mira.tools.media import media_control
-from mira.tools.system import get_system_status
+from mira.tools.system import get_system_status, launch_work_profile
 from mira.voice import (
     ELEVENLABS_VOICES,
     GEMINI_VOICES,
@@ -204,12 +204,37 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             "reminders": memory.list_reminders(include_done=False),
             "facts": memory.list_facts(),
             "routines": memory.list_routines(),
+            "profiles": memory.list_profiles(),
             "messages": memory.get_recent_messages(limit=30),
         }
 
     class RoutineRequest(BaseModel):
         name: str
         prompt: str
+
+    class ProfileRequest(BaseModel):
+        name: str
+        apps: list[str]
+        urls: list[str] = []
+        description: str = ""
+
+    @app.get("/api/profiles")
+    async def api_list_profiles():
+        return {"ok": True, "profiles": memory.list_profiles()}
+
+    @app.post("/api/profiles")
+    async def api_save_profile(req: ProfileRequest):
+        if not req.name.strip() or not req.apps:
+            return JSONResponse({"error": "Profil adı ve en az bir uygulama gerekli"}, status_code=400)
+        return {"ok": True, "profile": memory.save_profile(req.name, req.apps, req.urls, req.description)}
+
+    @app.post("/api/profiles/{name}/launch")
+    async def api_launch_profile(name: str):
+        return await asyncio.to_thread(launch_work_profile, memory, name)
+
+    @app.delete("/api/profiles/{name}")
+    async def api_delete_profile(name: str):
+        return {"ok": memory.delete_profile(name)}
 
     @app.post("/api/routines")
     async def api_save_routine(req: RoutineRequest):

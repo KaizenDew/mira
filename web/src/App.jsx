@@ -46,6 +46,7 @@ export default function App() {
   const [reminders, setReminders] = useState([]);
   const [notes, setNotes] = useState([]);
   const [routines, setRoutines] = useState([]);
+  const [profiles, setProfiles] = useState([]);
 
   const wsRef = useRef(null);
   const activeAssistantIdRef = useRef(null);
@@ -154,6 +155,7 @@ export default function App() {
       setReminders(mem.reminders || []);
       setNotes(mem.notes || []);
       setRoutines(mem.routines || []);
+      setProfiles(mem.profiles || []);
       if (loadHistory) {
         if (mem.messages && mem.messages.length) {
           setMessages(mem.messages.map((m) => ({ id: nextId(), role: m.role, text: m.content })));
@@ -399,6 +401,10 @@ export default function App() {
     await fetch(`/api/media/${action}`, { method: "POST" });
   };
 
+  const handleLaunchProfile = async (name) => {
+    sendPrompt(`'${name}' çalışma profilini başlat.`);
+  };
+
   const handleSaveVoiceSettings = async (e) => {
     e.preventDefault();
     setSavingVoice(true);
@@ -470,10 +476,12 @@ export default function App() {
           listening={listening}
           speechSupported={speechSupported}
           routines={routines}
+          profiles={profiles}
           analyserRef={analyserRef}
           onToggleMic={handleToggleMic}
           onRunPrompt={sendPrompt}
           onAddRoutine={handleAddRoutine}
+          onLaunchProfile={handleLaunchProfile}
           onMediaAction={handleMediaAction}
         />
 

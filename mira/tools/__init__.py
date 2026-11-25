@@ -6,13 +6,19 @@ from typing import Any
 
 from mira.config import Settings
 from mira.memory import MemoryStore
-from mira.tools import files, media, personal, system, vision, web
+from mira.tools import automation, files, media, personal, system, vision, web, windows
 
 # "safe": otomatik çalışır | "confirm": dengeli modda kullanıcı onayı ister
 TOOL_RISK: dict[str, str] = {
     "get_system_status": "safe",
+    "get_network_info": "safe",
     "open_app": "safe",
+    "save_profile": "safe",
+    "list_profiles": "safe",
+    "launch_profile": "safe",
     "set_volume": "safe",
+    "list_audio_apps": "safe",
+    "set_app_volume": "safe",
     "set_brightness": "safe",
     "analyze_screen": "safe",
     "web_search": "safe",
@@ -25,21 +31,38 @@ TOOL_RISK: dict[str, str] = {
     "save_memory": "safe",
     "morning_briefing": "safe",
     "search_files": "safe",
+    "inspect_file": "safe",
     "read_file_excerpt": "safe",
+    "hash_file": "safe",
+    "preview_downloads": "safe",
     "get_clipboard": "safe",
     "set_clipboard": "safe",
+    "clipboard_helper": "safe",
     "save_routine": "safe",
     "list_routines": "safe",
     "play_music": "safe",
     "media_control": "safe",
+    "list_windows": "safe",
     "focus_window": "safe",
+    "manage_window": "safe",
+    "split_screen": "safe",
+    "minimize_all_windows": "safe",
     "send_hotkey": "safe",
+    "diagnose_system": "safe",
     # Riskli / onaylı araçlar
     "close_app": "confirm",
+    "close_window": "confirm",
+    "delete_profile": "confirm",
     "power_action": "confirm",
     "run_powershell": "confirm",
     "delete_note": "confirm",
     "write_file": "confirm",
+    "copy_file": "confirm",
+    "move_file": "confirm",
+    "cleanup_downloads": "confirm",
+    "create_local_backup": "confirm",
+    "ghost_type_r": "confirm",
+    "system_repair": "confirm",
 }
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -47,7 +70,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "get_system_status",
-            "description": "Bilgisayarın anlık CPU, RAM, disk, pil durumu ve en çok RAM kullanan uygulamalarını döner.",
+            "description": "Bilgisayarın anlık CPU, RAM, disk, pil, tarih, saat, çalışma süresi, ağ (IP/Wi-Fi) ve yoğun uygulamalarını döner.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_network_info",
+            "description": "Bilgisayarın detaylı ağ bilgilerini (yerel IP, Wi-Fi SSID, ağ arayüzleri, gönderilen/alınan veri MB) döner.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -55,11 +86,60 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "open_app",
-            "description": "Bilgisayarda bir uygulama açar (ör. chrome, spotify, vscode, hesap makinesi, not defteri, whatsapp).",
+            "description": "Bilgisayarda bir uygulamayı adıyla açar (ör. chrome, spotify, vscode, hesap makinesi, not defteri, whatsapp, telegram, discord, Başlat Menüsü kısayolları).",
             "parameters": {
                 "type": "object",
                 "properties": {"app_name": {"type": "string", "description": "Açılacak uygulamanın adı"}},
                 "required": ["app_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_profile",
+            "description": "Sık kullanılan uygulamaları ve web sitelerini bir çalışma profilinde toplar (ör: 'Kodlama', 'Oyun', 'Toplantı').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Profil adı"},
+                    "apps": {"type": "array", "items": {"type": "string"}, "description": "Açılacak uygulama adları"},
+                    "urls": {"type": "array", "items": {"type": "string"}, "description": "Opsiyonel açılacak web adresleri"},
+                    "description": {"type": "string", "description": "Opsiyonel profil açıklaması"},
+                },
+                "required": ["name", "apps"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_profiles",
+            "description": "Kayıtlı çalışma profillerini listeler.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "launch_profile",
+            "description": "Kayıtlı bir çalışma profilini başlatarak içindeki tüm uygulamaları ve web sitelerini açar.",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Başlatılacak profil adı"}},
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_profile",
+            "description": "Kayıtlı bir çalışma profilini siler. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
             },
         },
     },
@@ -79,13 +159,37 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "set_volume",
-            "description": "Bilgisayar ses seviyesini (0-100) veya sessize alma durumunu ayarlar.",
+            "description": "Bilgisayar ana ses seviyesini (0-100) veya sessize alma durumunu ayarlar.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "level": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Ses yüzdesi (0-100)"},
                     "mute": {"type": "boolean", "description": "Sessize almak için true, açmak için false"},
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_audio_apps",
+            "description": "Şu an aktif ses oturumu bulunan uygulamaları ve ses düzeylerini listeler.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_app_volume",
+            "description": "Belirli bir uygulamanın (ör. Chrome, Spotify, Discord) ses seviyesini veya sessiz durumunu ayarlar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "app_name": {"type": "string", "description": "Uygulama adı (ör: chrome, spotify, discord)"},
+                    "level": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "mute": {"type": "boolean"},
+                },
+                "required": ["app_name"],
             },
         },
     },
@@ -185,7 +289,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "add_note",
-            "description": "Kullanıcı için kalıcı bir not kaydeder.",
+            "description": "Kullanıcı için kalıcı hızlı not kaydeder.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -287,6 +391,18 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "inspect_file",
+            "description": "Bir dosya veya klasörün boyut, değiştirilme tarihi, uzantı ve satır/öğe sayısı gibi ayrıntılarını inceler.",
+            "parameters": {
+                "type": "object",
+                "properties": {"file_path": {"type": "string"}},
+                "required": ["file_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "read_file_excerpt",
             "description": "Metin, kod veya PDF dosyasının içeriğini okur ve özetlemek için döner.",
             "parameters": {
@@ -317,6 +433,93 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "copy_file",
+            "description": "Bir dosya veya klasörü hedef konuma kopyalar. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string"},
+                    "destination": {"type": "string"},
+                },
+                "required": ["source", "destination"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "move_file",
+            "description": "Bir dosya veya klasörü taşır ya da yeniden adlandırır. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string"},
+                    "destination": {"type": "string"},
+                },
+                "required": ["source", "destination"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "hash_file",
+            "description": "Bir dosyanın SHA-256, MD5, SHA-1 veya SHA-512 hash değerini hesaplar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string"},
+                    "algorithm": {"type": "string", "enum": ["sha256", "md5", "sha1", "sha512"], "default": "sha256"},
+                },
+                "required": ["file_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "preview_downloads",
+            "description": "İndirilenler klasörünü analiz eder (dosya sayısı, toplam MB, kategoriler, eski/geçici dosyalar). Değişiklik yapmaz.",
+            "parameters": {
+                "type": "object",
+                "properties": {"older_than_days": {"type": "integer", "default": 30}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cleanup_downloads",
+            "description": "İndirilenler klasörünü türe göre düzenler ('organize') veya eski/geçici dosyaları arşivleyip temizler ('clean_old'). Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "enum": ["organize", "clean_old"]},
+                    "older_than_days": {"type": "integer", "default": 30},
+                },
+                "required": ["mode"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_local_backup",
+            "description": "Belirtilen dosya veya klasörün zaman damgalı yerel ZIP yedeğini oluşturur (varsayılan: Belgeler/Mira_Backups). Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source_path": {"type": "string", "description": "Yedeklenecek dosya veya klasör yolu"},
+                    "backup_dir": {"type": "string", "description": "Opsiyonel yedek klasörü"},
+                    "label": {"type": "string", "description": "Opsiyonel yedek etiketi"},
+                },
+                "required": ["source_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_clipboard",
             "description": "Windows panosundaki (Ctrl+C ile kopyalanmış) metni okur.",
             "parameters": {"type": "object", "properties": {}},
@@ -331,6 +534,21 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {"text": {"type": "string"}},
                 "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clipboard_helper",
+            "description": "Gelişmiş pano yardımcısı: oku (get), yaz (set), mevcut panoya ekle (append), temizle (clear) veya pano geçmişini gör (history).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["get", "set", "append", "clear", "history"]},
+                    "text": {"type": "string", "description": "set veya append için metin"},
+                },
+                "required": ["action"],
             },
         },
     },
@@ -389,6 +607,14 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "list_windows",
+            "description": "Bilgisayarda şu an açık olan tüm masaüstü pencerelerini (başlık, uygulama ve durum) listeler.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "focus_window",
             "description": "Açık bir uygulama penceresini öne getirir (ör: 'Spotify', 'Chrome', 'Visual Studio Code').",
             "parameters": {
@@ -401,12 +627,126 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "manage_window",
+            "description": "Bir pencereyi düzenler: odakla (focus), tam ekran büyüt (maximize), küçült (minimize), geri yükle (restore), sola/sağa/köşelere yasla (snap_left, snap_right, snap_top_left, snap_top_right, snap_bottom_left, snap_bottom_right) veya ortala (center).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title_query": {"type": "string", "description": "Pencere başlığı veya uygulama adı"},
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "focus",
+                            "maximize",
+                            "minimize",
+                            "restore",
+                            "snap_left",
+                            "snap_right",
+                            "snap_top_left",
+                            "snap_top_right",
+                            "snap_bottom_left",
+                            "snap_bottom_right",
+                            "center",
+                        ],
+                    },
+                },
+                "required": ["title_query", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "close_window",
+            "description": "Belirtilen açık pencereyi düzgün şekilde kapatır (WM_CLOSE). Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {"title_query": {"type": "string"}},
+                "required": ["title_query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "split_screen",
+            "description": "İki açık pencereyi ekranı bölerek sol ve sağ yarıya yan yana yerleştirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "left_window": {"type": "string", "description": "Sol tarafa yerleşecek pencere adı"},
+                    "right_window": {"type": "string", "description": "Sağ tarafa yerleşecek pencere adı"},
+                },
+                "required": ["left_window", "right_window"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "minimize_all_windows",
+            "description": "Tüm açık pencereleri küçültüp masaüstünü gösterir.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "send_hotkey",
             "description": "Aktif pencereye klavye kısayolu gönderir (ör: 'space', 'alt+tab', 'win+d', 'f5', 'f', 'ctrl+t').",
             "parameters": {
                 "type": "object",
                 "properties": {"keys": {"type": "string"}},
                 "required": ["keys"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ghost_type_r",
+            "description": "Ghost Type R motoru ile odaktaki (veya belirtilen) pencereye Türkçe karakter destekli gerçek klavye vuruşlarıyla metin yazar. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Yazılacak metin"},
+                    "speed": {"type": "string", "enum": ["human", "fast", "instant"], "default": "human"},
+                    "press_enter": {"type": "boolean", "default": False},
+                    "target_window": {"type": "string", "description": "Opsiyonel: yazmadan önce odaklanılacak pencere adı"},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "diagnose_system",
+            "description": "CPU, RAM, disk boşluğu, geçici klasör boyutu ve ağ sağlığını hızlıca tarayıp olası sorunları ve onarım önerilerini raporlar.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "system_repair",
+            "description": "Belirli sistem sorunları için onarım yardımcısı çalıştırır: flush_dns, clean_temp, restart_explorer, network_refresh, restart_audio, sfc_verify. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "flush_dns",
+                            "clean_temp",
+                            "restart_explorer",
+                            "network_refresh",
+                            "restart_audio",
+                            "sfc_verify",
+                        ],
+                    },
+                },
+                "required": ["action"],
             },
         },
     },
@@ -437,12 +777,39 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
     try:
         if name == "get_system_status":
             res = await asyncio.to_thread(system.get_system_status)
+        elif name == "get_network_info":
+            res = await asyncio.to_thread(system.get_network_info)
         elif name == "open_app":
             res = await asyncio.to_thread(system.open_app, args.get("app_name", ""))
+        elif name == "save_profile":
+            res = {
+                "ok": True,
+                "profile": memory.save_profile(
+                    args.get("name", ""),
+                    args.get("apps", []),
+                    args.get("urls", []),
+                    args.get("description", ""),
+                ),
+            }
+        elif name == "list_profiles":
+            res = {"ok": True, "profiles": memory.list_profiles()}
+        elif name == "launch_profile":
+            res = await asyncio.to_thread(system.launch_work_profile, memory, args.get("name", ""))
+        elif name == "delete_profile":
+            res = {"ok": memory.delete_profile(args.get("name", "")), "name": args.get("name", "")}
         elif name == "close_app":
             res = await asyncio.to_thread(system.close_app, args.get("app_name", ""))
         elif name == "set_volume":
             res = await asyncio.to_thread(system.set_volume, args.get("level"), args.get("mute"))
+        elif name == "list_audio_apps":
+            res = await asyncio.to_thread(system.list_audio_apps)
+        elif name == "set_app_volume":
+            res = await asyncio.to_thread(
+                system.set_app_volume,
+                args.get("app_name", ""),
+                args.get("level"),
+                args.get("mute"),
+            )
         elif name == "set_brightness":
             res = await asyncio.to_thread(system.set_brightness, args.get("level", 70))
         elif name == "power_action":
@@ -479,14 +846,39 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
             res = await personal.morning_briefing(memory, settings, args.get("city"))
         elif name == "search_files":
             res = await asyncio.to_thread(files.search_files, args.get("query", ""), args.get("folder"))
+        elif name == "inspect_file":
+            res = await asyncio.to_thread(files.inspect_file, args.get("file_path", ""))
         elif name == "read_file_excerpt":
             res = await asyncio.to_thread(files.read_file_excerpt, args.get("file_path", ""), args.get("max_chars", 6000))
         elif name == "write_file":
             res = await asyncio.to_thread(files.write_file_safe, args.get("file_path", ""), args.get("content", ""))
+        elif name == "copy_file":
+            res = await asyncio.to_thread(files.copy_file_safe, args.get("source", ""), args.get("destination", ""))
+        elif name == "move_file":
+            res = await asyncio.to_thread(files.move_file_safe, args.get("source", ""), args.get("destination", ""))
+        elif name == "hash_file":
+            res = await asyncio.to_thread(files.hash_file, args.get("file_path", ""), args.get("algorithm", "sha256"))
+        elif name == "preview_downloads":
+            res = await asyncio.to_thread(files.cleanup_downloads, "preview", int(args.get("older_than_days", 30)))
+        elif name == "cleanup_downloads":
+            res = await asyncio.to_thread(
+                files.cleanup_downloads,
+                args.get("mode", "organize"),
+                int(args.get("older_than_days", 30)),
+            )
+        elif name == "create_local_backup":
+            res = await asyncio.to_thread(
+                files.create_local_backup,
+                args.get("source_path", ""),
+                args.get("backup_dir", ""),
+                args.get("label", ""),
+            )
         elif name == "get_clipboard":
-            res = await files.get_clipboard()
+            res = await files.get_clipboard(memory)
         elif name == "set_clipboard":
-            res = await files.set_clipboard(args.get("text", ""))
+            res = await files.set_clipboard(args.get("text", ""), memory)
+        elif name == "clipboard_helper":
+            res = await files.clipboard_helper(args.get("action", "get"), args.get("text", ""), memory)
         elif name == "save_routine":
             res = {"ok": True, "routine": memory.save_routine(args.get("name", ""), args.get("prompt", ""))}
         elif name == "list_routines":
@@ -495,10 +887,32 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
             res = await media.play_music(args.get("query", ""), args.get("platform", "spotify"), args.get("browser", ""))
         elif name == "media_control":
             res = await asyncio.to_thread(media.media_control, args.get("action", "play_pause"))
+        elif name == "list_windows":
+            res = await asyncio.to_thread(windows.list_windows)
         elif name == "focus_window":
-            res = await asyncio.to_thread(media.focus_window, args.get("title_query", ""))
+            res = await asyncio.to_thread(windows.manage_window, args.get("title_query", ""), "focus")
+        elif name == "manage_window":
+            res = await asyncio.to_thread(windows.manage_window, args.get("title_query", ""), args.get("action", "focus"))
+        elif name == "close_window":
+            res = await asyncio.to_thread(windows.manage_window, args.get("title_query", ""), "close")
+        elif name == "split_screen":
+            res = await asyncio.to_thread(windows.split_screen, args.get("left_window", ""), args.get("right_window", ""))
+        elif name == "minimize_all_windows":
+            res = await asyncio.to_thread(windows.minimize_all_windows)
         elif name == "send_hotkey":
             res = await asyncio.to_thread(media.send_hotkey, args.get("keys", ""))
+        elif name == "ghost_type_r":
+            res = await asyncio.to_thread(
+                automation.ghost_type_r,
+                args.get("text", ""),
+                args.get("speed", "human"),
+                bool(args.get("press_enter", False)),
+                args.get("target_window", ""),
+            )
+        elif name == "diagnose_system":
+            res = await asyncio.to_thread(automation.diagnose_system)
+        elif name == "system_repair":
+            res = await automation.system_repair(args.get("action", ""))
         else:
             res = {"ok": False, "error": f"Bilinmeyen araç: {name}"}
     except Exception as exc:

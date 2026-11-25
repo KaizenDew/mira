@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import sqlite3
 import threading
 from datetime import datetime
@@ -61,6 +62,19 @@ class MemoryStore:
                     prompt TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS work_profiles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    apps_json TEXT NOT NULL DEFAULT '[]',
+                    urls_json TEXT NOT NULL DEFAULT '[]',
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS clipboard_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    text TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             count = conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
@@ -69,11 +83,23 @@ class MemoryStore:
                 defaults = [
                     ("Günaydın", "Günaydın Mira, bugünkü özetimi ver: saat, hava durumu ve bekleyen hatırlatmalarım."),
                     ("Çalışma Modu", "Çalışma modunu başlat: VS Code'u aç, sesi %30 yap ve bekleyen hatırlatmalarımı söyle."),
-                    ("Sistem Kontrolü", "Bilgisayarımın anlık CPU, RAM, disk ve pil durumunu kontrol edip kısaca raporla."),
+                    ("Sistem Kontrolü", "Bilgisayarımın anlık CPU, RAM, disk, pil, tarih/saat ve ağ durumunu kontrol edip kısaca raporla."),
                 ]
                 conn.executemany(
                     "INSERT INTO routines (name, prompt, created_at) VALUES (?, ?, ?)",
                     [(n, p, now) for n, p in defaults],
+                )
+            p_count = conn.execute("SELECT COUNT(*) FROM work_profiles").fetchone()[0]
+            if p_count == 0:
+                now = self._now_iso()
+                default_profiles = [
+                    ("Kodlama", json.dumps(["vscode", "terminal", "chrome"]), json.dumps([]), "Yazılım geliştirme ortamı"),
+                    ("Odak", json.dumps(["notepad", "spotify"]), json.dumps([]), "Sade ve odaklanmış çalışma"),
+                    ("Günlük", json.dumps(["chrome", "whatsapp"]), json.dumps([]), "Günlük iletişim ve tarayıcı"),
+                ]
+                conn.executemany(
+                    "INSERT INTO work_profiles (name, apps_json, urls_json, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                    [(n, a, u, d, now) for n, a, u, d in default_profiles],
                 )
 
     @staticmethod
@@ -207,3 +233,88 @@ class MemoryStore:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM routines WHERE lower(name) = lower(?)", (name.strip(),))
             return cur.rowcount > 0
+
+    # ---- Çalışma Profilleri (Uygulama & URL Grupları) ----
+    @staticmethod
+    def _row_to_profile(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "apps": json.loads(row["apps_json"] or "[]"),
+            "urls": json.loads(row["urls_json"] or "[]"),
+            "description": row["description"] or "",
+            "created_at": row["created_at"],
+        }
+
+    def save_profile(
+        self,
+        name: str,
+        apps: list[str],
+        urls: list[str] | None = None,
+        description: str = "",
+    ) -> dict[str, Any]:
+        now = self._now_iso()
+        clean_name = name.strip()
+        clean_apps = [a.strip() for a in (apps or []) if str(a).strip()]
+        clean_urls = [u.strip() for u in (urls or []) if str(u).strip()]
+        clean_desc = (description or "").strip()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO work_profiles (name, apps_json, urls_json, description, created_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET apps_json = excluded.apps_json, urls_json = excluded.urls_json, "
+                "description = excluded.description, created_at = excluded.created_at",
+                (clean_name, json.dumps(clean_apps, ensure_ascii=False), json.dumps(clean_urls, ensure_ascii=False), clean_desc, now),
+            )
+            row = conn.execute(
+                "SELECT id, name, apps_json, urls_json, description, created_at FROM work_profiles WHERE name = ?",
+                (clean_name,),
+            ).fetchone()
+            return self._row_to_profile(row)
+
+    def list_profiles(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, apps_json, urls_json, description, created_at FROM work_profiles ORDER BY id ASC"
+            ).fetchall()
+            return [self._row_to_profile(r) for r in rows]
+
+    def get_profile(self, name: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, apps_json, urls_json, description, created_at FROM work_profiles WHERE lower(name) = lower(?)",
+                (name.strip(),),
+            ).fetchone()
+            return self._row_to_profile(row) if row else None
+
+    def delete_profile(self, name: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM work_profiles WHERE lower(name) = lower(?)", (name.strip(),))
+            return cur.rowcount > 0
+
+    # ---- Pano Geçmişi ----
+    def add_clipboard_entry(self, text: str) -> dict[str, Any] | None:
+        clean = text.strip()
+        if not clean:
+            return None
+        now = self._now_iso()
+        with self._lock, self._connect() as conn:
+            last = conn.execute("SELECT text FROM clipboard_history ORDER BY id DESC LIMIT 1").fetchone()
+            if last and last["text"] == clean:
+                return {"text": clean, "created_at": now}
+            cur = conn.execute(
+                "INSERT INTO clipboard_history (text, created_at) VALUES (?, ?)",
+                (clean[:4000], now),
+            )
+            # Son 30 kaydı tut
+            conn.execute(
+                "DELETE FROM clipboard_history WHERE id NOT IN (SELECT id FROM clipboard_history ORDER BY id DESC LIMIT 30)"
+            )
+            return {"id": cur.lastrowid, "text": clean[:4000], "created_at": now}
+
+    def list_clipboard_history(self, limit: int = 10) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, text, created_at FROM clipboard_history ORDER BY id DESC LIMIT ?",
+                (max(1, min(30, int(limit))),),
+            ).fetchall()
+            return [dict(r) for r in rows]

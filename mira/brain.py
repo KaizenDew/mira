@@ -86,7 +86,7 @@ class MiraBrain:
             "Araç kullanımı (KRİTİK KURAL):\n"
             "- ASLA bir aracı bu turda gerçekten çağırmadan 'açtım', 'başlattım', 'yaptım' gibi şeyler söyleme! Önceki mesajlarda açılmış olsa bile kullanıcı 'tekrar aç', 'açılmadı', 'başlat' derse MUTLAKA ilgili aracı YENİDEN çağır.\n"
             "- Şarkı/müzik çalmak veya Spotify/YouTube'da oynatmak için open_app yerine mutlaka play_music (Chrome istendiyse platform='spotify_web', browser='chrome') veya media_control aracını çağır.\n"
-            "- Bilgisayar kontrolü, pencere odaklama, ekran inceleme, dosya, pano, web araması, not veya hatırlatıcı gerektiğinde mutlaka ilgili aracı çağır.\n"
+            "- Bilgisayar kontrolü, çalışma profilleri (save_profile/launch_profile), pencere düzenleme ve ekran bölme (list_windows/manage_window/split_screen/minimize_all_windows), uygulama bazlı ses (set_app_volume), ağ/sistem bilgisi, dosya/hash/temizlik/yedekleme, pano yardımcısı, Ghost Type R ile odaktaki pencereye yazma (ghost_type_r) ve sistem tanı/onarım (diagnose_system/system_repair) gerektiğinde mutlaka ilgili aracı çağır.\n"
             "- Kullanıcı kendisiyle ilgili kalıcı bir bilgi paylaştığında (ad, şehir, tercih vb.) save_memory aracını çağır.\n"
             "- Kullanıcı bir riskli işlemi reddederse bunu saygıyla kabul et."
             f"{fact_block}"

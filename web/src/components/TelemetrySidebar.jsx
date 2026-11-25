@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Cpu, Clock, FileText, Activity } from "lucide-react";
+import { Cpu, Clock, FileText, Activity, Wifi, Calendar } from "lucide-react";
 
 function toneFor(pct) {
   if (pct >= 85) return "danger";
@@ -63,6 +63,25 @@ export default function TelemetrySidebar({ status, reminders, notes }) {
             />
           )}
         </div>
+
+        {status?.date && (
+          <div className="proc-box" style={{ marginTop: 8 }}>
+            <div className="proc-row">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <Calendar size={11} /> {status.date} ({status.weekday})
+              </span>
+              <span className="muted">{status.time}</span>
+            </div>
+            {status?.network && (
+              <div className="proc-row">
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Wifi size={11} /> {status.network.wifi_ssid || (status.network.connected ? "Ethernet" : "Çevrimdışı")}
+                </span>
+                <span className="muted">{status.network.primary_ip}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {status?.top_processes && status.top_processes.length > 0 && (
           <div className="proc-box">
