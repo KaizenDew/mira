@@ -1,0 +1,25 @@
+# Ortam ve gizli anahtarlar
+.env
+.env.local
+
+# Python sanal ortam ve derleme çıktıları
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Yerel veritabanı ve geçici medya dosyaları
+data/
+*.db
+*.db-journal
+*.mp3
+*.wav
+*.png
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

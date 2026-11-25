@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+
+
+def _as_bool(val: str | None, default: bool = False) -> bool:
+    if val is None:
+        return default
+    return val.strip().lower() in {"1", "true", "yes", "evet", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    assistant_name: str
+    nvidia_api_key: str
+    nvidia_base_url: str
+    nvidia_model: str
+    nvidia_vision_model: str
+    enable_thinking: bool
+    tts_voice: str
+    tts_rate: str
+    host: str
+    port: int
+    data_dir: Path
+    default_city: str
+    security_mode: str  # balanced | safe_only | autonomous
+    max_tokens: int = 4096
+    max_tool_rounds: int = 8
+
+    @property
+    def has_api_key(self) -> bool:
+        key = self.nvidia_api_key.strip()
+        return bool(key) and "BURAYA_ANAHTARINI_YAZ" not in key
+
+    @property
+    def db_path(self) -> Path:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        return self.data_dir / "memory.db"
+
+
+def load_settings() -> Settings:
+    raw_data_dir = os.getenv("DATA_DIR", "").strip()
+    data_dir = Path(raw_data_dir).expanduser().resolve() if raw_data_dir else (PROJECT_ROOT / "data")
+    mode = os.getenv("SECURITY_MODE", "balanced").strip().lower()
+    if mode not in {"balanced", "safe_only", "autonomous"}:
+        mode = "balanced"
+
+    return Settings(
+        assistant_name=os.getenv("ASSISTANT_NAME", "Mira").strip() or "Mira",
+        nvidia_api_key=os.getenv("NVIDIA_API_KEY", "").strip(),
+        nvidia_base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/"),
+        nvidia_model=os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b").strip(),
+        nvidia_vision_model=os.getenv("NVIDIA_VISION_MODEL", "meta/llama-3.2-11b-vision-instruct").strip(),
+        enable_thinking=_as_bool(os.getenv("ENABLE_THINKING"), False),
+        tts_voice=os.getenv("TTS_VOICE", "tr-TR-EmelNeural").strip(),
+        tts_rate=os.getenv("TTS_RATE", "+5%").strip(),
+        host=os.getenv("HOST", "127.0.0.1").strip(),
+        port=int(os.getenv("PORT", "8765")),
+        data_dir=data_dir,
+        default_city=os.getenv("DEFAULT_CITY", "Istanbul").strip() or "Istanbul",
+        security_mode=mode,
+    )

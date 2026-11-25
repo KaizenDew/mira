@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from mira.config import Settings
+from mira.memory import MemoryStore
+from mira.tools import personal, system, vision, web
+
+# "safe": otomatik çalışır | "confirm": dengeli modda kullanıcı onayı ister
+TOOL_RISK: dict[str, str] = {
+    "get_system_status": "safe",
+    "open_app": "safe",
+    "set_volume": "safe",
+    "set_brightness": "safe",
+    "analyze_screen": "safe",
+    "web_search": "safe",
+    "fetch_webpage": "safe",
+    "open_url": "safe",
+    "add_note": "safe",
+    "list_notes": "safe",
+    "add_reminder": "safe",
+    "list_reminders": "safe",
+    "save_memory": "safe",
+    "morning_briefing": "safe",
+    # Riskli / onaylı araçlar
+    "close_app": "confirm",
+    "power_action": "confirm",
+    "run_powershell": "confirm",
+    "delete_note": "confirm",
+}
+
+TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_system_status",
+            "description": "Bilgisayarın anlık CPU, RAM, disk, pil durumu ve en çok RAM kullanan uygulamalarını döner.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_app",
+            "description": "Bilgisayarda bir uygulama açar (ör. chrome, spotify, vscode, hesap makinesi, not defteri, whatsapp).",
+            "parameters": {
+                "type": "object",
+                "properties": {"app_name": {"type": "string", "description": "Açılacak uygulamanın adı"}},
+                "required": ["app_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "close_app",
+            "description": "Çalışan bir uygulamayı kapatır. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {"app_name": {"type": "string", "description": "Kapatılacak uygulamanın adı"}},
+                "required": ["app_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_volume",
+            "description": "Bilgisayar ses seviyesini (0-100) veya sessize alma durumunu ayarlar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "level": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Ses yüzdesi (0-100)"},
+                    "mute": {"type": "boolean", "description": "Sessize almak için true, açmak için false"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_brightness",
+            "description": "Ekran parlaklığını 0-100 arasında ayarlar.",
+            "parameters": {
+                "type": "object",
+                "properties": {"level": {"type": "integer", "minimum": 0, "maximum": 100}},
+                "required": ["level"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "power_action",
+            "description": "Bilgisayarı kilitle, uyut, kapat veya yeniden başlat. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["lock", "sleep", "shutdown", "restart"]},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_powershell",
+            "description": "Windows PowerShell komutu çalıştırır. Dosya işlemleri veya ileri sistem sorguları için kullanılır. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {"command": {"type": "string", "description": "Çalıştırılacak PowerShell komutu"}},
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "analyze_screen",
+            "description": "Bilgisayarın anlık ekran görüntüsünü alıp görsel modelle analiz eder. Kullanıcı 'ekranıma bak', 'bu hata ne' dediğinde kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {"question": {"type": "string", "description": "Ekranda neye odaklanılacağı"}},
+                "required": ["question"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "İnternette güncel bilgi, haber veya konu arar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "max_results": {"type": "integer", "default": 5},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_webpage",
+            "description": "Verilen bir web sayfasının metin içeriğini okuyup özetlemek için çeker.",
+            "parameters": {
+                "type": "object",
+                "properties": {"url": {"type": "string"}},
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_url",
+            "description": "Tarayıcıda bir web sitesi veya YouTube'da müzik/video araması açar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "URL veya arama kelimesi"},
+                    "platform": {"type": "string", "enum": ["browser", "youtube"], "default": "browser"},
+                },
+                "required": ["target"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_note",
+            "description": "Kullanıcı için kalıcı bir not kaydeder.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+                "required": ["title", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_notes",
+            "description": "Kayıtlı notları listeler veya içinde arama yapar.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Opsiyonel arama kelimesi"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_note",
+            "description": "Verilen ID'ye sahip notu siler. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {"note_id": {"type": "integer"}},
+                "required": ["note_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_reminder",
+            "description": "Belirli dakika sonra veya belirli tarih-saatte hatırlatıcı kurar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "Hatırlatılacak konu"},
+                    "in_minutes": {"type": "integer", "description": "Kaç dakika sonra hatırlatılsın"},
+                    "remind_at": {"type": "string", "description": "ISO tarih-saat (ör: 2026-11-25T15:30:00)"},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_reminders",
+            "description": "Bekleyen hatırlatıcıları listeler.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_memory",
+            "description": "Kullanıcının adını, tercihlerini veya önemli bir bilgisini uzun süreli hafızaya kaydeder.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "Kısa anahtar (ör: isim, sehir, favori_muzik)"},
+                    "value": {"type": "string", "description": "Değer"},
+                },
+                "required": ["key", "value"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "morning_briefing",
+            "description": "Günaydın özeti: tarih/saat, hava durumu, bekleyen hatırlatmalar ve son notları getirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {"city": {"type": "string", "description": "Opsiyonel şehir adı"}},
+            },
+        },
+    },
+]
+
+
+def needs_confirmation(tool_name: str, security_mode: str) -> tuple[bool, str]:
+    """(onay_gerekli_mi, tamamen_engelli_mi_mesaji) döner."""
+    risk = TOOL_RISK.get(tool_name, "confirm")
+    if risk == "safe":
+        return False, ""
+    if security_mode == "safe_only":
+        return False, "Güvenlik modu 'safe_only' olduğu için bu işlem engellendi."
+    if security_mode == "autonomous":
+        return False, ""
+    return True, ""
+
+
+async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: MemoryStore, settings: Settings) -> str:
+    if isinstance(raw_args, str):
+        try:
+            args = json.loads(raw_args) if raw_args.strip() else {}
+        except json.JSONDecodeError:
+            args = {}
+    else:
+        args = raw_args or {}
+
+    try:
+        if name == "get_system_status":
+            res = await asyncio.to_thread(system.get_system_status)
+        elif name == "open_app":
+            res = await asyncio.to_thread(system.open_app, args.get("app_name", ""))
+        elif name == "close_app":
+            res = await asyncio.to_thread(system.close_app, args.get("app_name", ""))
+        elif name == "set_volume":
+            res = await asyncio.to_thread(system.set_volume, args.get("level"), args.get("mute"))
+        elif name == "set_brightness":
+            res = await asyncio.to_thread(system.set_brightness, args.get("level", 70))
+        elif name == "power_action":
+            res = await asyncio.to_thread(system.power_action, args.get("action", ""))
+        elif name == "run_powershell":
+            res = await system.run_powershell(args.get("command", ""))
+        elif name == "analyze_screen":
+            res = await vision.analyze_screen(args.get("question", ""), settings)
+        elif name == "web_search":
+            res = await web.web_search(args.get("query", ""), args.get("max_results", 5))
+        elif name == "fetch_webpage":
+            res = await web.fetch_webpage(args.get("url", ""))
+        elif name == "open_url":
+            res = await asyncio.to_thread(web.open_url, args.get("target", ""), args.get("platform", "browser"))
+        elif name == "add_note":
+            res = {"ok": True, "note": memory.add_note(args.get("title", "Not"), args.get("content", ""))}
+        elif name == "list_notes":
+            res = {"ok": True, "notes": memory.list_notes(args.get("query"))}
+        elif name == "delete_note":
+            deleted = memory.delete_note(int(args.get("note_id", -1)))
+            res = {"ok": deleted, "note_id": args.get("note_id")}
+        elif name == "add_reminder":
+            res = personal.add_reminder_smart(
+                memory,
+                text=args.get("text", ""),
+                remind_at=args.get("remind_at"),
+                in_minutes=args.get("in_minutes"),
+            )
+        elif name == "list_reminders":
+            res = {"ok": True, "reminders": memory.list_reminders(include_done=False)}
+        elif name == "save_memory":
+            res = {"ok": True, "saved": memory.save_fact(args.get("key", ""), args.get("value", ""))}
+        elif name == "morning_briefing":
+            res = await personal.morning_briefing(memory, settings, args.get("city"))
+        else:
+            res = {"ok": False, "error": f"Bilinmeyen araç: {name}"}
+    except Exception as exc:
+        res = {"ok": False, "error": str(exc)}
+
+    return json.dumps(res, ensure_ascii=False)

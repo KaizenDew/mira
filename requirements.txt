@@ -1,0 +1,26 @@
+# Web sunucusu ve WebSocket
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-dotenv>=1.0.1
+pydantic>=2.9.0
+
+# AI & HTTP
+openai>=1.55.0
+httpx>=0.27.2
+beautifulsoup4>=4.12.3
+duckduckgo-search>=7.0.0
+
+# Ses (Ücretsiz Türkçe Nöral TTS)
+edge-tts>=6.1.15
+
+# PC Kontrolü ve Ekran Görüntüsü
+psutil>=6.1.0
+mss>=9.0.1
+Pillow>=10.4.0
+pycaw>=20240210; sys_platform == "win32"
+comtypes>=1.4.8; sys_platform == "win32"
+screen-brightness-control>=0.23.0; sys_platform == "win32"
+
+# Zamanlayıcı ve Test
+APScheduler>=3.10.4
+pytest>=8.3.0

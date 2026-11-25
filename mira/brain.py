@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Awaitable, Callable
+
+from openai import AsyncOpenAI
+
+from mira.config import Settings
+from mira.memory import MemoryStore
+from mira.tools import TOOL_SCHEMAS, execute_tool, needs_confirmation
+
+EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
+ConfirmCallback = Callable[[str, str, str], Awaitable[bool]]
+
+
+class _ThinkSplitter:
+    """Bazı modeller <think>...</think> etiketini content içinde yollar; canlı ayırır."""
+
+    def __init__(self) -> None:
+        self.in_think = False
+        self.buf = ""
+
+    def push(self, chunk: str) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        self.buf += chunk
+        while self.buf:
+            tag = "</think>" if self.in_think else "<think>"
+            idx = self.buf.find(tag)
+            if idx >= 0:
+                piece = self.buf[:idx]
+                if piece:
+                    out.append(("thinking" if self.in_think else "token", piece))
+                self.buf = self.buf[idx + len(tag) :]
+                self.in_think = not self.in_think
+                continue
+            keep = 0
+            for k in range(min(len(tag) - 1, len(self.buf)), 0, -1):
+                if tag.startswith(self.buf[-k:]):
+                    keep = k
+                    break
+            emit = self.buf[: len(self.buf) - keep]
+            if emit:
+                out.append(("thinking" if self.in_think else "token", emit))
+            self.buf = self.buf[len(self.buf) - keep :]
+            break
+        return out
+
+    def flush(self) -> list[tuple[str, str]]:
+        if not self.buf:
+            return []
+        res = [("thinking" if self.in_think else "token", self.buf)]
+        self.buf = ""
+        return res
+
+
+class MiraBrain:
+    def __init__(self, settings: Settings, memory: MemoryStore, client: AsyncOpenAI | None = None) -> None:
+        self.settings = settings
+        self.memory = memory
+        self._client = client
+
+    def _get_client(self) -> AsyncOpenAI:
+        if self._client is not None:
+            return self._client
+        return AsyncOpenAI(
+            base_url=self.settings.nvidia_base_url,
+            api_key=self.settings.nvidia_api_key,
+        )
+
+    def _build_system_prompt(self) -> str:
+        facts = self.memory.list_facts()
+        fact_block = ""
+        if facts:
+            lines = "\n".join(f"- {f['key']}: {f['value']}" for f in facts)
+            fact_block = f"\n\nKullanıcı hakkında hatırladığın bilgiler:\n{lines}"
+
+        now_str = datetime.now().strftime("%d.%m.%Y %H:%M (%A)")
+        return (
+            f"Sen '{self.settings.assistant_name}' adlı Jarvis tarzı kişisel yapay zekâ asistanısın. "
+            f"Şu anki tarih/saat: {now_str}.\n"
+            "Kurallar:\n"
+            "- Doğal, net ve akıcı Türkçe konuş. Cevapların sesli okunabileceği için gereksiz uzun listelerden kaçın; "
+            "detay istenmedikçe 1-3 cümlede öz cevap ver.\n"
+            "- Bilgisayar kontrolü, ekran inceleme, web araması, not veya hatırlatıcı gerektiğinde mutlaka araçları (tools) kullan.\n"
+            "- Kullanıcı kendisiyle ilgili kalıcı bir bilgi paylaştığında (ad, şehir, tercih vb.) save_memory aracını çağır.\n"
+            "- Kullanıcı bir riskli işlemi reddederse bunu saygıyla kabul et ve alternatif öner."
+            f"{fact_block}"
+        )
+
+    async def chat(
+        self,
+        user_text: str,
+        on_event: EventCallback,
+        on_confirm: ConfirmCallback,
+        thinking: bool | None = None,
+    ) -> str:
+        if not self.settings.has_api_key and self._client is None:
+            msg = "NVIDIA_API_KEY tanımlı değil. Proje klasöründeki .env dosyasına anahtarını ekleyip Mira'yı yeniden başlat."
+            await on_event({"type": "error", "message": msg})
+            return ""
+
+        use_thinking = self.settings.enable_thinking if thinking is None else thinking
+        history = self.memory.get_recent_messages(limit=20)
+        self.memory.add_message("user", user_text)
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": self._build_system_prompt()},
+            *history,
+            {"role": "user", "content": user_text},
+        ]
+
+        client = self._get_client()
+        final_parts: list[str] = []
+
+        for _ in range(self.settings.max_tool_rounds):
+            stream = await client.chat.completions.create(
+                model=self.settings.nvidia_model,
+                messages=messages,
+                tools=TOOL_SCHEMAS,
+                tool_choice="auto",
+                temperature=0.6,
+                top_p=0.95,
+                max_tokens=self.settings.max_tokens,
+                stream=True,
+                extra_body={"chat_template_kwargs": {"enable_thinking": use_thinking}},
+            )
+
+            round_text = ""
+            tool_calls_map: dict[int, dict[str, str]] = {}
+            splitter = _ThinkSplitter()
+
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+
+                reasoning = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+                if reasoning:
+                    await on_event({"type": "thinking", "text": reasoning})
+
+                if delta.content:
+                    for kind, piece in splitter.push(delta.content):
+                        if kind == "token":
+                            round_text += piece
+                        await on_event({"type": kind, "text": piece})
+
+                if delta.tool_calls:
+                    for tc in delta.tool_calls:
+                        idx = tc.index if tc.index is not None else len(tool_calls_map)
+                        cur = tool_calls_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                        if tc.id:
+                            cur["id"] = tc.id
+                        if tc.function and tc.function.name and not cur["name"]:
+                            cur["name"] = tc.function.name
+                        if tc.function and tc.function.arguments:
+                            cur["arguments"] += tc.function.arguments
+
+            for kind, piece in splitter.flush():
+                if kind == "token":
+                    round_text += piece
+                await on_event({"type": kind, "text": piece})
+
+            if round_text:
+                final_parts.append(round_text)
+
+            ordered_calls = [
+                {
+                    "id": tc["id"] or f"call_{i}",
+                    "name": tc["name"],
+                    "arguments": tc["arguments"] or "{}",
+                }
+                for i, (_, tc) in enumerate(sorted(tool_calls_map.items()))
+                if tc["name"]
+            ]
+
+            if not ordered_calls:
+                full_answer = "\n".join(final_parts).strip()
+                if full_answer:
+                    self.memory.add_message("assistant", full_answer)
+                return full_answer
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": round_text or "",
+                    "tool_calls": [
+                        {
+                            "id": tc["id"],
+                            "type": "function",
+                            "function": {"name": tc["name"], "arguments": tc["arguments"]},
+                        }
+                        for tc in ordered_calls
+                    ],
+                }
+            )
+
+            for tc in ordered_calls:
+                await on_event({"type": "tool_call", "id": tc["id"], "name": tc["name"], "arguments": tc["arguments"]})
+
+                ask_confirm, blocked_msg = needs_confirmation(tc["name"], self.settings.security_mode)
+                if blocked_msg:
+                    result_str = f'{{"ok": false, "error": "{blocked_msg}"}}'
+                elif ask_confirm:
+                    approved = await on_confirm(tc["id"], tc["name"], tc["arguments"])
+                    if not approved:
+                        result_str = '{"ok": false, "rejected_by_user": true, "message": "Kullanıcı bu işleme izin vermedi."}'
+                    else:
+                        result_str = await execute_tool(tc["name"], tc["arguments"], self.memory, self.settings)
+                else:
+                    result_str = await execute_tool(tc["name"], tc["arguments"], self.memory, self.settings)
+
+                await on_event(
+                    {
+                        "type": "tool_result",
+                        "id": tc["id"],
+                        "name": tc["name"],
+                        "result": result_str[:2500],
+                    }
+                )
+                messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result_str})
+
+        await on_event({"type": "error", "message": "Maksimum araç turu aşıldı."})
+        return "\n".join(final_parts).strip()
