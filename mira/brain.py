@@ -119,13 +119,28 @@ class MiraBrain:
 
         client = self._get_client()
         final_parts: list[str] = []
+        any_tool_called = False
+        forced_retry = False
+
+        _ACTION_HINTS = (
+            "aç", "oynat", "çal", "başlat", "arat", "google", "chrome", "spotify", "youtube",
+            "yan yana", "böl", "küçült", "kapat", "temizle", "yedekle", "hatırlat", "ses", "parlaklık",
+        )
+        _CLAIM_HINTS = (
+            "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
+            "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı",
+        )
+        user_lower = user_text.lower()
+        expects_action = any(k in user_lower for k in _ACTION_HINTS)
 
         for _ in range(self.settings.max_tool_rounds):
+            tool_choice_mode = "required" if forced_retry else "auto"
+            forced_retry = False
             stream = await client.chat.completions.create(
                 model=self.settings.nvidia_model,
                 messages=messages,
                 tools=TOOL_SCHEMAS,
-                tool_choice="auto",
+                tool_choice=tool_choice_mode,
                 temperature=0.6,
                 top_p=0.95,
                 max_tokens=self.settings.max_tokens,
@@ -134,8 +149,13 @@ class MiraBrain:
             )
 
             round_text = ""
+            buffered_tokens: list[str] = []
             tool_calls_map: dict[int, dict[str, str]] = {}
             splitter = _ThinkSplitter()
+
+            # İlk turda eylem bekleniyorsa ve henüz araç çağrılmadıysa token'ları kısa tamponla
+            # (halüsinasyon yakalanırsa kullanıcıya sahte "açıldı" metni gitmesin)
+            buffer_this_round = expects_action and not any_tool_called
 
             async for chunk in stream:
                 if not chunk.choices:
@@ -150,7 +170,12 @@ class MiraBrain:
                     for kind, piece in splitter.push(delta.content):
                         if kind == "token":
                             round_text += piece
-                        await on_event({"type": kind, "text": piece})
+                            if buffer_this_round:
+                                buffered_tokens.append(piece)
+                            else:
+                                await on_event({"type": kind, "text": piece})
+                        else:
+                            await on_event({"type": kind, "text": piece})
 
                 if delta.tool_calls:
                     for tc in delta.tool_calls:
@@ -166,10 +191,12 @@ class MiraBrain:
             for kind, piece in splitter.flush():
                 if kind == "token":
                     round_text += piece
-                await on_event({"type": kind, "text": piece})
-
-            if round_text:
-                final_parts.append(round_text)
+                    if buffer_this_round:
+                        buffered_tokens.append(piece)
+                    else:
+                        await on_event({"type": kind, "text": piece})
+                else:
+                    await on_event({"type": kind, "text": piece})
 
             ordered_calls = [
                 {
@@ -182,10 +209,39 @@ class MiraBrain:
             ]
 
             if not ordered_calls:
+                # Halüsinasyon koruyucusu: eylem istendi ama hiç araç çağrılmadan "açıldı/yapıldı" dediyse zorla araç çağırttır!
+                if buffer_this_round and any(c in round_text.lower() for c in _CLAIM_HINTS):
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "HATA: Hiçbir araç çağırmadan işlemi yaptığını söyledin! "
+                                "Kullanıcının isteğini gerçekleştirmek için ŞİMDİ MUTLAKA uygun aracı çağır "
+                                "(Chrome'da arama/site açmak için open_url, Spotify/YouTube çalmak için play_music, "
+                                "ekran bölmek için split_screen)."
+                            ),
+                        }
+                    )
+                    forced_retry = True
+                    continue
+
+                if buffer_this_round and buffered_tokens:
+                    for tok in buffered_tokens:
+                        await on_event({"type": "token", "text": tok})
+
+                if round_text:
+                    final_parts.append(round_text)
                 full_answer = "\n".join(final_parts).strip()
                 if full_answer:
                     self.memory.add_message("assistant", full_answer)
                 return full_answer
+
+            any_tool_called = True
+            if round_text:
+                if buffer_this_round and buffered_tokens:
+                    for tok in buffered_tokens:
+                        await on_event({"type": "token", "text": tok})
+                final_parts.append(round_text)
 
             messages.append(
                 {

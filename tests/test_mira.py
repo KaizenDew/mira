@@ -288,3 +288,36 @@ def test_ws_confirm_tool_rejection(tmp_path: Path):
 
         assert got_approval is True
         assert "çalıştırmadım" in tokens
+
+
+def test_anti_hallucination_tool_guard(tmp_path: Path):
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+
+    # Tur 1: Model araç çağırmadan sahte "açıldı" der -> Guard yakalayıp tool_choice="required" ile yeniden zorlar
+    # Tur 2: Model gerçekten add_note çağırır -> Tur 3: Gerçek yanıt verir
+    fake_client = _FakeOpenAI(
+        [
+            [_Chunk([_Choice(_Delta(content="Chrome'da açıldı ve oynatılıyor!"))])],
+            [_Chunk([_Choice(_Delta(tool_calls=[_ToolCallDelta(0, "c_real", _FnDelta("add_note", '{"title":"Guard","content":"ok"}'))]))])],
+            [_Chunk([_Choice(_Delta(content="Gerçekten çalıştırdım!"))])],
+        ]
+    )
+    brain = MiraBrain(cfg, mem, client=fake_client)
+    app = create_app(settings=cfg, brain_override=brain)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "chat", "text": "Spotify web aç ve oynat", "speak": False})
+            received = []
+            while True:
+                ev = ws.receive_json()
+                received.append(ev)
+                if ev["type"] == "done":
+                    break
+
+        tokens = "".join(e["text"] for e in received if e["type"] == "token")
+        assert "Gerçekten çalıştırdım!" in tokens
+        assert "Chrome'da açıldı" not in tokens
+        assert fake_client.chat.completions.calls[1]["tool_choice"] == "required"
+        assert any(e["type"] == "tool_call" and e["name"] == "add_note" for e in received)

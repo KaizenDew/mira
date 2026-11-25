@@ -115,7 +115,13 @@ def open_in_browser(url: str, preferred_browser: str = "") -> str:
         if preferred_browser:
             exe = _find_browser_exe(preferred_browser)
             if exe:
-                # Chrome doğrudan URL argümanı alır (--new-tab Chrome bayrağı değildir); aktif Chrome'da yeni sekme açar
+                # Chrome zaten açıksa önce penceresini öne getir, sonra URL'yi gönder
+                if preferred_browser.strip().lower() in {"chrome", "google chrome"} and _is_process_running("chrome"):
+                    try:
+                        focus_window("chrome")
+                        time.sleep(0.15)
+                    except Exception:
+                        pass
                 try:
                     subprocess.Popen([exe, url])
                     return preferred_browser

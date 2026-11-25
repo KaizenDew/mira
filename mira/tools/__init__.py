@@ -919,5 +919,15 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
         res = {"ok": False, "error": str(exc)}
 
     out_str = json.dumps(res, ensure_ascii=False)
-    print(f"[Mira Tool] {name}({args}) -> {out_str[:220]}", flush=True)
+    line = f"[Mira Tool] {name}({args}) -> {out_str[:220]}"
+    print(line, flush=True)
+    try:
+        from datetime import datetime
+
+        log_path = settings.data_dir / "tool_calls.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now().isoformat(timespec='seconds')} {line}\n")
+    except Exception:
+        pass
     return out_str
