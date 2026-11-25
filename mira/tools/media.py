@@ -101,7 +101,11 @@ def open_in_browser(url: str, preferred_browser: str = "") -> str:
     if preferred_browser:
         exe = _find_browser_exe(preferred_browser)
         if exe:
-            subprocess.Popen([exe, "--new-tab", url])
+            if platform.system() == "Windows":
+                # Windows Shell 'start' ile açmak arka plan sunucusundan bile aktif Chrome'da sekme açar
+                subprocess.Popen(["cmd", "/c", "start", "", exe, "--new-tab", url])
+            else:
+                subprocess.Popen([exe, "--new-tab", url])
             return preferred_browser
     if platform.system() == "Windows":
         try:

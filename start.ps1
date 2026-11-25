@@ -30,4 +30,4 @@ Start-Job -ScriptBlock {
     Start-Process $targetUrl
 } -ArgumentList $url | Out-Null
 
-& $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port
+& $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port --reload --reload-dir mira
