@@ -247,7 +247,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "İnternette güncel bilgi, haber veya konu arar.",
+            "description": "Arka planda internetten metin/bilgi çeker (tarayıcı açmaz!). Kullanıcının sorusunu yanıtlamak için bilgi toplarken kullan; tarayıcıda/Chrome'da arama açmak için bunu DEĞİL open_url kullan!",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -274,11 +274,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "open_url",
-            "description": "Tarayıcıda bir web sitesi veya YouTube'da müzik/video araması açar.",
+            "description": "Chrome tarayıcısında GERÇEK yeni sekme açar: web sitesi, Google araması ('Chrome'dan X arat', 'Google'da X ara ve aç') veya YouTube araması için MUTLAKA bunu kullan!",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "target": {"type": "string", "description": "URL veya arama kelimesi"},
+                    "target": {"type": "string", "description": "URL veya Google/YouTube'da aranacak metin"},
                     "platform": {"type": "string", "enum": ["browser", "youtube"], "default": "browser"},
                 },
                 "required": ["target"],
@@ -918,4 +918,6 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
     except Exception as exc:
         res = {"ok": False, "error": str(exc)}
 
-    return json.dumps(res, ensure_ascii=False)
+    out_str = json.dumps(res, ensure_ascii=False)
+    print(f"[Mira Tool] {name}({args}) -> {out_str[:220]}", flush=True)
+    return out_str

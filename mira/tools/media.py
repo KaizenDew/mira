@@ -97,20 +97,35 @@ def _find_browser_exe(preferred: str = "chrome") -> str | None:
 
 
 def open_in_browser(url: str, preferred_browser: str = "") -> str:
-    """URL'yi tercihen Chrome/Edge'de yeni sekme olarak açar (cmd.exe kullanmadan, ShellExecuteW ile)."""
+    """URL'yi tercihen Chrome/Edge'de yeni sekme olarak açar (cmd.exe kullanmadan, doğrudan ShellExecuteW/Popen ile)."""
     if platform.system() == "Windows":
+        from ctypes import wintypes
+
         shell32 = ctypes.windll.shell32
+        shell32.ShellExecuteW.argtypes = [
+            wintypes.HWND,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            ctypes.c_int,
+        ]
+        shell32.ShellExecuteW.restype = ctypes.c_void_p
+
         if preferred_browser:
             exe = _find_browser_exe(preferred_browser)
             if exe:
-                # ShellExecuteW cmd.exe'den geçmez; '&', '%20', '=' karakterlerini bozmaz ve aktif Chrome'da sekme açar
-                rc = shell32.ShellExecuteW(None, "open", exe, f'--new-tab "{url}"', None, 1)
-                if rc > 32:
+                # Chrome doğrudan URL argümanı alır (--new-tab Chrome bayrağı değildir); aktif Chrome'da yeni sekme açar
+                try:
+                    subprocess.Popen([exe, url])
                     return preferred_browser
-                subprocess.Popen([exe, "--new-tab", url])
-                return preferred_browser
+                except OSError:
+                    rc = shell32.ShellExecuteW(None, "open", exe, f'"{url}"', None, 1)
+                    if rc and int(rc) > 32:
+                        return preferred_browser
+
         rc = shell32.ShellExecuteW(None, "open", url, None, None, 1)
-        if rc > 32:
+        if rc and int(rc) > 32:
             return "default_browser"
         try:
             os.startfile(url)  # type: ignore[attr-defined]
@@ -120,7 +135,7 @@ def open_in_browser(url: str, preferred_browser: str = "") -> str:
     elif preferred_browser:
         exe = _find_browser_exe(preferred_browser)
         if exe:
-            subprocess.Popen([exe, "--new-tab", url])
+            subprocess.Popen([exe, url])
             return preferred_browser
     webbrowser.open_new_tab(url)
     return "default_browser"

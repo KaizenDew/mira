@@ -160,9 +160,12 @@ async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tupl
         resp = await client.post(url, json=payload)
         resp.raise_for_status()
         data = resp.json()
-        b64_pcm = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
-        pcm = base64.b64decode(b64_pcm)
-        return _pcm_to_wav(pcm, 24000), "audio/wav"
+        inline = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+        raw = base64.b64decode(inline["data"])
+        mime = (inline.get("mimeType") or "").lower()
+        if "wav" in mime or "mpeg" in mime or "mp3" in mime or "ogg" in mime:
+            return raw, mime.split(";")[0]
+        return _pcm_to_wav(raw, 24000), "audio/wav"
 
 
 async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> tuple[bytes, str]:
@@ -208,7 +211,8 @@ async def synthesize_speech_audio(
         vname = voice.split(":", 1)[1] or "Kore"
         try:
             return await _gemini_tts(cleaned, gemini_api_key, vname)
-        except Exception:
+        except Exception as exc:
+            print(f"[Mira Gemini TTS HATA] {exc}", flush=True)
             voice = "tr-TR-EmelNeural"
 
     if elevenlabs_api_key and voice.startswith("elevenlabs"):
