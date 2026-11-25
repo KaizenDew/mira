@@ -34,6 +34,8 @@ class Settings:
     data_dir: Path
     default_city: str
     security_mode: str  # balanced | safe_only | autonomous
+    spotify_client_id: str = ""
+    spotify_redirect_uri: str = "http://127.0.0.1:8765/api/spotify/callback"
     max_tokens: int = 4096
     max_tool_rounds: int = 8
 
@@ -55,6 +57,10 @@ def load_settings() -> Settings:
     if mode not in {"balanced", "safe_only", "autonomous"}:
         mode = "balanced"
 
+    host = os.getenv("HOST", "127.0.0.1").strip()
+    port = int(os.getenv("PORT", "8765"))
+    default_sp_redirect = f"http://{host}:{port}/api/spotify/callback"
+
     return Settings(
         assistant_name=os.getenv("ASSISTANT_NAME", "Mira").strip() or "Mira",
         nvidia_api_key=os.getenv("NVIDIA_API_KEY", "").strip(),
@@ -68,9 +74,11 @@ def load_settings() -> Settings:
         elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", "").strip(),
         elevenlabs_voice_id=os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip(),
         local_tts_url=os.getenv("LOCAL_TTS_URL", "").strip(),
-        host=os.getenv("HOST", "127.0.0.1").strip(),
-        port=int(os.getenv("PORT", "8765")),
+        host=host,
+        port=port,
         data_dir=data_dir,
         default_city=os.getenv("DEFAULT_CITY", "Istanbul").strip() or "Istanbul",
         security_mode=mode,
+        spotify_client_id=os.getenv("SPOTIFY_CLIENT_ID", "").strip(),
+        spotify_redirect_uri=os.getenv("SPOTIFY_REDIRECT_URI", default_sp_redirect).strip() or default_sp_redirect,
     )

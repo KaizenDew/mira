@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -15,6 +15,12 @@ from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
 from mira.tools.media import media_control
+from mira.tools.spotify import (
+    build_pkce_auth_url,
+    disconnect_spotify_api,
+    exchange_pkce_code,
+    spotify_status,
+)
 from mira.tools.system import get_system_status, launch_work_profile
 from mira.voice import (
     ELEVENLABS_VOICES,
@@ -192,6 +198,37 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.post("/api/media/{action}")
     async def api_media(action: str):
         return await asyncio.to_thread(media_control, action)
+
+    @app.get("/api/spotify/status")
+    async def api_spotify_status():
+        return await spotify_status(cfg)
+
+    @app.get("/api/spotify/login")
+    async def api_spotify_login():
+        res = build_pkce_auth_url(cfg)
+        if not res.get("ok"):
+            return JSONResponse(res, status_code=400)
+        return RedirectResponse(res["auth_url"])
+
+    @app.get("/api/spotify/callback")
+    async def api_spotify_callback(code: str = "", state: str = "", error: str = ""):
+        if error:
+            return HTMLResponse(f"<h3>Spotify bağlantısı iptal edildi: {error}</h3>", status_code=400)
+        if not code or not state:
+            return HTMLResponse("<h3>Eksik Spotify OAuth parametreleri.</h3>", status_code=400)
+        res = await exchange_pkce_code(cfg, code, state)
+        if not res.get("ok"):
+            return HTMLResponse(f"<h3>Spotify bağlantısı başarısız: {res.get('error')}</h3>", status_code=400)
+        return HTMLResponse(
+            "<html><body style='background:#0b101b;color:#e6f1ff;font-family:sans-serif;padding:40px;text-align:center'>"
+            "<h2 style='color:#1ed760'>Spotify Mira'ya başarıyla bağlandı!</h2>"
+            "<p>Bu sekmeyi kapatıp Mira'dan doğrudan şarkı çalabilirsin.</p>"
+            "</body></html>"
+        )
+
+    @app.post("/api/spotify/disconnect")
+    async def api_spotify_disconnect():
+        return disconnect_spotify_api(cfg)
 
     @app.get("/api/status")
     async def api_status():

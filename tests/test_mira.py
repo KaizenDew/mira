@@ -321,3 +321,56 @@ def test_anti_hallucination_tool_guard(tmp_path: Path):
         assert "Chrome'da açıldı" not in tokens
         assert fake_client.chat.completions.calls[1]["tool_choice"] == "required"
         assert any(e["type"] == "tool_call" and e["name"] == "add_note" for e in received)
+
+
+def test_spotify_system_components(tmp_path: Path):
+    import asyncio
+    from PIL import Image, ImageDraw
+    from mira.tools.spotify import (
+        _matches_expected,
+        build_pkce_auth_url,
+        find_green_play_button_in_image,
+        resolve_spotify_entity,
+    )
+
+    # 1. Sentetik Spotify ekran görüntüsünde #1ED760 yeşil Play butonunu kesin bulmalı
+    img = Image.new("RGB", (600, 400), (18, 18, 18))
+    draw = ImageDraw.Draw(img)
+    # Koyu sayfa içinde (120, 180) merkezli 56px çaplı Spotify yeşili Play butonu
+    draw.ellipse((92, 152, 148, 208), fill=(30, 215, 96))
+    # Beyaz başka bir buton (alt bar gibi) -> yok sayılmalı
+    draw.ellipse((280, 320, 320, 360), fill=(245, 245, 245))
+    pt = find_green_play_button_in_image(img)
+    assert pt is not None
+    assert abs(pt[0] - 120) <= 10 and abs(pt[1] - 180) <= 10
+
+    # Yeşil buton yoksa None dönmeli
+    blank = Image.new("RGB", (400, 300), (18, 18, 18))
+    assert find_green_play_button_in_image(blank) is None
+
+    # 2. Doğrudan URL ve URI çözümleme
+    ent_url = asyncio.run(resolve_spotify_entity("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"))
+    assert ent_url and ent_url["uri"] == "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+    ent_uri = asyncio.run(resolve_spotify_entity("spotify:album:1234567890123456789012"))
+    assert ent_uri and ent_uri["type"] == "album" and ent_uri["id"] == "1234567890123456789012"
+
+    # 3. Türkçe şarkı eşleştirme
+    assert _matches_expected("Dans Et", "Hayko Cepkin", "Dans Et", "dans et hayko") is True
+    assert _matches_expected("Ölüyorum", "Hayko Cepkin", "Dans Et", "dans et") is False
+
+    # 4. PKCE OAuth URL üretimi ve güvenlik risk kayıtları
+    cfg = _make_settings(tmp_path)
+    assert build_pkce_auth_url(cfg)["ok"] is False  # Client ID yokken açıklayıcı hata
+    cfg_with_sp = Settings(**{**cfg.__dict__, "spotify_client_id": "test_client_123"})
+    auth = build_pkce_auth_url(cfg_with_sp)
+    assert auth["ok"] is True and "code_challenge_method=S256" in auth["auth_url"]
+
+    for tool_name in ("spotify_play", "spotify_now_playing", "spotify_control", "spotify_queue", "spotify_status"):
+        assert needs_confirmation(tool_name, "balanced") == (False, "")
+
+    # 5. HTTP /api/spotify/status endpoint kontrolü
+    mem = MemoryStore(cfg.db_path)
+    app = create_app(settings=cfg, brain_override=MiraBrain(cfg, mem, client=_FakeOpenAI([])))
+    with TestClient(app) as client:
+        st = client.get("/api/spotify/status").json()
+        assert st["ok"] is True and st["api_connected"] is False

@@ -6,7 +6,7 @@ from typing import Any
 
 from mira.config import Settings
 from mira.memory import MemoryStore
-from mira.tools import automation, files, media, personal, system, vision, web, windows
+from mira.tools import automation, files, media, personal, spotify, system, vision, web, windows
 
 # "safe": otomatik çalışır | "confirm": dengeli modda kullanıcı onayı ister
 TOOL_RISK: dict[str, str] = {
@@ -41,6 +41,11 @@ TOOL_RISK: dict[str, str] = {
     "save_routine": "safe",
     "list_routines": "safe",
     "play_music": "safe",
+    "spotify_play": "safe",
+    "spotify_now_playing": "safe",
+    "spotify_control": "safe",
+    "spotify_queue": "safe",
+    "spotify_status": "safe",
     "media_control": "safe",
     "list_windows": "safe",
     "focus_window": "safe",
@@ -579,7 +584,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "play_music",
-            "description": "Spotify (masaüstü uygulaması veya Chrome'da open.spotify.com) ya da YouTube'da şarkı/müzik açıp oynatır. Kullanıcı 'Chrome'dan Spotify aç ve oynat' dediğinde platform='spotify_web' ve browser='chrome' kullan!",
+            "description": "Spotify veya YouTube'da şarkı/müzik açıp oynatır. YouTube için platform='youtube', Spotify için spotify_play veya platform='spotify'/'spotify_web' kullan.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -588,6 +593,67 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "browser": {"type": "string", "description": "Opsiyonel tarayıcı: chrome, edge"},
                 },
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_play",
+            "description": "Spotify'da belirtilen şarkıyı, sanatçıyı, albümü veya çalma listesini kesin olarak bulup oynatır (API bağlıysa doğrudan API ile, değilse masaüstü/Chrome Spotify'da otomatik başlatır ve doğrular).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Şarkı adı, sanatçı, albüm, çalma listesi veya Spotify linki/URI'si"},
+                    "item_type": {"type": "string", "enum": ["track", "artist", "album", "playlist"], "default": "track"},
+                    "mode": {"type": "string", "enum": ["auto", "desktop", "web"], "default": "auto", "description": "Chrome/Web istenirse 'web', masaüstü uygulaması için 'desktop' veya 'auto'"},
+                    "browser": {"type": "string", "description": "Web modu için tarayıcı (ör: chrome, edge)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_now_playing",
+            "description": "Spotify'da şu an hangi şarkının ve sanatçının çaldığını, oynatma durumunu ve süresini söyler.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_control",
+            "description": "Spotify oynatmasını kontrol eder: pause (duraklat), resume (devam), next (sonraki), previous (önceki), shuffle, repeat, volume (Spotify ses düzeyi 0-100).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["pause", "resume", "next", "previous", "shuffle", "repeat", "volume"]},
+                    "value": {"type": "string", "description": "volume için 0-100, shuffle için true/false, repeat için track/context/off"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_queue",
+            "description": "Aranan şarkıyı Spotify çalma sırasına (queue) ekler.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Sıraya eklenecek şarkı ve sanatçı adı"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_status",
+            "description": "Spotify bağlantısının (resmi API, masaüstü uygulaması, cihazlar, aktif şarkı) genel durumunu döner.",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {
@@ -884,7 +950,28 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
         elif name == "list_routines":
             res = {"ok": True, "routines": memory.list_routines()}
         elif name == "play_music":
-            res = await media.play_music(args.get("query", ""), args.get("platform", "spotify"), args.get("browser", ""))
+            res = await media.play_music(
+                args.get("query", ""),
+                args.get("platform", "spotify"),
+                args.get("browser", ""),
+                settings=settings,
+            )
+        elif name == "spotify_play":
+            res = await spotify.spotify_play(
+                args.get("query", ""),
+                item_type=args.get("item_type", "track"),
+                mode=args.get("mode", "auto"),
+                browser=args.get("browser", "chrome"),
+                settings=settings,
+            )
+        elif name == "spotify_now_playing":
+            res = await spotify.spotify_now_playing(settings=settings)
+        elif name == "spotify_control":
+            res = await spotify.spotify_control(args.get("action", "resume"), args.get("value"), settings=settings)
+        elif name == "spotify_queue":
+            res = await spotify.spotify_queue(args.get("query", ""), settings=settings)
+        elif name == "spotify_status":
+            res = await spotify.spotify_status(settings=settings)
         elif name == "media_control":
             res = await asyncio.to_thread(media.media_control, args.get("action", "play_pause"))
         elif name == "list_windows":
