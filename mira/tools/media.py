@@ -384,22 +384,30 @@ def _play_spotify_sync(query: str, browser: str = "") -> dict[str, Any]:
             _tap_vk(VK_MEDIA_PLAY_PAUSE)
             return {"ok": True, "platform": "spotify_app", "action": "resumed_playback"}
 
-        encoded = urllib.parse.quote(query.strip())
-        os.startfile(f"spotify:search:{encoded}")  # type: ignore[attr-defined]
-        time.sleep(3.5 if not already_open else 2.2)
+        q = query.strip()
+        track_url = _find_spotify_track_url(q)
+        if track_url:
+            track_id = track_url.rstrip("/").split("/")[-1]
+            os.startfile(f"spotify:track:{track_id}")  # type: ignore[attr-defined]
+        else:
+            encoded = urllib.parse.quote(q)
+            os.startfile(f"spotify:search:{encoded}")  # type: ignore[attr-defined]
+
+        time.sleep(3.8 if not already_open else 2.4)
         focus_window("spotify")
-        time.sleep(0.35)
-        for _ in range(3):
-            _tap_vk(SIMPLE_VK["tab"])
-            time.sleep(0.12)
-        _tap_vk(SIMPLE_VK["enter"])
-        time.sleep(0.6)
-        _tap_vk(SIMPLE_VK["enter"])
+        time.sleep(0.4)
+        clicked = _click_play_button_uia("Spotify", exclude_bottom_bar=True)
         return {
             "ok": True,
             "platform": "spotify_app",
-            "query": query.strip(),
-            "note": "Spotify uygulamasında arama açıldı ve ilk sonucu oynatma komutu gönderildi.",
+            "query": q,
+            "direct_track": bool(track_url),
+            "auto_played": clicked,
+            "note": (
+                "Spotify uygulamasında şarkı açıldı ve Çal butonuna basıldı."
+                if clicked
+                else "Spotify uygulamasında şarkı açıldı; Çal butonu henüz yüklenmediyse tek tıkla başlatabilirsin."
+            ),
         }
     except OSError:
         # Spotify masaüstü uygulaması kurulu değilse otomatik olarak Chrome'da Spotify Web'i aç!
