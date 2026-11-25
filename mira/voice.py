@@ -1,9 +1,19 @@
 from __future__ import annotations
 
 import base64
+import io
 import re
+import wave
 
 import httpx
+
+GEMINI_VOICES: list[dict[str, str]] = [
+    {"id": "gemini:Kore", "label": "★ Kore (Gemini — Gerçekçi Doğal Kadın)"},
+    {"id": "gemini:Aoede", "label": "★ Aoede (Gemini — Sıcak & Samimi Kadın)"},
+    {"id": "gemini:Zephyr", "label": "★ Zephyr (Gemini — Canlı Kadın)"},
+    {"id": "gemini:Puck", "label": "★ Puck (Gemini — Doğal Erkek)"},
+    {"id": "gemini:Charon", "label": "★ Charon (Gemini — Derin Jarvis Erkek)"},
+]
 
 ELEVENLABS_VOICES: list[dict[str, str]] = [
     {"id": "elevenlabs:EXAVITQu4vr4xnSDxMaL", "label": "★ Sarah (ElevenLabs — Gerçekçi Türkçe)"},
@@ -14,14 +24,12 @@ ELEVENLABS_VOICES: list[dict[str, str]] = [
 ]
 
 VOICE_PRESETS: list[dict[str, str]] = [
-    {"id": "tr-TR-EmelNeural", "label": "Emel — Anadil Türkçe (Önerilen)"},
-    {"id": "tr-TR-AhmetNeural", "label": "Ahmet — Anadil Türkçe Erkek"},
+    {"id": "tr-TR-EmelNeural", "label": "Emel — Ücretsiz Anadil Türkçe"},
+    {"id": "tr-TR-AhmetNeural", "label": "Ahmet — Ücretsiz Anadil Erkek"},
     {"id": "en-US-AvaMultilingualNeural", "label": "Ava — Çok Dilli Kadın"},
-    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma — Çok Dilli Samimi"},
     {"id": "en-US-AndrewMultilingualNeural", "label": "Andrew — Çok Dilli Erkek"},
 ]
 
-# Türkçe seste yabancı kelimelerin ve büyük harflerin doğal okunması için düzeltmeler
 _TR_PRONUNCIATION: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bMIRA\b"), "Mira"),
     (re.compile(r"\bMİRA\b"), "Mira"),
@@ -117,7 +125,47 @@ class SentenceBuffer:
         return cleaned
 
 
-async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> bytes:
+def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)  # 16-bit PCM
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tuple[bytes, str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": f"Doğal, sıcak, samimi ve akıcı bir Türk gibi, robotik olmadan oku: {text}",
+                    }
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice_name or "Kore"}
+                }
+            },
+        },
+    }
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        b64_pcm = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+        pcm = base64.b64decode(b64_pcm)
+        return _pcm_to_wav(pcm, 24000), "audio/wav"
+
+
+async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> tuple[bytes, str]:
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
     headers = {"xi-api-key": api_key, "Content-Type": "application/json", "Accept": "audio/mpeg"}
     payload = {
@@ -129,22 +177,39 @@ async def _elevenlabs_tts(text: str, api_key: str, voice_id: str) -> bytes:
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
-        return resp.content
+        return resp.content, "audio/mpeg"
 
 
-async def synthesize_speech_mp3(
+async def _local_tts(text: str, url: str) -> tuple[bytes, str]:
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(url, json={"input": text, "language": "tr", "response_format": "mp3"})
+        resp.raise_for_status()
+        mime = resp.headers.get("content-type", "audio/mpeg").split(";")[0]
+        return resp.content, mime
+
+
+async def synthesize_speech_audio(
     text: str,
     voice: str = "tr-TR-EmelNeural",
     rate: str = "-2%",
     pitch: str = "-2Hz",
+    gemini_api_key: str = "",
     elevenlabs_api_key: str = "",
     elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
-) -> bytes:
-    """Doğal Türkçe ses üretir. ElevenLabs anahtarı varsa saf Türkçe (language_code='tr'), yoksa Edge Neural kullanır."""
+    local_tts_url: str = "",
+) -> tuple[bytes, str]:
+    """(audio_bytes, mime_type) döner. Gemini 2.5 Flash TTS, ElevenLabs, Yerel TTS veya Edge-TTS."""
     is_native_tr = voice.startswith("tr-TR")
     cleaned = clean_for_speech(text, turkish_phonetics=is_native_tr)
     if not cleaned:
-        return b""
+        return b"", "audio/mpeg"
+
+    if gemini_api_key and voice.startswith("gemini:"):
+        vname = voice.split(":", 1)[1] or "Kore"
+        try:
+            return await _gemini_tts(cleaned, gemini_api_key, vname)
+        except Exception:
+            voice = "tr-TR-EmelNeural"
 
     if elevenlabs_api_key and voice.startswith("elevenlabs"):
         vid = voice.split(":", 1)[1] if ":" in voice else elevenlabs_voice_id
@@ -153,9 +218,15 @@ async def synthesize_speech_mp3(
         except Exception:
             voice = "tr-TR-EmelNeural"
 
+    if local_tts_url and voice == "local":
+        try:
+            return await _local_tts(cleaned, local_tts_url)
+        except Exception:
+            voice = "tr-TR-EmelNeural"
+
     import edge_tts
 
-    # Anadil Türkçe seslerde hafif sıcak ton (-2Hz, -2%) metalik hissi azaltır
+    is_native_tr = voice.startswith("tr-TR")
     effective_rate = rate if is_native_tr else "+0%"
     effective_pitch = pitch if is_native_tr else "+0Hz"
     communicate = edge_tts.Communicate(cleaned, voice=voice, rate=effective_rate, pitch=effective_pitch)
@@ -163,23 +234,14 @@ async def synthesize_speech_mp3(
     async for chunk in communicate.stream():
         if chunk["type"] == "audio":
             chunks.append(chunk["data"])
-    return b"".join(chunks)
+    return b"".join(chunks), "audio/mpeg"
 
 
-async def synthesize_speech_b64(
-    text: str,
-    voice: str = "tr-TR-EmelNeural",
-    rate: str = "-2%",
-    pitch: str = "-2Hz",
-    elevenlabs_api_key: str = "",
-    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
-) -> str:
-    audio = await synthesize_speech_mp3(
-        text,
-        voice=voice,
-        rate=rate,
-        pitch=pitch,
-        elevenlabs_api_key=elevenlabs_api_key,
-        elevenlabs_voice_id=elevenlabs_voice_id,
-    )
-    return base64.b64encode(audio).decode("ascii") if audio else ""
+async def synthesize_speech_mp3(text: str, voice: str = "tr-TR-EmelNeural", rate: str = "-2%", **kwargs) -> bytes:
+    audio, _ = await synthesize_speech_audio(text, voice=voice, rate=rate, **kwargs)
+    return audio
+
+
+async def synthesize_speech_b64(text: str, voice: str = "tr-TR-EmelNeural", rate: str = "-2%", **kwargs) -> tuple[str, str]:
+    audio, mime = await synthesize_speech_audio(text, voice=voice, rate=rate, **kwargs)
+    return (base64.b64encode(audio).decode("ascii") if audio else ""), mime

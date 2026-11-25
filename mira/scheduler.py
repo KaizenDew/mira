@@ -32,8 +32,9 @@ class ReminderScheduler:
             self.memory.mark_reminder_done(item["id"])
             spoken = f"Hatırlatma zamanı: {item['text']}"
             audio_b64 = ""
+            audio_mime = "audio/mpeg"
             try:
-                audio_b64 = await synthesize_speech_b64(spoken, self.settings.tts_voice, self.settings.tts_rate)
+                audio_b64, audio_mime = await synthesize_speech_b64(spoken, self.settings.tts_voice, self.settings.tts_rate)
             except Exception:
                 pass
             await self.broadcast(
@@ -43,5 +44,6 @@ class ReminderScheduler:
                     "text": item["text"],
                     "remind_at": item["remind_at"],
                     "audio_b64": audio_b64,
+                    "audio_mime": audio_mime,
                 }
             )

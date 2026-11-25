@@ -25,8 +25,10 @@ class Settings:
     enable_thinking: bool
     tts_voice: str
     tts_rate: str
+    gemini_api_key: str
     elevenlabs_api_key: str
     elevenlabs_voice_id: str
+    local_tts_url: str
     host: str
     port: int
     data_dir: Path
@@ -62,8 +64,10 @@ def load_settings() -> Settings:
         enable_thinking=_as_bool(os.getenv("ENABLE_THINKING"), False),
         tts_voice=os.getenv("TTS_VOICE", "tr-TR-EmelNeural").strip(),
         tts_rate=os.getenv("TTS_RATE", "-2%").strip(),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", "").strip(),
         elevenlabs_voice_id=os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL").strip(),
+        local_tts_url=os.getenv("LOCAL_TTS_URL", "").strip(),
         host=os.getenv("HOST", "127.0.0.1").strip(),
         port=int(os.getenv("PORT", "8765")),
         data_dir=data_dir,

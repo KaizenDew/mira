@@ -3,6 +3,7 @@ import TopBar from "./components/TopBar.jsx";
 import MiraCore from "./components/MiraCore.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
 import TelemetrySidebar from "./components/TelemetrySidebar.jsx";
+import NeuralBg from "./components/NeuralBg.jsx";
 
 let msgSeq = 1;
 const nextId = () => `m_${Date.now()}_${msgSeq++}`;
@@ -30,7 +31,9 @@ export default function App() {
   const [voice, setVoice] = useState("tr-TR-EmelNeural");
   const [testingVoice, setTestingVoice] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [elKeyInput, setElKeyInput] = useState("");
+  const [localTtsInput, setLocalTtsInput] = useState("");
   const [savingVoice, setSavingVoice] = useState(false);
   const [speak, setSpeak] = useState(true);
   const [thinking, setThinking] = useState(false);
@@ -48,6 +51,8 @@ export default function App() {
   const activeAssistantIdRef = useRef(null);
   const audioQueueRef = useRef([]);
   const playingAudioRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const analyserRef = useRef(null);
   const recognitionRef = useRef(null);
   const wakeModeRef = useRef(false);
   const speakRef = useRef(true);
@@ -57,7 +62,26 @@ export default function App() {
   useEffect(() => { speakRef.current = speak; }, [speak]);
   useEffect(() => { assistantNameRef.current = config.assistant_name || "Mira"; }, [config.assistant_name]);
 
-  // ---- Doğal Ses Kuyruğu ----
+  // ---- Doğal Ses Kuyruğu + Canlı Web Audio Görselleştirici ----
+  const attachAnalyser = useCallback((audioEl) => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+        const analyser = audioCtxRef.current.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.connect(audioCtxRef.current.destination);
+        analyserRef.current = analyser;
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      const src = audioCtxRef.current.createMediaElementSource(audioEl);
+      src.connect(analyserRef.current);
+    } catch {}
+  }, []);
+
   const playNextAudio = useCallback(() => {
     const next = audioQueueRef.current.shift();
     if (!next) {
@@ -65,18 +89,19 @@ export default function App() {
       setReactor((r) => (r.state === "speaking" ? { state: "idle", label: "HAZIR" } : r));
       return;
     }
-    const audio = new Audio(`data:audio/mpeg;base64,${next}`);
+    const audio = new Audio(`data:${next.mime || "audio/mpeg"};base64,${next.b64}`);
     playingAudioRef.current = audio;
+    attachAnalyser(audio);
     setReactor({ state: "speaking", label: "KONUŞUYOR" });
     audio.onended = () => playNextAudio();
     audio.onerror = () => playNextAudio();
     audio.play().catch(() => playNextAudio());
-  }, []);
+  }, [attachAnalyser]);
 
   const enqueueAudio = useCallback(
-    (b64) => {
+    (b64, mime = "audio/mpeg") => {
       if (!b64) return;
-      audioQueueRef.current.push(b64);
+      audioQueueRef.current.push({ b64, mime });
       if (!playingAudioRef.current) playNextAudio();
     },
     [playNextAudio]
@@ -222,7 +247,7 @@ export default function App() {
             { id: nextId(), kind: "approval", callId: msg.id, name: msg.name, arguments: msg.arguments },
           ]);
         } else if (msg.type === "audio" || msg.type === "audio_chunk") {
-          enqueueAudio(msg.audio_b64);
+          enqueueAudio(msg.audio_b64, msg.audio_mime || "audio/mpeg");
         } else if (msg.type === "done") {
           activeAssistantIdRef.current = null;
           if (!playingAudioRef.current && audioQueueRef.current.length === 0) {
@@ -234,7 +259,7 @@ export default function App() {
             ...prev,
             { id: nextId(), role: "system-note", text: `⏰ Hatırlatma: ${msg.text}` },
           ]);
-          if (speakRef.current && msg.audio_b64) enqueueAudio(msg.audio_b64);
+          if (speakRef.current && msg.audio_b64) enqueueAudio(msg.audio_b64, msg.audio_mime || "audio/mpeg");
           refreshMemory(false);
         } else if (msg.type === "error") {
           activeAssistantIdRef.current = null;
@@ -374,17 +399,27 @@ export default function App() {
     await fetch(`/api/media/${action}`, { method: "POST" });
   };
 
-  const handleSaveElevenLabs = async (e) => {
+  const handleSaveVoiceSettings = async (e) => {
     e.preventDefault();
     setSavingVoice(true);
     try {
       const res = await fetch("/api/voice-settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ elevenlabs_api_key: elKeyInput.trim() }),
+        body: JSON.stringify({
+          gemini_api_key: geminiKeyInput.trim(),
+          elevenlabs_api_key: elKeyInput.trim(),
+          local_tts_url: localTtsInput.trim(),
+        }),
       }).then((r) => r.json());
       if (res.ok) {
-        setConfig((prev) => ({ ...prev, has_elevenlabs: res.has_elevenlabs, voices: res.voices }));
+        setConfig((prev) => ({
+          ...prev,
+          has_gemini_tts: res.has_gemini_tts,
+          has_elevenlabs: res.has_elevenlabs,
+          has_local_tts: res.has_local_tts,
+          voices: res.voices,
+        }));
         setVoice(res.default_voice);
         setVoiceModalOpen(false);
       }
@@ -395,6 +430,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <NeuralBg reactorState={reactor.state} />
       <div className="aurora aurora-1" />
       <div className="aurora aurora-2" />
 
@@ -408,7 +444,7 @@ export default function App() {
         setVoice={setVoice}
         onTestVoice={handleTestVoice}
         onOpenVoiceModal={() => setVoiceModalOpen(true)}
-        hasElevenLabs={!!config.has_elevenlabs}
+        hasElevenLabs={!!(config.has_gemini_tts || config.has_elevenlabs || config.has_local_tts)}
         testingVoice={testingVoice}
         speak={speak}
         setSpeak={setSpeak}
@@ -434,6 +470,7 @@ export default function App() {
           listening={listening}
           speechSupported={speechSupported}
           routines={routines}
+          analyserRef={analyserRef}
           onToggleMic={handleToggleMic}
           onRunPrompt={sendPrompt}
           onAddRoutine={handleAddRoutine}
@@ -455,23 +492,41 @@ export default function App() {
       {voiceModalOpen && (
         <div className="modal-backdrop" onClick={() => setVoiceModalOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>Ultra Gerçekçi İnsan Sesi (ElevenLabs)</h3>
+            <h3>Gerçek İnsan Sesi Stüdyosu</h3>
             <p className="modal-desc">
-              Gerçek insandan ayırt edilemeyen Türkçe ses için{" "}
-              <a href="https://elevenlabs.io" target="_blank" rel="noreferrer">
-                elevenlabs.io
-              </a>{" "}
-              üzerinden ücretsiz hesap açıp API anahtarını buraya yapıştırabilirsin (aylık 10.000 karakter ücretsiz).
-              Anahtar sadece yerel <code>.env</code> dosyana kaydedilir.
+              Robotik olmayan, gerçek Türk insanı gibi konuşan ses için aşağıdakilerden <strong>birini</strong> eklemen yeterli (hepsi yerel <code>.env</code> dosyana kaydedilir):
             </p>
-            <form onSubmit={handleSaveElevenLabs} className="modal-form">
+            <form onSubmit={handleSaveVoiceSettings} className="modal-form">
+              <label className="field-label">
+                1. Gemini 2.5 Flash TTS <span>(Önerilen · Ücretsiz · <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Anahtar Al</a>)</span>
+              </label>
               <input
                 type="password"
-                placeholder="sk_... (kaldırmak için boş bırak)"
+                placeholder="AIza... (Google AI Studio ücretsiz anahtarı)"
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+              />
+
+              <label className="field-label">
+                2. ElevenLabs <span>(Sinema kalitesi · <a href="https://elevenlabs.io" target="_blank" rel="noreferrer">Ücretsiz 10K</a>)</span>
+              </label>
+              <input
+                type="password"
+                placeholder="sk_... (ElevenLabs API anahtarı)"
                 value={elKeyInput}
                 onChange={(e) => setElKeyInput(e.target.value)}
-                autoFocus
               />
+
+              <label className="field-label">
+                3. Yerel Açık Kaynak TTS URL <span>(FreyaTTS / Chatterbox)</span>
+              </label>
+              <input
+                type="text"
+                placeholder="http://127.0.0.1:8880/v1/audio/speech"
+                value={localTtsInput}
+                onChange={(e) => setLocalTtsInput(e.target.value)}
+              />
+
               <div className="modal-actions">
                 <button type="button" className="btn-ghost" onClick={() => setVoiceModalOpen(false)}>
                   İptal

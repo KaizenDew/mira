@@ -16,7 +16,14 @@ from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
 from mira.tools.media import media_control
 from mira.tools.system import get_system_status
-from mira.voice import ELEVENLABS_VOICES, VOICE_PRESETS, SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
+from mira.voice import (
+    ELEVENLABS_VOICES,
+    GEMINI_VOICES,
+    VOICE_PRESETS,
+    SentenceBuffer,
+    synthesize_speech_audio,
+    synthesize_speech_b64,
+)
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 
@@ -49,7 +56,9 @@ class TTSRequest(BaseModel):
 
 
 class VoiceSettingsRequest(BaseModel):
+    gemini_api_key: str = ""
     elevenlabs_api_key: str = ""
+    local_tts_url: str = ""
 
 
 def _upsert_env_var(key: str, value: str) -> None:
@@ -96,7 +105,23 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     app.state.settings = cfg
     app.state.memory = memory
     app.state.brain = brain
-    runtime_el = {"api_key": cfg.elevenlabs_api_key}
+    runtime_tts = {
+        "gemini_api_key": cfg.gemini_api_key,
+        "elevenlabs_api_key": cfg.elevenlabs_api_key,
+        "local_tts_url": cfg.local_tts_url,
+    }
+
+    def _build_voice_list() -> tuple[list[dict[str, str]], str]:
+        voices: list[dict[str, str]] = []
+        if runtime_tts["gemini_api_key"]:
+            voices.extend(GEMINI_VOICES)
+        if runtime_tts["elevenlabs_api_key"]:
+            voices.extend(ELEVENLABS_VOICES)
+        if runtime_tts["local_tts_url"]:
+            voices.append({"id": "local", "label": "★ Yerel Türkçe TTS (Freya/Chatterbox)"})
+        voices.extend(VOICE_PRESETS)
+        default_v = voices[0]["id"] if (runtime_tts["gemini_api_key"] or runtime_tts["elevenlabs_api_key"] or runtime_tts["local_tts_url"]) else cfg.tts_voice
+        return voices, default_v
 
     assets_dir = WEB_DIST_DIR / "assets"
     if assets_dir.exists():
@@ -117,15 +142,15 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.get("/api/config")
     async def api_config():
-        has_el = bool(runtime_el["api_key"])
-        voices = (list(ELEVENLABS_VOICES) + list(VOICE_PRESETS)) if has_el else list(VOICE_PRESETS)
-        default_voice = ELEVENLABS_VOICES[0]["id"] if has_el else cfg.tts_voice
+        voices, default_voice = _build_voice_list()
         return {
             "assistant_name": cfg.assistant_name,
             "model": cfg.nvidia_model,
             "vision_model": cfg.nvidia_vision_model,
             "has_api_key": cfg.has_api_key,
-            "has_elevenlabs": has_el,
+            "has_gemini_tts": bool(runtime_tts["gemini_api_key"]),
+            "has_elevenlabs": bool(runtime_tts["elevenlabs_api_key"]),
+            "has_local_tts": bool(runtime_tts["local_tts_url"]),
             "security_mode": cfg.security_mode,
             "tts_voice": default_voice,
             "voices": voices,
@@ -136,19 +161,32 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.post("/api/voice-settings")
     async def api_voice_settings(req: VoiceSettingsRequest):
-        key = req.elevenlabs_api_key.strip()
-        runtime_el["api_key"] = key
-        try:
-            _upsert_env_var("ELEVENLABS_API_KEY", key)
-        except Exception:
-            pass
-        has_el = bool(key)
-        voices = (list(ELEVENLABS_VOICES) + list(VOICE_PRESETS)) if has_el else list(VOICE_PRESETS)
+        if req.gemini_api_key is not None:
+            runtime_tts["gemini_api_key"] = req.gemini_api_key.strip()
+            try:
+                _upsert_env_var("GEMINI_API_KEY", runtime_tts["gemini_api_key"])
+            except Exception:
+                pass
+        if req.elevenlabs_api_key is not None:
+            runtime_tts["elevenlabs_api_key"] = req.elevenlabs_api_key.strip()
+            try:
+                _upsert_env_var("ELEVENLABS_API_KEY", runtime_tts["elevenlabs_api_key"])
+            except Exception:
+                pass
+        if req.local_tts_url is not None:
+            runtime_tts["local_tts_url"] = req.local_tts_url.strip()
+            try:
+                _upsert_env_var("LOCAL_TTS_URL", runtime_tts["local_tts_url"])
+            except Exception:
+                pass
+        voices, default_voice = _build_voice_list()
         return {
             "ok": True,
-            "has_elevenlabs": has_el,
+            "has_gemini_tts": bool(runtime_tts["gemini_api_key"]),
+            "has_elevenlabs": bool(runtime_tts["elevenlabs_api_key"]),
+            "has_local_tts": bool(runtime_tts["local_tts_url"]),
             "voices": voices,
-            "default_voice": ELEVENLABS_VOICES[0]["id"] if has_el else cfg.tts_voice,
+            "default_voice": default_voice,
         }
 
     @app.post("/api/media/{action}")
@@ -190,16 +228,18 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.post("/api/tts")
     async def api_tts(req: TTSRequest):
-        audio = await synthesize_speech_mp3(
+        audio, mime = await synthesize_speech_audio(
             req.text,
             voice=req.voice or cfg.tts_voice,
             rate=cfg.tts_rate,
-            elevenlabs_api_key=runtime_el["api_key"],
+            gemini_api_key=runtime_tts["gemini_api_key"],
+            elevenlabs_api_key=runtime_tts["elevenlabs_api_key"],
             elevenlabs_voice_id=cfg.elevenlabs_voice_id,
+            local_tts_url=runtime_tts["local_tts_url"],
         )
         if not audio:
             return JSONResponse({"error": "Ses üretilemedi"}, status_code=400)
-        return Response(content=audio, media_type="audio/mpeg")
+        return Response(content=audio, media_type=mime)
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
@@ -217,15 +257,17 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     if sentence is None:
                         break
                     try:
-                        audio_b64 = await synthesize_speech_b64(
+                        audio_b64, audio_mime = await synthesize_speech_b64(
                             sentence,
                             voice,
                             cfg.tts_rate,
-                            elevenlabs_api_key=runtime_el["api_key"],
+                            gemini_api_key=runtime_tts["gemini_api_key"],
+                            elevenlabs_api_key=runtime_tts["elevenlabs_api_key"],
                             elevenlabs_voice_id=cfg.elevenlabs_voice_id,
+                            local_tts_url=runtime_tts["local_tts_url"],
                         )
                         if audio_b64:
-                            await ws.send_json({"type": "audio_chunk", "audio_b64": audio_b64})
+                            await ws.send_json({"type": "audio_chunk", "audio_b64": audio_b64, "audio_mime": audio_mime})
                     except Exception:
                         pass
 

@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Plus, Sparkles, Monitor, ClipboardList, Music, X, SkipBack, Play, SkipForward } from "lucide-react";
 
 const QUICK_ACTIONS = [
-  { name: "Spotify'da Müzik Çal", icon: Music, prompt: "Spotify'da rahatlatıcı lo-fi müzik çal." },
+  { name: "Chrome'da Spotify Aç", icon: Music, prompt: "Chrome'dan Spotify aç ve oynat." },
   { name: "Ekranıma Bak", icon: Monitor, prompt: "Ekranıma bak ve ne gördüğünü kısaca özetle." },
   { name: "Panoyu Özetle", icon: ClipboardList, prompt: "Panomdaki metni oku ve kısaca özetle." },
 ];
@@ -13,6 +13,7 @@ export default function MiraCore({
   listening,
   speechSupported,
   routines,
+  analyserRef,
   onToggleMic,
   onRunPrompt,
   onAddRoutine,
@@ -21,6 +22,78 @@ export default function MiraCore({
   const [showForm, setShowForm] = useState(false);
   const [rName, setRName] = useState("");
   const [rPrompt, setRPrompt] = useState("");
+  const vizCanvasRef = useRef(null);
+  const stateRef = useRef(reactorState);
+
+  useEffect(() => {
+    stateRef.current = reactorState;
+  }, [reactorState]);
+
+  // Gerçek zamanlı dairesel ses dalgası görselleştiricisi (Web Audio AnalyserNode + akıcı idle animasyonu)
+  useEffect(() => {
+    const canvas = vizCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    let raf = 0;
+    const size = 220;
+    const cx = size / 2;
+    const cy = size / 2;
+    const bars = 44;
+    const freqBuf = new Uint8Array(64);
+    let t = 0;
+
+    const render = () => {
+      t += 0.04;
+      ctx.clearRect(0, 0, size, size);
+      const st = stateRef.current;
+      const analyser = analyserRef?.current;
+      let hasLiveFreq = false;
+
+      if (st === "speaking" && analyser) {
+        analyser.getByteFrequencyData(freqBuf);
+        hasLiveFreq = freqBuf.some((v) => v > 4);
+      }
+
+      const color =
+        st === "listening"
+          ? "#34d399"
+          : st === "thinking"
+          ? "#fbbf24"
+          : st === "speaking"
+          ? "#c084fc"
+          : "#22d3ee";
+
+      for (let i = 0; i < bars; i++) {
+        const angle = (i / bars) * Math.PI * 2 - Math.PI / 2;
+        let amp = 3 + Math.sin(t + i * 0.35) * 2.2;
+        if (st === "speaking") {
+          amp = hasLiveFreq
+            ? 5 + (freqBuf[i % 32] / 255) * 26
+            : 8 + Math.abs(Math.sin(t * 2.6 + i * 0.55)) * 18;
+        } else if (st === "listening") {
+          amp = 6 + Math.abs(Math.sin(t * 2.1 + i * 0.4)) * 13;
+        } else if (st === "thinking") {
+          amp = 5 + Math.abs(Math.sin(t * 3.2 + i * 0.3)) * 10;
+        }
+
+        const r1 = 68;
+        const r2 = r1 + amp;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+        ctx.lineTo(cx + Math.cos(angle) * r2, cy + Math.sin(angle) * r2);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = st === "idle" ? 0.35 : 0.85;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = "round";
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      raf = requestAnimationFrame(render);
+    };
+
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, [analyserRef]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -35,6 +108,7 @@ export default function MiraCore({
     <section className="panel core-panel">
       <div className="core-stage">
         <div className="orb-container" data-state={reactorState}>
+          <canvas ref={vizCanvasRef} width={220} height={220} className="viz-canvas" aria-hidden="true" />
           <svg className="orb-svg" viewBox="0 0 220 220" aria-hidden="true">
             <defs>
               <linearGradient id="orbGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -52,33 +126,23 @@ export default function MiraCore({
               className="orb-ring-outer"
               cx="110"
               cy="110"
-              r="96"
+              r="98"
               fill="none"
               stroke="url(#orbGrad)"
-              strokeWidth="1.5"
+              strokeWidth="1.4"
               strokeDasharray="10 8 3 8"
-              opacity="0.65"
+              opacity="0.6"
             />
             <circle
               className="orb-ring-mid"
               cx="110"
               cy="110"
-              r="80"
+              r="58"
               fill="none"
               stroke="url(#orbGrad)"
-              strokeWidth="2.5"
-              strokeDasharray="70 40 25 40"
+              strokeWidth="2.2"
+              strokeDasharray="55 30 20 30"
               strokeLinecap="round"
-            />
-            <circle
-              className="orb-ring-inner"
-              cx="110"
-              cy="110"
-              r="64"
-              fill="none"
-              stroke="url(#orbGrad)"
-              strokeWidth="1"
-              opacity="0.35"
             />
           </svg>
 

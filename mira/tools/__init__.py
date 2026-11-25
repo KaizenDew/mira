@@ -361,12 +361,13 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "play_music",
-            "description": "Spotify veya YouTube'da şarkı/müzik arayıp doğrudan oynatır. Kullanıcı 'Spotify'da X çal', 'müziği başlat' veya 'YouTube'da X aç' dediğinde open_app yerine BUNU kullan.",
+            "description": "Spotify (masaüstü uygulaması veya Chrome'da open.spotify.com) ya da YouTube'da şarkı/müzik açıp oynatır. Kullanıcı 'Chrome'dan Spotify aç ve oynat' dediğinde platform='spotify_web' ve browser='chrome' kullan!",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Şarkı, sanatçı veya müzik türü (boş bırakılırsa mevcut şarkıyı devam ettirir)"},
-                    "platform": {"type": "string", "enum": ["spotify", "youtube"], "default": "spotify"},
+                    "query": {"type": "string", "description": "Şarkı, sanatçı veya müzik türü (boş bırakılırsa mevcut şarkıyı oynatır)"},
+                    "platform": {"type": "string", "enum": ["spotify", "spotify_web", "youtube"], "default": "spotify"},
+                    "browser": {"type": "string", "description": "Opsiyonel tarayıcı: chrome, edge"},
                 },
             },
         },
@@ -491,7 +492,7 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
         elif name == "list_routines":
             res = {"ok": True, "routines": memory.list_routines()}
         elif name == "play_music":
-            res = await media.play_music(args.get("query", ""), args.get("platform", "spotify"))
+            res = await media.play_music(args.get("query", ""), args.get("platform", "spotify"), args.get("browser", ""))
         elif name == "media_control":
             res = await asyncio.to_thread(media.media_control, args.get("action", "play_pause"))
         elif name == "focus_window":

@@ -5,9 +5,12 @@ import ctypes
 import os
 import platform
 import re
+import shutil
+import subprocess
 import time
 import urllib.parse
 import webbrowser
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -18,7 +21,6 @@ VK_MEDIA_NEXT_TRACK = 0xB0
 VK_MEDIA_PREV_TRACK = 0xB1
 VK_MEDIA_STOP = 0xB2
 VK_MEDIA_PLAY_PAUSE = 0xB3
-
 KEYEVENTF_KEYUP = 0x0002
 
 MEDIA_VK = {
@@ -31,7 +33,6 @@ MEDIA_VK = {
     "stop": VK_MEDIA_STOP,
 }
 
-# Güvenli kısayol tuşları -> SendKeys veya VK eşlemesi
 SIMPLE_VK: dict[str, int] = {
     "space": 0x20,
     "enter": 0x0D,
@@ -67,8 +68,47 @@ def _press_combo(keys: list[int]) -> None:
         time.sleep(0.02)
 
 
+def _find_browser_exe(preferred: str = "chrome") -> str | None:
+    pref = preferred.strip().lower()
+    if pref in {"chrome", "google chrome"}:
+        found = shutil.which("chrome")
+        if found:
+            return found
+        candidates = [
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
+        ]
+        for c in candidates:
+            if c.exists():
+                return str(c)
+    elif pref in {"edge", "msedge"}:
+        found = shutil.which("msedge")
+        if found:
+            return found
+        candidates = [
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
+        ]
+        for c in candidates:
+            if c.exists():
+                return str(c)
+    return None
+
+
+def open_in_browser(url: str, preferred_browser: str = "") -> str:
+    """URL'yi tercihen Chrome/Edge'de, bulunamazsa varsayılan tarayıcıda açar."""
+    if preferred_browser:
+        exe = _find_browser_exe(preferred_browser)
+        if exe:
+            subprocess.Popen([exe, url], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+            return preferred_browser
+    webbrowser.open(url)
+    return "default_browser"
+
+
 def media_control(action: str) -> dict[str, Any]:
-    """Windows genel medya tuşlarını gönderir (Spotify, YouTube, VLC, tarayıcı hepsinde çalışır)."""
+    """Windows genel medya tuşlarını gönderir (Spotify, Chrome, YouTube, VLC hepsinde çalışır)."""
     if platform.system() != "Windows":
         return {"ok": False, "error": "Medya kontrolü şu an yalnızca Windows'ta destekleniyor."}
     act = action.strip().lower()
@@ -107,8 +147,7 @@ def focus_window(title_query: str) -> dict[str, Any]:
         return {"ok": False, "error": f"'{title_query}' başlıklı açık pencere bulunamadı."}
 
     hwnd, title = matched[0]
-    SW_RESTORE = 9
-    user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
     user32.SetForegroundWindow(hwnd)
     return {"ok": True, "focused": title}
 
@@ -146,49 +185,74 @@ def _is_process_running(name: str) -> bool:
     return False
 
 
-def _play_spotify_sync(query: str) -> dict[str, Any]:
-    if platform.system() != "Windows":
-        return {"ok": False, "error": "Spotify kontrolü yalnızca Windows'ta destekleniyor."}
+def _play_spotify_web_sync(query: str, browser: str = "chrome") -> dict[str, Any]:
+    q = query.strip()
+    url = f"https://open.spotify.com/search/{urllib.parse.quote(q)}" if q else "https://open.spotify.com/"
+    opened_with = open_in_browser(url, preferred_browser=browser or "chrome")
 
-    already_open = _is_process_running("spotify")
-
-    if not query.strip():
-        os.startfile("spotify:")  # type: ignore[attr-defined]
-        time.sleep(2.5 if not already_open else 0.8)
-        _tap_vk(VK_MEDIA_PLAY_PAUSE)
-        return {"ok": True, "platform": "spotify", "action": "resumed_playback"}
-
-    encoded = urllib.parse.quote(query.strip())
-    os.startfile(f"spotify:search:{encoded}")  # type: ignore[attr-defined]
-    # Spotify'ın arama sonuçlarını yüklemesini bekle
-    time.sleep(3.5 if not already_open else 2.2)
-
-    focus_window("spotify")
-    time.sleep(0.35)
-
-    # Spotify masaüstü uygulamasında "En İyi Sonuç" kartını oynatmak için Enter/Tab akışı
-    # Not: Spotify UI düzenine göre ilk Enter arama kutusundaysa sonuçlara iner,
-    # bu yüzden önce kısa bekleme + Tab/Enter denemesi ve ardından medya oynat tuşu güvenli olur.
-    for _ in range(3):
-        _tap_vk(SIMPLE_VK["tab"])
-        time.sleep(0.12)
-    _tap_vk(SIMPLE_VK["enter"])
-    time.sleep(0.6)
-    _tap_vk(SIMPLE_VK["enter"])
+    if platform.system() == "Windows":
+        time.sleep(4.0)
+        focus_window("spotify")
+        time.sleep(0.3)
+        if not q:
+            # Spotify Web Player'da Space veya medya tuşu oynatmayı başlatır
+            _tap_vk(VK_MEDIA_PLAY_PAUSE)
+        else:
+            _tap_vk(VK_MEDIA_PLAY_PAUSE)
 
     return {
         "ok": True,
-        "platform": "spotify",
-        "query": query.strip(),
-        "note": "Spotify'da arama açıldı ve ilk sonucu oynatma komutu gönderildi.",
+        "platform": "spotify_web",
+        "browser": opened_with,
+        "url": url,
+        "query": q,
+        "note": "Spotify Web tarayıcıda açıldı ve oynatma sinyali gönderildi.",
     }
 
 
-async def _play_youtube_async(query: str) -> dict[str, Any]:
+def _play_spotify_sync(query: str, browser: str = "") -> dict[str, Any]:
+    if platform.system() != "Windows":
+        return _play_spotify_web_sync(query, browser)
+
+    # Kullanıcı tarayıcı / Chrome belirttiyse doğrudan Spotify Web aç
+    if browser and browser.strip().lower() in {"chrome", "edge", "browser", "web", "tarayıcı"}:
+        return _play_spotify_web_sync(query, browser)
+
+    already_open = _is_process_running("spotify")
+    try:
+        if not query.strip():
+            os.startfile("spotify:")  # type: ignore[attr-defined]
+            time.sleep(2.5 if not already_open else 0.8)
+            _tap_vk(VK_MEDIA_PLAY_PAUSE)
+            return {"ok": True, "platform": "spotify_app", "action": "resumed_playback"}
+
+        encoded = urllib.parse.quote(query.strip())
+        os.startfile(f"spotify:search:{encoded}")  # type: ignore[attr-defined]
+        time.sleep(3.5 if not already_open else 2.2)
+        focus_window("spotify")
+        time.sleep(0.35)
+        for _ in range(3):
+            _tap_vk(SIMPLE_VK["tab"])
+            time.sleep(0.12)
+        _tap_vk(SIMPLE_VK["enter"])
+        time.sleep(0.6)
+        _tap_vk(SIMPLE_VK["enter"])
+        return {
+            "ok": True,
+            "platform": "spotify_app",
+            "query": query.strip(),
+            "note": "Spotify uygulamasında arama açıldı ve ilk sonucu oynatma komutu gönderildi.",
+        }
+    except OSError:
+        # Spotify masaüstü uygulaması kurulu değilse otomatik olarak Chrome'da Spotify Web'i aç!
+        return _play_spotify_web_sync(query, browser or "chrome")
+
+
+async def _play_youtube_async(query: str, browser: str = "") -> dict[str, Any]:
     q = query.strip()
     if not q:
-        webbrowser.open("https://www.youtube.com")
-        return {"ok": True, "platform": "youtube", "url": "https://www.youtube.com"}
+        opened = open_in_browser("https://www.youtube.com", preferred_browser=browser)
+        return {"ok": True, "platform": "youtube", "browser": opened, "url": "https://www.youtube.com"}
 
     search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(q)}"
     try:
@@ -201,18 +265,20 @@ async def _play_youtube_async(query: str) -> dict[str, Any]:
             if match:
                 vid = match.group(1)
                 watch_url = f"https://www.youtube.com/watch?v={vid}&autoplay=1"
-                webbrowser.open(watch_url)
-                return {"ok": True, "platform": "youtube", "query": q, "playing_url": watch_url}
+                opened = open_in_browser(watch_url, preferred_browser=browser)
+                return {"ok": True, "platform": "youtube", "browser": opened, "query": q, "playing_url": watch_url}
     except Exception:
         pass
 
-    webbrowser.open(search_url)
-    return {"ok": True, "platform": "youtube", "query": q, "url": search_url}
+    opened = open_in_browser(search_url, preferred_browser=browser)
+    return {"ok": True, "platform": "youtube", "browser": opened, "query": q, "url": search_url}
 
 
-async def play_music(query: str = "", platform_name: str = "spotify") -> dict[str, Any]:
-    """Spotify veya YouTube'da şarkı/müzik arayıp doğrudan oynatır."""
+async def play_music(query: str = "", platform_name: str = "spotify", browser: str = "") -> dict[str, Any]:
+    """Spotify (uygulama veya Chrome Web) ya da YouTube'da şarkı/müzik açıp oynatır."""
     plat = (platform_name or "spotify").strip().lower()
     if plat == "youtube":
-        return await _play_youtube_async(query)
-    return await asyncio.to_thread(_play_spotify_sync, query)
+        return await _play_youtube_async(query, browser)
+    if plat in {"spotify_web", "web"}:
+        return await asyncio.to_thread(_play_spotify_web_sync, query, browser or "chrome")
+    return await asyncio.to_thread(_play_spotify_sync, query, browser)
