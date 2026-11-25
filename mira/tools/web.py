@@ -54,6 +54,8 @@ async def fetch_webpage(url: str) -> dict[str, Any]:
 
 
 def open_url(target: str, platform: str = "browser") -> dict[str, Any]:
+    from mira.tools.media import open_in_browser
+
     t = target.strip()
     if not t:
         return {"ok": False, "error": "Hedef boş."}
@@ -65,5 +67,5 @@ def open_url(target: str, platform: str = "browser") -> dict[str, Any]:
     else:
         url = f"https://www.google.com/search?q={urllib.parse.quote_plus(t)}"
 
-    webbrowser.open(url)
-    return {"ok": True, "opened_url": url}
+    used = open_in_browser(url, preferred_browser="chrome")
+    return {"ok": True, "opened_url": url, "browser": used}

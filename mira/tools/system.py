@@ -88,12 +88,19 @@ def open_app(app_name: str) -> dict[str, Any]:
     candidates = WINDOWS_APP_MAP.get(key, [raw])
     for target in candidates:
         try:
+            if target in {"chrome", "msedge"}:
+                from mira.tools.media import _find_browser_exe
+
+                b_exe = _find_browser_exe("chrome" if target == "chrome" else "edge")
+                if b_exe:
+                    subprocess.Popen([b_exe])
+                    return {"ok": True, "opened": raw, "target": b_exe}
             if target.endswith(":"):
                 os.startfile(target)  # type: ignore[attr-defined]
                 return {"ok": True, "opened": raw, "target": target}
             exe = shutil.which(target)
             if exe:
-                subprocess.Popen([exe], creationflags=subprocess.DETACHED_PROCESS)
+                subprocess.Popen([exe])
                 return {"ok": True, "opened": raw, "target": exe}
             os.startfile(target)  # type: ignore[attr-defined]
             return {"ok": True, "opened": raw, "target": target}

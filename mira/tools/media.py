@@ -97,13 +97,19 @@ def _find_browser_exe(preferred: str = "chrome") -> str | None:
 
 
 def open_in_browser(url: str, preferred_browser: str = "") -> str:
-    """URL'yi tercihen Chrome/Edge'de, bulunamazsa varsayılan tarayıcıda açar."""
+    """URL'yi tercihen Chrome/Edge'de yeni sekme olarak açar, bulunamazsa varsayılan tarayıcıyı kullanır."""
     if preferred_browser:
         exe = _find_browser_exe(preferred_browser)
         if exe:
-            subprocess.Popen([exe, url], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+            subprocess.Popen([exe, "--new-tab", url])
             return preferred_browser
-    webbrowser.open(url)
+    if platform.system() == "Windows":
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+            return "default_browser"
+        except OSError:
+            pass
+    webbrowser.open_new_tab(url)
     return "default_browser"
 
 
@@ -191,14 +197,17 @@ def _play_spotify_web_sync(query: str, browser: str = "chrome") -> dict[str, Any
     opened_with = open_in_browser(url, preferred_browser=browser or "chrome")
 
     if platform.system() == "Windows":
-        time.sleep(4.0)
-        focus_window("spotify")
-        time.sleep(0.3)
+        # Spotify Web Player'ın yüklenmesini bekle, pencereyi öne getir ve oynatmayı tetikle
+        time.sleep(4.5)
+        focused = focus_window("spotify")
+        if not focused.get("ok"):
+            focus_window("chrome")
+        time.sleep(0.4)
+        # Spotify Web Player'da Space ve donanım Play/Pause tuşu oynatmayı başlatır
+        _tap_vk(VK_MEDIA_PLAY_PAUSE)
         if not q:
-            # Spotify Web Player'da Space veya medya tuşu oynatmayı başlatır
-            _tap_vk(VK_MEDIA_PLAY_PAUSE)
-        else:
-            _tap_vk(VK_MEDIA_PLAY_PAUSE)
+            time.sleep(0.3)
+            _tap_vk(SIMPLE_VK["space"])
 
     return {
         "ok": True,
@@ -206,7 +215,7 @@ def _play_spotify_web_sync(query: str, browser: str = "chrome") -> dict[str, Any
         "browser": opened_with,
         "url": url,
         "query": q,
-        "note": "Spotify Web tarayıcıda açıldı ve oynatma sinyali gönderildi.",
+        "note": "Spotify Web Chrome'da yeni sekmede açıldı ve oynatma sinyali gönderildi.",
     }
 
 
