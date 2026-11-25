@@ -14,7 +14,7 @@ from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
 from mira.tools.system import get_system_status
-from mira.voice import synthesize_speech_b64, synthesize_speech_mp3
+from mira.voice import SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
 
 WEB_DIR = PROJECT_ROOT / "web"
 
@@ -97,8 +97,23 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             "notes": memory.list_notes(limit=20),
             "reminders": memory.list_reminders(include_done=False),
             "facts": memory.list_facts(),
+            "routines": memory.list_routines(),
             "messages": memory.get_recent_messages(limit=30),
         }
+
+    class RoutineRequest(BaseModel):
+        name: str
+        prompt: str
+
+    @app.post("/api/routines")
+    async def api_save_routine(req: RoutineRequest):
+        if not req.name.strip() or not req.prompt.strip():
+            return JSONResponse({"error": "Rutin adı ve açıklaması gerekli"}, status_code=400)
+        return {"ok": True, "routine": memory.save_routine(req.name, req.prompt)}
+
+    @app.delete("/api/routines/{name}")
+    async def api_delete_routine(name: str):
+        return {"ok": memory.delete_routine(name)}
 
     @app.post("/api/clear")
     async def api_clear():
@@ -118,9 +133,29 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         pending_approvals: dict[str, asyncio.Future[bool]] = {}
         active_task: asyncio.Task[Any] | None = None
 
-        async def handle_chat_turn(text: str, thinking: bool, speak: bool) -> None:
+        async def handle_chat_turn(text: str, thinking: bool, speak: bool, voice: str) -> None:
+            sentence_buf = SentenceBuffer()
+            tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+            async def tts_worker() -> None:
+                while True:
+                    sentence = await tts_queue.get()
+                    if sentence is None:
+                        break
+                    try:
+                        audio_b64 = await synthesize_speech_b64(sentence, voice, cfg.tts_rate)
+                        if audio_b64:
+                            await ws.send_json({"type": "audio_chunk", "audio_b64": audio_b64})
+                    except Exception:
+                        pass
+
+            worker_task = asyncio.create_task(tts_worker()) if speak else None
+
             async def on_event(ev: dict[str, Any]) -> None:
                 await ws.send_json(ev)
+                if speak and ev.get("type") == "token":
+                    for sentence in sentence_buf.push(ev.get("text", "")):
+                        await tts_queue.put(sentence)
 
             async def on_confirm(call_id: str, tool_name: str, arguments: str) -> bool:
                 fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -142,18 +177,21 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     pending_approvals.pop(call_id, None)
 
             try:
-                answer = await brain.chat(text, on_event=on_event, on_confirm=on_confirm, thinking=thinking)
-                if speak and answer:
-                    try:
-                        audio_b64 = await synthesize_speech_b64(answer, cfg.tts_voice, cfg.tts_rate)
-                        if audio_b64:
-                            await ws.send_json({"type": "audio", "audio_b64": audio_b64})
-                    except Exception:
-                        pass
+                await brain.chat(text, on_event=on_event, on_confirm=on_confirm, thinking=thinking)
+                if speak and worker_task:
+                    tail = sentence_buf.flush()
+                    if tail:
+                        await tts_queue.put(tail)
+                    await tts_queue.put(None)
+                    await worker_task
                 await ws.send_json({"type": "done"})
             except asyncio.CancelledError:
+                if worker_task and not worker_task.done():
+                    worker_task.cancel()
                 await ws.send_json({"type": "cancelled"})
             except Exception as exc:
+                if worker_task and not worker_task.done():
+                    worker_task.cancel()
                 await ws.send_json({"type": "error", "message": f"Sunucu hatası: {exc}"})
 
         try:
@@ -174,7 +212,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                         active_task.cancel()
                     thinking = bool(data.get("thinking", cfg.enable_thinking))
                     speak = bool(data.get("speak", True))
-                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak))
+                    voice = str(data.get("voice") or cfg.tts_voice)
+                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice))
                 elif msg_type == "cancel":
                     if active_task and not active_task.done():
                         active_task.cancel()

@@ -73,6 +73,20 @@ body {
 }
 .btn-ghost:hover { border-color: var(--cyan); color: var(--cyan); }
 
+.select-voice {
+  background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border); color: var(--text);
+  padding: 5px 8px; border-radius: 8px; font-size: 0.8rem; outline: none; cursor: pointer;
+}
+
+.msg pre {
+  background: rgba(5, 10, 20, 0.9); border: 1px solid var(--border);
+  padding: 10px; border-radius: 8px; margin: 8px 0; overflow-x: auto; font-size: 0.84rem;
+}
+.msg code {
+  background: rgba(56, 189, 248, 0.14); padding: 1px 5px; border-radius: 4px; font-size: 0.86em;
+}
+.msg pre code { background: transparent; padding: 0; }
+
 .banner {
   position: relative; z-index: 2;
   background: rgba(251, 191, 36, 0.14); border-bottom: 1px solid rgba(251, 191, 36, 0.4);

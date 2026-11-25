@@ -17,6 +17,10 @@
       <span class="badge badge-sec" id="security-badge">dengeli güvenlik</span>
     </div>
     <div class="top-controls">
+      <select id="opt-voice" class="select-voice" title="Mira'nın sesi">
+        <option value="tr-TR-EmelNeural">Ses: Emel</option>
+        <option value="tr-TR-AhmetNeural">Ses: Ahmet</option>
+      </select>
       <label class="toggle" title="Cevapları Türkçe sesli oku">
         <input type="checkbox" id="opt-speak" checked />
         <span>Sesli Yanıt</span>
@@ -29,6 +33,7 @@
         <input type="checkbox" id="opt-wake" />
         <span>Hey Mira</span>
       </label>
+      <button class="btn-ghost" id="btn-mute" title="Konuşmayı sustur (Esc)">Sustur</button>
       <button class="btn-ghost" id="btn-clear" title="Sohbet geçmişini temizle">Temizle</button>
     </div>
   </header>
@@ -54,14 +59,11 @@
       </div>
 
       <div class="quick-block">
-        <h2>Hızlı Komutlar</h2>
-        <div class="quick-grid">
-          <button class="chip" data-prompt="Günaydın Mira, bugünkü özetimi ver.">Günaydın Özeti</button>
-          <button class="chip" data-prompt="Bilgisayarımın anlık sistem durumunu kontrol et.">Sistem Durumu</button>
+        <h2>Rutinler & Hızlı Komutlar</h2>
+        <div class="quick-grid" id="routines-grid">
           <button class="chip" data-prompt="Ekranıma bak ve ne gördüğünü kısaca özetle.">Ekranıma Bak</button>
-          <button class="chip" data-prompt="Kayıtlı notlarımı ve hatırlatıcılarımı listele.">Not & Hatırlatmalar</button>
+          <button class="chip" data-prompt="Panomdaki metni oku ve kısaca özetle.">Panoyu Özetle</button>
           <button class="chip" data-prompt="YouTube'da rahatlatıcı çalışma müziği aç.">Müzik Aç</button>
-          <button class="chip" data-prompt="Bugünün öne çıkan teknoloji haberlerini ara ve 3 maddede özetle.">Teknoloji Haberleri</button>
         </div>
       </div>
     </section>

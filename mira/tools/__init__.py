@@ -6,7 +6,7 @@ from typing import Any
 
 from mira.config import Settings
 from mira.memory import MemoryStore
-from mira.tools import personal, system, vision, web
+from mira.tools import files, personal, system, vision, web
 
 # "safe": otomatik çalışır | "confirm": dengeli modda kullanıcı onayı ister
 TOOL_RISK: dict[str, str] = {
@@ -24,11 +24,18 @@ TOOL_RISK: dict[str, str] = {
     "list_reminders": "safe",
     "save_memory": "safe",
     "morning_briefing": "safe",
+    "search_files": "safe",
+    "read_file_excerpt": "safe",
+    "get_clipboard": "safe",
+    "set_clipboard": "safe",
+    "save_routine": "safe",
+    "list_routines": "safe",
     # Riskli / onaylı araçlar
     "close_app": "confirm",
     "power_action": "confirm",
     "run_powershell": "confirm",
     "delete_note": "confirm",
+    "write_file": "confirm",
 }
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -258,6 +265,94 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_files",
+            "description": "Bilgisayarda dosya arar (masaüstü, belgeler, indirilenler veya belirli bir klasörde).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Dosya adında aranacak kelime veya uzantı (ör: fatura, .pdf)"},
+                    "folder": {"type": "string", "description": "Opsiyonel: masaüstü, belgeler, indirilenler veya tam yol"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file_excerpt",
+            "description": "Metin, kod veya PDF dosyasının içeriğini okur ve özetlemek için döner.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string", "description": "Okunacak dosyanın yolu"},
+                    "max_chars": {"type": "integer", "default": 6000},
+                },
+                "required": ["file_path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Belirtilen yola metin/kod dosyası yazar. Kullanıcı onayı gerektirir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+                "required": ["file_path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_clipboard",
+            "description": "Windows panosundaki (Ctrl+C ile kopyalanmış) metni okur.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_clipboard",
+            "description": "Verilen metni Windows panosuna kopyalar.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_routine",
+            "description": "Tek tıkla veya sesle tetiklenebilen özel bir rutin/makro kaydeder (ör: 'Oyun Modu').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Rutin adı"},
+                    "prompt": {"type": "string", "description": "Rutin çalıştırıldığında yapılacak adımlar"},
+                },
+                "required": ["name", "prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_routines",
+            "description": "Kayıtlı özel rutinleri listeler.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -325,6 +420,20 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
             res = {"ok": True, "saved": memory.save_fact(args.get("key", ""), args.get("value", ""))}
         elif name == "morning_briefing":
             res = await personal.morning_briefing(memory, settings, args.get("city"))
+        elif name == "search_files":
+            res = await asyncio.to_thread(files.search_files, args.get("query", ""), args.get("folder"))
+        elif name == "read_file_excerpt":
+            res = await asyncio.to_thread(files.read_file_excerpt, args.get("file_path", ""), args.get("max_chars", 6000))
+        elif name == "write_file":
+            res = await asyncio.to_thread(files.write_file_safe, args.get("file_path", ""), args.get("content", ""))
+        elif name == "get_clipboard":
+            res = await files.get_clipboard()
+        elif name == "set_clipboard":
+            res = await files.set_clipboard(args.get("text", ""))
+        elif name == "save_routine":
+            res = {"ok": True, "routine": memory.save_routine(args.get("name", ""), args.get("prompt", ""))}
+        elif name == "list_routines":
+            res = {"ok": True, "routines": memory.list_routines()}
         else:
             res = {"ok": False, "error": f"Bilinmeyen araç: {name}"}
     except Exception as exc:

@@ -55,8 +55,26 @@ class MemoryStore:
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS routines (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    prompt TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+            count = conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
+            if count == 0:
+                now = self._now_iso()
+                defaults = [
+                    ("Günaydın", "Günaydın Mira, bugünkü özetimi ver: saat, hava durumu ve bekleyen hatırlatmalarım."),
+                    ("Çalışma Modu", "Çalışma modunu başlat: VS Code'u aç, sesi %30 yap ve bekleyen hatırlatmalarımı söyle."),
+                    ("Sistem Kontrolü", "Bilgisayarımın anlık CPU, RAM, disk ve pil durumunu kontrol edip kısaca raporla."),
+                ]
+                conn.executemany(
+                    "INSERT INTO routines (name, prompt, created_at) VALUES (?, ?, ?)",
+                    [(n, p, now) for n, p in defaults],
+                )
 
     @staticmethod
     def _now_iso() -> str:
@@ -166,3 +184,26 @@ class MemoryStore:
     def clear_messages(self) -> None:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM messages")
+
+    # ---- Özel Rutinler / Makrolar ----
+    def save_routine(self, name: str, prompt: str) -> dict[str, Any]:
+        now = self._now_iso()
+        clean_name = name.strip()
+        clean_prompt = prompt.strip()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO routines (name, prompt, created_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET prompt = excluded.prompt, created_at = excluded.created_at",
+                (clean_name, clean_prompt, now),
+            )
+        return {"name": clean_name, "prompt": clean_prompt, "created_at": now}
+
+    def list_routines(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT id, name, prompt, created_at FROM routines ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_routine(self, name: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM routines WHERE lower(name) = lower(?)", (name.strip(),))
+            return cur.rowcount > 0

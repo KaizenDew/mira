@@ -11,7 +11,8 @@ from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.server import create_app
 from mira.tools import needs_confirmation
-from mira.voice import clean_for_speech
+from mira.tools.files import read_file_excerpt, search_files, write_file_safe
+from mira.voice import SentenceBuffer, clean_for_speech
 
 
 # ---- Sahte (Mock) NVIDIA Streaming İstemcisi ----
@@ -108,6 +109,28 @@ def test_memory_store_crud(tmp_path: Path):
 
     mem.save_fact("isim", "Recep")
     assert mem.list_facts()[0]["value"] == "Recep"
+
+    assert len(mem.list_routines()) >= 3
+    mem.save_routine("Oyun Modu", "Sesi %70 yap ve Discord'u aç")
+    assert any(r["name"] == "Oyun Modu" for r in mem.list_routines())
+    assert mem.delete_routine("Oyun Modu") is True
+
+
+def test_sentence_buffer_and_file_tools(tmp_path: Path):
+    sb = SentenceBuffer(min_chars=15)
+    out = sb.push("Merhaba Recep, nasılsın? ") + sb.push("Bugün hava çok güzel. ```py\nprint(1)\n``` Son cümle")
+    tail = sb.flush()
+    assert len(out) >= 2
+    assert "print(1)" not in " ".join(out)
+    assert tail == "Son cümle"
+
+    sample = tmp_path / "rapor_2026.txt"
+    w = write_file_safe(str(sample), "Mira test içeriği")
+    assert w["ok"] is True
+    found = search_files("rapor", folder=str(tmp_path))
+    assert found["ok"] is True and found["count"] == 1
+    excerpt = read_file_excerpt(str(sample))
+    assert excerpt["ok"] is True and "Mira test içeriği" in excerpt["content"]
 
 
 def test_security_modes():

@@ -5,12 +5,29 @@ const state = {
   assistantName: "Mira",
   currentMsgEl: null,
   currentTextEl: null,
+  currentRawText: "",
   currentThinkEl: null,
   recognition: null,
   listening: false,
   wakeMode: false,
-  audio: null,
+  audioQueue: [],
+  playingAudio: null,
 };
+
+function escapeHtml(str) {
+  return str
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function renderMarkdown(raw) {
+  let html = escapeHtml(raw);
+  html = html.replace(/```(?:\w+)?\n([\s\S]*?)```/g, (_, code) => `<pre><code>${code}</code></pre>`);
+  html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  return html;
+}
 
 function setReactor(mode, label) {
   const r = $("reactor");
@@ -26,7 +43,11 @@ function scrollChat() {
 function addMessage(role, text) {
   const el = document.createElement("div");
   el.className = `msg ${role}`;
-  el.textContent = text;
+  if (role === "assistant") {
+    el.innerHTML = renderMarkdown(text);
+  } else {
+    el.textContent = text;
+  }
   $("messages").appendChild(el);
   scrollChat();
   return el;
@@ -45,6 +66,7 @@ function ensureAssistantBubble() {
     $("messages").appendChild(el);
     state.currentMsgEl = el;
     state.currentTextEl = textEl;
+    state.currentRawText = "";
     state.currentThinkEl = null;
   }
   return state.currentMsgEl;
@@ -54,7 +76,7 @@ function addApprovalCard(id, name, argsStr) {
   const card = document.createElement("div");
   card.className = "approval-card";
   card.innerHTML = `
-    <div><strong>Onay Gerekiyor:</strong> <code>${name}</code></div>
+    <div><strong>Onay Gerekiyor:</strong> <code>${escapeHtml(name)}</code></div>
     <pre></pre>
     <div class="approval-actions">
       <button class="btn-allow">İzin Ver</button>
@@ -77,17 +99,39 @@ function addApprovalCard(id, name, argsStr) {
   scrollChat();
 }
 
-function playAudioB64(b64) {
-  if (!b64) return;
-  if (state.audio) {
-    state.audio.pause();
+// ---- Cümle Bazlı Ses Kuyruğu (Streaming TTS) ----
+function stopSpeech() {
+  state.audioQueue = [];
+  if (state.playingAudio) {
+    state.playingAudio.pause();
+    state.playingAudio = null;
   }
-  const audio = new Audio(`data:audio/mpeg;base64,${b64}`);
-  state.audio = audio;
+  if ($("reactor").dataset.state === "speaking") {
+    setReactor("idle", "HAZIR");
+  }
+}
+
+function enqueueAudioB64(b64) {
+  if (!b64) return;
+  state.audioQueue.push(b64);
+  if (!state.playingAudio) {
+    playNextAudio();
+  }
+}
+
+function playNextAudio() {
+  const next = state.audioQueue.shift();
+  if (!next) {
+    state.playingAudio = null;
+    if ($("reactor").dataset.state === "speaking") setReactor("idle", "HAZIR");
+    return;
+  }
+  const audio = new Audio(`data:audio/mpeg;base64,${next}`);
+  state.playingAudio = audio;
   setReactor("speaking", "KONUŞUYOR");
-  audio.onended = () => setReactor("idle", "HAZIR");
-  audio.onerror = () => setReactor("idle", "HAZIR");
-  audio.play().catch(() => setReactor("idle", "HAZIR"));
+  audio.onended = () => playNextAudio();
+  audio.onerror = () => playNextAudio();
+  audio.play().catch(() => playNextAudio());
 }
 
 function connectWS() {
@@ -95,10 +139,7 @@ function connectWS() {
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
 
-  ws.onopen = () => {
-    $("conn-dot").classList.add("online");
-  };
-
+  ws.onopen = () => $("conn-dot").classList.add("online");
   ws.onclose = () => {
     $("conn-dot").classList.remove("online");
     setTimeout(connectWS, 2000);
@@ -120,9 +161,10 @@ function connectWS() {
       state.currentThinkEl.textContent += msg.text;
       scrollChat();
     } else if (msg.type === "token") {
-      setReactor("thinking", "YAZIYOR");
+      if (!state.playingAudio) setReactor("thinking", "YAZIYOR");
       ensureAssistantBubble();
-      state.currentTextEl.textContent += msg.text;
+      state.currentRawText += msg.text;
+      state.currentTextEl.innerHTML = renderMarkdown(state.currentRawText);
       scrollChat();
     } else if (msg.type === "tool_call") {
       setReactor("thinking", "ARAÇ");
@@ -135,17 +177,18 @@ function connectWS() {
     } else if (msg.type === "approval_request") {
       setReactor("thinking", "ONAY BEKLİYOR");
       addApprovalCard(msg.id, msg.name, msg.arguments);
-    } else if (msg.type === "audio") {
-      playAudioB64(msg.audio_b64);
+    } else if (msg.type === "audio" || msg.type === "audio_chunk") {
+      enqueueAudioB64(msg.audio_b64);
     } else if (msg.type === "done") {
       state.currentMsgEl = null;
       state.currentTextEl = null;
+      state.currentRawText = "";
       state.currentThinkEl = null;
-      if ($("reactor").dataset.state !== "speaking") setReactor("idle", "HAZIR");
+      if (!state.playingAudio && !state.audioQueue.length) setReactor("idle", "HAZIR");
       refreshMemory();
     } else if (msg.type === "reminder_due") {
       addMessage("system-note", `⏰ Hatırlatma: ${msg.text}`);
-      if ($("opt-speak").checked && msg.audio_b64) playAudioB64(msg.audio_b64);
+      if ($("opt-speak").checked && msg.audio_b64) enqueueAudioB64(msg.audio_b64);
       refreshMemory();
     } else if (msg.type === "error") {
       addMessage("system-note", `⚠ ${msg.message}`);
@@ -158,6 +201,7 @@ function connectWS() {
 function sendPrompt(text) {
   const clean = text.trim();
   if (!clean || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  stopSpeech();
   addMessage("user", clean);
   state.currentMsgEl = null;
   setReactor("thinking", "DÜŞÜNÜYOR");
@@ -167,6 +211,7 @@ function sendPrompt(text) {
       text: clean,
       thinking: $("opt-thinking").checked,
       speak: $("opt-speak").checked,
+      voice: $("opt-voice").value,
     })
   );
 }
@@ -229,6 +274,7 @@ function toggleMic() {
     $("opt-wake").checked = false;
     state.recognition.stop();
   } else {
+    stopSpeech();
     state.recognition.continuous = state.wakeMode;
     try { state.recognition.start(); } catch {}
   }
@@ -243,6 +289,7 @@ async function loadConfig() {
   $("model-badge").textContent = (cfg.model || "").split("/").pop();
   $("security-badge").textContent = `güvenlik: ${cfg.security_mode}`;
   $("opt-thinking").checked = !!cfg.enable_thinking;
+  if (cfg.tts_voice) $("opt-voice").value = cfg.tts_voice;
   $("api-banner").classList.toggle("hidden", !!cfg.has_api_key);
 }
 
@@ -264,17 +311,38 @@ async function refreshStatus() {
   } catch {}
 }
 
+function renderRoutines(routines) {
+  const grid = $("routines-grid");
+  const staticChips = [
+    { name: "Ekranıma Bak", prompt: "Ekranıma bak ve ne gördüğünü kısaca özetle." },
+    { name: "Panoyu Özetle", prompt: "Panomdaki metni oku ve kısaca özetle." },
+    { name: "Müzik Aç", prompt: "YouTube'da rahatlatıcı çalışma müziği aç." },
+  ];
+  const all = [...(routines || []), ...staticChips];
+  grid.innerHTML = "";
+  all.forEach((r) => {
+    const btn = document.createElement("button");
+    btn.className = "chip";
+    btn.textContent = r.name;
+    btn.title = r.prompt;
+    btn.onclick = () => sendPrompt(r.prompt);
+    grid.appendChild(btn);
+  });
+}
+
 async function refreshMemory(loadHistory = false) {
   try {
     const mem = await fetch("/api/memory").then((r) => r.json());
+    renderRoutines(mem.routines);
+
     $("rem-count").textContent = mem.reminders.length;
     $("rem-list").innerHTML = mem.reminders.length
-      ? mem.reminders.map((r) => `<li><strong>${r.text}</strong><div class="muted">${r.remind_at.replace("T", " ")}</div></li>`).join("")
+      ? mem.reminders.map((r) => `<li><strong>${escapeHtml(r.text)}</strong><div class="muted">${escapeHtml(r.remind_at.replace("T", " "))}</div></li>`).join("")
       : `<li class="muted">Bekleyen hatırlatıcı yok.</li>`;
 
     $("note-count").textContent = mem.notes.length;
     $("note-list").innerHTML = mem.notes.length
-      ? mem.notes.slice(0, 6).map((n) => `<li><strong>${n.title}</strong><div class="muted">${n.content.slice(0, 70)}</div></li>`).join("")
+      ? mem.notes.slice(0, 6).map((n) => `<li><strong>${escapeHtml(n.title)}</strong><div class="muted">${escapeHtml(n.content.slice(0, 70))}</div></li>`).join("")
       : `<li class="muted">Henüz not yok.</li>`;
 
     if (loadHistory && mem.messages.length) {
@@ -294,6 +362,11 @@ $("composer").addEventListener("submit", (e) => {
 });
 
 $("btn-mic").addEventListener("click", toggleMic);
+$("btn-mute").addEventListener("click", stopSpeech);
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") stopSpeech();
+});
 
 $("opt-wake").addEventListener("change", (e) => {
   state.wakeMode = e.target.checked;
@@ -311,10 +384,6 @@ $("btn-clear").addEventListener("click", async () => {
   await fetch("/api/clear", { method: "POST" });
   $("messages").innerHTML = "";
   addMessage("assistant", "Sohbet geçmişi temizlendi.");
-});
-
-document.querySelectorAll(".chip").forEach((btn) => {
-  btn.addEventListener("click", () => sendPrompt(btn.dataset.prompt));
 });
 
 (async () => {

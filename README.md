@@ -3,12 +3,14 @@
 **NVIDIA Nemotron 3 Ultra** (`nvidia/nemotron-3-ultra-550b-a55b`) ile çalışan, seni duyabilen, Türkçe konuşabilen, bilgisayarını kontrol eden ve ekranını görebilen kişisel masaüstü asistanı.
 
 ## Özellikler
-- **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira Türkçe doğal sesle (`edge-tts`) cevap versin.
+- **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira **cümle cümle canlı Türkçe sesle** (`edge-tts`, Emel/Ahmet seçilebilir) cevap versin. `Esc` veya **Sustur** butonuyla anında susturabilirsin.
 - **Sistem & Uygulama Kontrolü:** Uygulama açma, ses seviyesi, ekran parlaklığı, canlı CPU/RAM/pil durumu.
-- **Dengeli Güvenlik:** Güvenli işlemler (uygulama açma, sistem bilgisi, web araması) otomatik çalışır; riskli işlemler (PowerShell komutu, uygulama kapatma, uyku/kilit, not silme) HUD ekranında **İzin Ver / Reddet** onayı ister.
+- **Dosya, PDF & Pano Araçları:** Bilgisayarda dosya arama, metin/kod/PDF okuma ve özetleme, Windows panosunu (`Ctrl+C`) okuyup özetleme veya panoya kopyalama.
+- **Dengeli Güvenlik:** Güvenli işlemler otomatik çalışır; riskli işlemler (PowerShell komutu, dosya yazma, uygulama kapatma, uyku/kilit, not silme) HUD ekranında **İzin Ver / Reddet** onayı ister.
 - **Ekranı Görme:** *"Ekranıma bak, bu hata ne?"* dediğinde ekran görüntüsü alıp görsel modelle yorumlar.
-- **Hafıza & Rutinler:** SQLite tabanlı notlar, zamanlı hatırlatıcılar, kalıcı hafıza ve *"Günaydın"* özeti.
+- **Hafıza & Özel Rutinler:** SQLite tabanlı notlar, zamanlı hatırlatıcılar, kalıcı hafıza ve tek tıkla çalışan özel rutinler (*Günaydın*, *Çalışma Modu*, *Sistem Kontrolü* ve kendi ekleyeceklerin).
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
+- **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 
 ## Hızlı Kurulum (Windows)
 1. [build.nvidia.com](https://build.nvidia.com) üzerinden ücretsiz bir `NVIDIA_API_KEY` al.
