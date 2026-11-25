@@ -18,6 +18,8 @@ SW_MINIMIZE = 6
 SW_RESTORE = 9
 WM_CLOSE = 0x0010
 SPI_GETWORKAREA = 0x0030
+SWP_NOZORDER = 0x0004
+SWP_SHOWWINDOW = 0x0040
 
 # Uygulama adı -> pencere başlığı / süreç adı eşleştirme takma adları
 WINDOW_ALIASES: dict[str, list[str]] = {
@@ -40,12 +42,63 @@ WINDOW_ALIASES: dict[str, list[str]] = {
     "excel": ["excel", "excel.exe"],
 }
 
+_WIN32_CONFIGURED = False
+
+
+def _user32():
+    """64-bit Windows'ta HWND taşmasını önlemek için tüm Win32 argtypes/restype tanımlarını yapar."""
+    global _WIN32_CONFIGURED
+    u = ctypes.windll.user32
+    if not _WIN32_CONFIGURED:
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        u.GetWindowTextLengthW.restype = ctypes.c_int
+        u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetWindowTextW.restype = ctypes.c_int
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        u.IsZoomed.argtypes = [wintypes.HWND]
+        u.IsZoomed.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.MoveWindow.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.BOOL]
+        u.MoveWindow.restype = wintypes.BOOL
+        u.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint,
+        ]
+        u.SetWindowPos.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.AttachThreadInput.restype = wintypes.BOOL
+        u.PostMessageW.argtypes = [wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+        u.PostMessageW.restype = wintypes.BOOL
+        u.SystemParametersInfoW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        u.SystemParametersInfoW.restype = wintypes.BOOL
+        _WIN32_CONFIGURED = True
+    return u
+
 
 def _enable_dpi_awareness() -> None:
     if platform.system() != "Windows":
         return
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-monitor DPI aware
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
@@ -56,66 +109,69 @@ def _enable_dpi_awareness() -> None:
 def _get_work_area() -> tuple[int, int, int, int]:
     """Görev çubuğu hariç kullanılabilir masaüstü çalışma alanını (left, top, right, bottom) döner."""
     _enable_dpi_awareness()
+    u = _user32()
     rect = wintypes.RECT()
-    ok = ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0)
+    ok = u.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0)
     if ok and rect.right > rect.left and rect.bottom > rect.top:
         return rect.left, rect.top, rect.right, rect.bottom
-    user32 = ctypes.windll.user32
-    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    return 0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1)
 
 
 def _enumerate_windows() -> list[dict[str, Any]]:
     if platform.system() != "Windows":
         return []
 
-    user32 = ctypes.windll.user32
+    u = _user32()
     results: list[dict[str, Any]] = []
+    cb_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
     def enum_cb(hwnd, _lparam):
-        if not user32.IsWindowVisible(hwnd):
-            return True
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return True
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = buf.value.strip()
-        if not title or title in {"Program Manager", "Windows Input Experience", "Settings"}:
-            return True
-
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        proc_name = ""
         try:
-            proc_name = psutil.Process(pid.value).name()
+            if not u.IsWindowVisible(hwnd):
+                return True
+            length = u.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            u.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+            if not title or title in {"Program Manager", "Windows Input Experience", "Settings"}:
+                return True
+
+            pid = wintypes.DWORD()
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            proc_name = ""
+            try:
+                proc_name = psutil.Process(pid.value).name()
+            except Exception:
+                pass
+
+            rect = wintypes.RECT()
+            u.GetWindowRect(hwnd, ctypes.byref(rect))
+            width = max(0, rect.right - rect.left)
+            height = max(0, rect.bottom - rect.top)
+            if width < 80 or height < 50:
+                return True
+
+            is_min = bool(u.IsIconic(hwnd))
+            is_max = bool(u.IsZoomed(hwnd))
+            state = "minimized" if is_min else ("maximized" if is_max else "normal")
+
+            results.append(
+                {
+                    "hwnd": int(hwnd),
+                    "title": title,
+                    "process": proc_name,
+                    "pid": int(pid.value),
+                    "state": state,
+                    "bounds": {"x": rect.left, "y": rect.top, "width": width, "height": height},
+                }
+            )
         except Exception:
             pass
-
-        rect = wintypes.RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        width = max(0, rect.right - rect.left)
-        height = max(0, rect.bottom - rect.top)
-        if width < 80 or height < 50:
-            return True
-
-        is_min = bool(user32.IsIconic(hwnd))
-        is_max = bool(user32.IsZoomed(hwnd))
-        state = "minimized" if is_min else ("maximized" if is_max else "normal")
-
-        results.append(
-            {
-                "hwnd": int(hwnd),
-                "title": title,
-                "process": proc_name,
-                "pid": int(pid.value),
-                "state": state,
-                "bounds": {"x": rect.left, "y": rect.top, "width": width, "height": height},
-            }
-        )
         return True
 
-    user32.EnumWindows(enum_cb, 0)
+    u.EnumWindows(cb_type(enum_cb), 0)
     return results
 
 
@@ -150,13 +206,11 @@ def _find_or_open_window(query: str, wait_sec: float = 5.0) -> dict[str, Any] | 
     if win:
         return win
 
-    # Belki az önce açılmıştır, kısa bekle
-    time.sleep(0.8)
+    time.sleep(0.5)
     win = _find_window(query)
     if win:
         return win
 
-    # Açık değilse uygulamayı başlat ve pencerenin oluşmasını bekle
     from mira.tools.system import open_app
 
     opened = open_app(query)
@@ -185,26 +239,43 @@ def list_windows() -> dict[str, Any]:
 
 
 def _bring_to_front(hwnd: int) -> None:
-    user32 = ctypes.windll.user32
-    # Windows foreground kilidini aşmak için Alt tuşu hilesi olmadan güvenli odaklama
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, SW_RESTORE)
-    user32.BringWindowToTop(hwnd)
-    user32.SetForegroundWindow(hwnd)
+    u = _user32()
+    k32 = ctypes.windll.kernel32
+    if u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, SW_RESTORE)
+
+    fg_hwnd = u.GetForegroundWindow()
+    cur_tid = k32.GetCurrentThreadId()
+    fg_tid = u.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+    target_tid = u.GetWindowThreadProcessId(hwnd, None)
+
+    attached_fg = False
+    attached_tgt = False
+    try:
+        if fg_tid and fg_tid != cur_tid:
+            attached_fg = bool(u.AttachThreadInput(cur_tid, fg_tid, True))
+        if target_tid and target_tid != cur_tid:
+            attached_tgt = bool(u.AttachThreadInput(cur_tid, target_tid, True))
+        u.BringWindowToTop(hwnd)
+        u.SetForegroundWindow(hwnd)
+    finally:
+        if attached_tgt:
+            u.AttachThreadInput(cur_tid, target_tid, False)
+        if attached_fg:
+            u.AttachThreadInput(cur_tid, fg_tid, False)
 
 
 def _snap_hwnd(hwnd: int, position: str) -> None:
-    user32 = ctypes.windll.user32
+    u = _user32()
     left, top, right, bottom = _get_work_area()
     w = right - left
     h = bottom - top
     hw = w // 2
     hh = h // 2
 
-    # Maksimum veya küçültülmüş pencereyi önce normal moda çekip yerleşmesine fırsat ver
-    if user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, SW_RESTORE)
-        time.sleep(0.08)
+    if u.IsZoomed(hwnd) or u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, SW_RESTORE)
+        time.sleep(0.1)
 
     if position == "snap_left":
         x, y, ww, wh = left, top, hw, h
@@ -224,7 +295,8 @@ def _snap_hwnd(hwnd: int, position: str) -> None:
         x = left + (w - ww) // 2
         y = top + (h - wh) // 2
 
-    user32.MoveWindow(hwnd, int(x), int(y), int(ww), int(wh), True)
+    u.SetWindowPos(hwnd, 0, int(x), int(y), int(ww), int(wh), SWP_NOZORDER | SWP_SHOWWINDOW)
+    u.MoveWindow(hwnd, int(x), int(y), int(ww), int(wh), True)
     _bring_to_front(hwnd)
 
 
@@ -244,20 +316,20 @@ def manage_window(title_query: str, action: str) -> dict[str, Any]:
         return {"ok": False, "error": f"'{title_query}' ile eşleşen açık pencere bulunamadı."}
 
     hwnd = win["hwnd"]
-    user32 = ctypes.windll.user32
+    u = _user32()
 
     if act == "focus":
         _bring_to_front(hwnd)
     elif act == "maximize":
-        user32.ShowWindow(hwnd, SW_MAXIMIZE)
+        u.ShowWindow(hwnd, SW_MAXIMIZE)
         _bring_to_front(hwnd)
     elif act == "minimize":
-        user32.ShowWindow(hwnd, SW_MINIMIZE)
+        u.ShowWindow(hwnd, SW_MINIMIZE)
     elif act == "restore":
-        user32.ShowWindow(hwnd, SW_RESTORE)
+        u.ShowWindow(hwnd, SW_RESTORE)
         _bring_to_front(hwnd)
     elif act == "close":
-        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        u.PostMessageW(hwnd, WM_CLOSE, 0, 0)
     elif act in {
         "snap_left",
         "snap_right",
@@ -295,7 +367,7 @@ def split_screen(left_window: str, right_window: str) -> dict[str, Any]:
         return {"ok": False, "error": f"Sağ pencere bulunamadı veya açılamadı: '{right_window}'"}
 
     _snap_hwnd(w_left["hwnd"], "snap_left")
-    time.sleep(0.1)
+    time.sleep(0.12)
     _snap_hwnd(w_right["hwnd"], "snap_right")
     return {
         "ok": True,
