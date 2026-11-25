@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -16,7 +17,7 @@ from mira.scheduler import ReminderScheduler
 from mira.tools.system import get_system_status
 from mira.voice import SentenceBuffer, synthesize_speech_b64, synthesize_speech_mp3
 
-WEB_DIR = PROJECT_ROOT / "web"
+WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 
 
 class ConnectionHub:
@@ -62,16 +63,33 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             scheduler.shutdown()
 
     app = FastAPI(title=f"{cfg.assistant_name} — Kişisel AI Asistan", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.settings = cfg
     app.state.memory = memory
     app.state.brain = brain
 
-    if WEB_DIR.exists():
-        app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+    assets_dir = WEB_DIST_DIR / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
     @app.get("/")
     async def index():
-        return FileResponse(WEB_DIR / "index.html")
+        dist_index = WEB_DIST_DIR / "index.html"
+        if dist_index.exists():
+            return FileResponse(dist_index)
+        return HTMLResponse(
+            "<html><body style='font-family:Segoe UI;background:#050a14;color:#e2e8f0;padding:40px'>"
+            "<h2>Mira React HUD henüz derlenmemiş</h2>"
+            "<p>PowerShell'de <code>.\\setup.ps1</code> veya <code>cd web; npm install; npm run build</code> çalıştırıp sayfayı yenile.</p>"
+            "</body></html>",
+            status_code=503,
+        )
 
     @app.get("/api/config")
     async def api_config():

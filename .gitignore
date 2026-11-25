@@ -18,6 +18,10 @@ data/
 *.wav
 *.png
 
+# React / Vite çıktıları
+web/node_modules/
+web/dist/
+
 # IDE / OS
 .vscode/
 .idea/

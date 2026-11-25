@@ -51,9 +51,19 @@ if (-not (Test-Path ".venv")) {
 }
 
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-Write-Host "[*] Bağımlılıklar kuruluyor (requirements.txt)..." -ForegroundColor Cyan
+Write-Host "[*] Python bağımlılıkları kuruluyor (requirements.txt)..." -ForegroundColor Cyan
 & $venvPy -m pip install --upgrade pip -q
 & $venvPy -m pip install -r requirements.txt
+
+if (Get-Command npm -ErrorAction SilentlyContinue) {
+    Write-Host "[*] React Web HUD kuruluyor ve derleniyor (web/)..." -ForegroundColor Cyan
+    Push-Location (Join-Path $PSScriptRoot "web")
+    npm install
+    npm run build
+    Pop-Location
+} else {
+    Write-Host "[!] Node.js/npm bulunamadı. React HUD'u derlemek için Node.js 20+ kurup 'cd web; npm install; npm run build' çalıştırın." -ForegroundColor Yellow
+}
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"

@@ -41,7 +41,13 @@ Proje hiçbir cihaza özel dosya yolu barındırmaz:
    ```
 3. **İki cihazda ortak hafıza istersen:** `.env` dosyasında `DATA_DIR` yolunu OneDrive veya Google Drive klasörüne yönlendir.
 
-## Testleri Çalıştırma
+## Testleri Çalıştırma & React Geliştirme Modu
 ```powershell
 .\.venv\Scripts\pytest -v
 ```
+React HUD'u canlı yenileme (hot reload) ile geliştirmek için ayrı bir terminalde:
+```powershell
+cd web
+npm run dev
+```
+Tarayıcıda `http://localhost:5173` açılır ve `/api` ile `/ws` isteklerini otomatik olarak Python sunucusuna (`8765`) yönlendirir.
