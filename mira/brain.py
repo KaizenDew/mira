@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
@@ -51,6 +53,55 @@ class _ThinkSplitter:
         res = [("thinking" if self.in_think else "token", self.buf)]
         self.buf = ""
         return res
+
+
+# Eylem isteği / sahte "yaptım" iddiası ipuçları. Türkçe ekleri yakalamak için kelime BAŞINDAN
+# eşleşir: "ses" -> "sesi", "sesini" eşleşir ama "kesin" gibi kelimelerin ortası eşleşmez.
+_ACTION_HINTS = (
+    "aç", "oynat", "çal", "başlat", "arat", "google", "chrome", "spotify", "youtube",
+    "yan yana", "böl", "küçült", "kapat", "temizle", "yedekle", "hatırlat", "ses", "parlaklık",
+)
+_CLAIM_HINTS = (
+    "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
+    "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı",
+)
+# "aç"/"çal" ön ekleri bilgi isteklerini ("açıkla", "çalışıyor mu") yakalamasın
+_ACTION_EXCLUDE = ("açıkla", "açıklama", "çalış")
+
+
+def _prefix_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w) for w in words) + ")")
+
+
+_ACTION_RE = _prefix_pattern(_ACTION_HINTS)
+_CLAIM_RE = _prefix_pattern(_CLAIM_HINTS)
+_EXCLUDE_RE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w) for w in _ACTION_EXCLUDE) + r")\w*")
+
+
+def _turkish_lower(text: str) -> str:
+    return text.replace("I", "ı").replace("İ", "i").lower()
+
+
+def expects_action(user_text: str) -> bool:
+    low = _EXCLUDE_RE.sub(" ", _turkish_lower(user_text))
+    return bool(_ACTION_RE.search(low))
+
+
+def claims_action(text: str) -> bool:
+    return bool(_CLAIM_RE.search(_turkish_lower(text)))
+
+
+def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
+    """Model bazen yarım/bozuk JSON üretir; aracı sessizce {} ile çalıştırmak yerine hatayı modele bildir."""
+    if not raw or not raw.strip():
+        return {}, ""
+    try:
+        val = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return None, f"Araç argümanları geçerli JSON değil ({exc.msg}). Argümanları düzeltip aracı yeniden çağır."
+    if not isinstance(val, dict):
+        return None, "Araç argümanları bir JSON nesnesi olmalı."
+    return val, ""
 
 
 class MiraBrain:
@@ -122,16 +173,7 @@ class MiraBrain:
         any_tool_called = False
         forced_retry = False
 
-        _ACTION_HINTS = (
-            "aç", "oynat", "çal", "başlat", "arat", "google", "chrome", "spotify", "youtube",
-            "yan yana", "böl", "küçült", "kapat", "temizle", "yedekle", "hatırlat", "ses", "parlaklık",
-        )
-        _CLAIM_HINTS = (
-            "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
-            "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı",
-        )
-        user_lower = user_text.lower()
-        expects_action = any(k in user_lower for k in _ACTION_HINTS)
+        wants_action = expects_action(user_text)
 
         for _ in range(self.settings.max_tool_rounds):
             tool_choice_mode = "required" if forced_retry else "auto"
@@ -155,7 +197,7 @@ class MiraBrain:
 
             # İlk turda eylem bekleniyorsa ve henüz araç çağrılmadıysa token'ları kısa tamponla
             # (halüsinasyon yakalanırsa kullanıcıya sahte "açıldı" metni gitmesin)
-            buffer_this_round = expects_action and not any_tool_called
+            buffer_this_round = wants_action and not any_tool_called
 
             async for chunk in stream:
                 if not chunk.choices:
@@ -210,7 +252,7 @@ class MiraBrain:
 
             if not ordered_calls:
                 # Halüsinasyon koruyucusu: eylem istendi ama hiç araç çağrılmadan "açıldı/yapıldı" dediyse zorla araç çağırttır!
-                if buffer_this_round and any(c in round_text.lower() for c in _CLAIM_HINTS):
+                if buffer_this_round and claims_action(round_text):
                     messages.append(
                         {
                             "role": "system",
@@ -261,17 +303,20 @@ class MiraBrain:
             for tc in ordered_calls:
                 await on_event({"type": "tool_call", "id": tc["id"], "name": tc["name"], "arguments": tc["arguments"]})
 
+                parsed_args, arg_error = _parse_tool_args(tc["arguments"])
                 ask_confirm, blocked_msg = needs_confirmation(tc["name"], self.settings.security_mode)
-                if blocked_msg:
-                    result_str = f'{{"ok": false, "error": "{blocked_msg}"}}'
+                if arg_error:
+                    result_str = json.dumps({"ok": False, "error": arg_error}, ensure_ascii=False)
+                elif blocked_msg:
+                    result_str = json.dumps({"ok": False, "error": blocked_msg}, ensure_ascii=False)
                 elif ask_confirm:
                     approved = await on_confirm(tc["id"], tc["name"], tc["arguments"])
                     if not approved:
                         result_str = '{"ok": false, "rejected_by_user": true, "message": "Kullanıcı bu işleme izin vermedi."}'
                     else:
-                        result_str = await execute_tool(tc["name"], tc["arguments"], self.memory, self.settings)
+                        result_str = await execute_tool(tc["name"], parsed_args, self.memory, self.settings)
                 else:
-                    result_str = await execute_tool(tc["name"], tc["arguments"], self.memory, self.settings)
+                    result_str = await execute_tool(tc["name"], parsed_args, self.memory, self.settings)
 
                 await on_event(
                     {
@@ -284,4 +329,7 @@ class MiraBrain:
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result_str})
 
         await on_event({"type": "error", "message": "Maksimum araç turu aşıldı."})
-        return "\n".join(final_parts).strip()
+        partial = "\n".join(final_parts).strip()
+        if partial:
+            self.memory.add_message("assistant", partial)
+        return partial

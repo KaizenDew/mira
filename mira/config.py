@@ -66,7 +66,7 @@ def load_settings() -> Settings:
         nvidia_api_key=os.getenv("NVIDIA_API_KEY", "").strip(),
         nvidia_base_url=os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/"),
         nvidia_model=os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b").strip(),
-        nvidia_vision_model=os.getenv("NVIDIA_VISION_MODEL", "meta/llama-3.2-11b-vision-instruct").strip(),
+        nvidia_vision_model=os.getenv("NVIDIA_VISION_MODEL", "meta/llama-4-maverick-17b-128e-instruct").strip(),
         enable_thinking=_as_bool(os.getenv("ENABLE_THINKING"), False),
         tts_voice=os.getenv("TTS_VOICE", "tr-TR-EmelNeural").strip(),
         tts_rate=os.getenv("TTS_RATE", "-2%").strip(),

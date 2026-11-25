@@ -12,6 +12,15 @@
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
 - **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 
+## Güvenlik Notları
+- Mira yalnızca `127.0.0.1` üzerinde dinler ve **yalnızca kendi HUD adresinden** (`http://127.0.0.1:8765`, `http://localhost:8765` ve Vite için `:5173`) gelen WebSocket bağlantılarını ve değişiklik yapan istekleri kabul eder. Böylece tarayıcıda açık olan başka bir web sitesi Mira'ya bağlanıp araç çalıştıramaz; DNS rebinding'e karşı da `Host` başlığı denetlenir.
+- Mira'yı başka bir adresten (ör. yerel ağdaki telefonundan) kullanmak istersen `.env` dosyasına ekle:
+  ```env
+  ALLOWED_ORIGINS=http://192.168.1.20:8765
+  ALLOWED_HOSTS=192.168.1.20
+  ```
+- `data/tool_calls.log` her araç çağrısını kaydeder; uzun metin/komut argümanları kısaltılır ve dosya 2 MB'ı geçince `tool_calls.log.1` olarak döndürülür.
+
 ## Hızlı Kurulum (Windows)
 1. [build.nvidia.com](https://build.nvidia.com) üzerinden ücretsiz bir `NVIDIA_API_KEY` al.
 2. Proje klasöründe PowerShell aç ve çalıştır:

@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from mira.brain import MiraBrain, _parse_tool_args, claims_action, expects_action
+from mira.memory import MemoryStore
+from mira.security import OriginPolicy
+from mira.server import create_app
+from mira.tools import TOOL_HANDLERS, TOOL_RISK, TOOL_SCHEMAS, execute_tool
+from mira.tools import vision
+
+from test_mira import _Choice, _Chunk, _Delta, _FakeOpenAI, _FnDelta, _make_settings, _ToolCallDelta
+
+
+# ---- Araç kaydı tutarlılığı ----
+def test_every_schema_has_handler_and_risk():
+    schema_names = {t["function"]["name"] for t in TOOL_SCHEMAS}
+    assert len(schema_names) == len(TOOL_SCHEMAS), "Aynı isimde iki araç şeması var"
+    assert schema_names == set(TOOL_HANDLERS), schema_names ^ set(TOOL_HANDLERS)
+    assert schema_names == set(TOOL_RISK), schema_names ^ set(TOOL_RISK)
+    assert set(TOOL_RISK.values()) <= {"safe", "confirm"}
+
+
+def test_execute_tool_unknown_and_log_redaction(tmp_path: Path):
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+    out = json.loads(asyncio.run(execute_tool("yok_boyle_arac", {}, mem, cfg)))
+    assert out["ok"] is False
+
+    secret = "gizli-icerik-" * 10
+    asyncio.run(execute_tool("add_note", {"title": "t", "content": secret}, mem, cfg))
+    log = (cfg.data_dir / "tool_calls.log").read_text(encoding="utf-8")
+    args_part = log.split("add_note(", 1)[1].split(") ->", 1)[0]
+    assert secret not in args_part
+    assert "(130 karakter)" in args_part
+
+    out = json.loads(asyncio.run(execute_tool("delete_note", {"note_id": "abc"}, mem, cfg)))
+    assert out["ok"] is False
+
+
+# ---- Eylem algılama ----
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Spotify'da Tarkan çal", True),
+        ("Sesi yüzde kırka indir", True),
+        ("Chrome'u aç", True),
+        ("Kuantum fiziğini kısaca açıkla", False),
+        ("Bilgisayarım düzgün çalışıyor mu?", False),
+        ("Bugün hava kesinlikle güzel", False),  # "kesin" içindeki "ses" yok, "ses" ortadan eşleşmemeli
+        ("İSTANBUL'DA HAVA NASIL", False),
+    ],
+)
+def test_expects_action(text: str, expected: bool):
+    assert expects_action(text) is expected
+
+
+def test_claims_action():
+    assert claims_action("Tamam, Chrome'da açtım.")
+    assert claims_action("ŞARKI OYNATILIYOR")
+    assert not claims_action("Bunu yapamam ama başka bir yol önerebilirim.")
+
+
+def test_parse_tool_args():
+    assert _parse_tool_args("") == ({}, "")
+    assert _parse_tool_args('{"a": 1}') == ({"a": 1}, "")
+    val, err = _parse_tool_args('{"a": ')
+    assert val is None and "JSON" in err
+    val, err = _parse_tool_args("[1, 2]")
+    assert val is None and err
+
+
+def test_malformed_tool_args_reported_to_model(tmp_path: Path):
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+    fake = _FakeOpenAI(
+        [
+            [_Chunk([_Choice(_Delta(tool_calls=[_ToolCallDelta(0, "c1", _FnDelta("add_note", '{"title": "x", '))]))])],
+            [_Chunk([_Choice(_Delta(content="Notu kaydedemedim."))])],
+        ]
+    )
+    brain = MiraBrain(cfg, mem, client=fake)
+    events: list[dict] = []
+
+    async def on_event(ev):
+        events.append(ev)
+
+    async def on_confirm(*_):
+        return True
+
+    asyncio.run(brain.chat("Bir not ekle", on_event, on_confirm))
+    tool_result = next(e for e in events if e["type"] == "tool_result")
+    assert json.loads(tool_result["result"])["ok"] is False
+    assert mem.list_notes() == []  # bozuk argümanla araç çalıştırılmadı
+    second_call_msgs = fake.chat.completions.calls[1]["messages"]
+    assert any(m.get("role") == "tool" and "JSON" in m["content"] for m in second_call_msgs)
+
+
+# ---- Origin / Host koruması ----
+def test_origin_policy_rules():
+    p = OriginPolicy("127.0.0.1", 8765)
+    assert p.host_ok("127.0.0.1:8765") and p.host_ok("localhost") and p.host_ok("[::1]:8765")
+    assert not p.host_ok("evil.example.com") and not p.host_ok(None)
+    assert p.origin_ok(None) and p.origin_ok("http://127.0.0.1:8765") and p.origin_ok("http://localhost:5173")
+    assert not p.origin_ok("https://evil.example.com")
+    assert not p.origin_ok("null")
+    assert not p.origin_ok("http://127.0.0.1:9999")
+
+
+def test_cross_site_websocket_and_post_blocked(tmp_path: Path):
+    cfg = _make_settings(tmp_path)
+    app = create_app(settings=cfg, brain_override=MiraBrain(cfg, MemoryStore(cfg.db_path), client=_FakeOpenAI([])))
+
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws", headers={"origin": "https://evil.example.com"}) as ws:
+                ws.receive_json()
+
+        r = client.post("/api/clear", headers={"origin": "https://evil.example.com"})
+        assert r.status_code == 403
+        assert client.post("/api/clear", headers={"origin": "http://127.0.0.1:8765"}).status_code == 200
+        assert client.get("/api/config", headers={"host": "attacker.example:8765"}).status_code == 403
+
+        # Kendi HUD'umuzdan gelen WebSocket bağlantısı kabul edilir
+        with client.websocket_connect("/ws", headers={"origin": "http://127.0.0.1:8765"}):
+            pass
+
+
+def test_spotify_callback_escapes_error(tmp_path: Path):
+    cfg = _make_settings(tmp_path)
+    app = create_app(settings=cfg, brain_override=MiraBrain(cfg, MemoryStore(cfg.db_path), client=_FakeOpenAI([])))
+    with TestClient(app) as client:
+        r = client.get("/api/spotify/callback", params={"error": "<script>alert(1)</script>"})
+        assert "<script>" not in r.text
+        assert "&lt;script&gt;" in r.text
+
+
+# ---- Görsel model yedekleme sırası ----
+def test_vision_candidates_skip_dead_models(tmp_path: Path, monkeypatch):
+    cfg = _make_settings(tmp_path)
+    monkeypatch.setattr(vision, "_dead_models", set())
+    monkeypatch.setattr(vision, "_working_model", {})
+    cands = vision.vision_candidates(cfg)
+    assert cands[0] == cfg.nvidia_vision_model  # önce kullanıcının seçtiği model
+    vision._dead_models.add(cfg.nvidia_vision_model)
+    assert cfg.nvidia_vision_model not in vision.vision_candidates(cfg)
+    vision._working_model["name"] = "qwen/qwen2.5-vl-72b-instruct"
+    assert vision.vision_candidates(cfg)[0] == "qwen/qwen2.5-vl-72b-instruct"

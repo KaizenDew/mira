@@ -136,7 +136,7 @@ def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
 
 
 async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tuple[bytes, str]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
     payload = {
         "contents": [
             {
@@ -157,7 +157,7 @@ async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tupl
         },
     }
     async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(url, json=payload)
+        resp = await client.post(url, json=payload, headers={"x-goog-api-key": api_key})
         resp.raise_for_status()
         data = resp.json()
         inline = data["candidates"][0]["content"]["parts"][0]["inlineData"]

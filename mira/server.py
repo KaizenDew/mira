@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import html
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -14,6 +15,7 @@ from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.scheduler import ReminderScheduler
+from mira.security import SAFE_METHODS, OriginPolicy
 from mira.tools.media import media_control
 from mira.tools.spotify import (
     build_pkce_auth_url,
@@ -108,6 +110,16 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    policy = OriginPolicy(cfg.host, cfg.port)
+
+    @app.middleware("http")
+    async def _origin_guard(request: Request, call_next):
+        if not policy.host_ok(request.headers.get("host")):
+            return JSONResponse({"error": "Geçersiz Host başlığı"}, status_code=403)
+        if request.method not in SAFE_METHODS and not policy.origin_ok(request.headers.get("origin")):
+            return JSONResponse({"error": "Bu kaynaktan gelen isteklere izin verilmiyor"}, status_code=403)
+        return await call_next(request)
+
     app.state.settings = cfg
     app.state.memory = memory
     app.state.brain = brain
@@ -213,12 +225,12 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.get("/api/spotify/callback")
     async def api_spotify_callback(code: str = "", state: str = "", error: str = ""):
         if error:
-            return HTMLResponse(f"<h3>Spotify bağlantısı iptal edildi: {error}</h3>", status_code=400)
+            return HTMLResponse(f"<h3>Spotify bağlantısı iptal edildi: {html.escape(error)}</h3>", status_code=400)
         if not code or not state:
             return HTMLResponse("<h3>Eksik Spotify OAuth parametreleri.</h3>", status_code=400)
         res = await exchange_pkce_code(cfg, code, state)
         if not res.get("ok"):
-            return HTMLResponse(f"<h3>Spotify bağlantısı başarısız: {res.get('error')}</h3>", status_code=400)
+            return HTMLResponse(f"<h3>Spotify bağlantısı başarısız: {html.escape(str(res.get('error')))}</h3>", status_code=400)
         return HTMLResponse(
             "<html><body style='background:#0b101b;color:#e6f1ff;font-family:sans-serif;padding:40px;text-align:center'>"
             "<h2 style='color:#1ed760'>Spotify Mira'ya başarıyla bağlandı!</h2>"
@@ -305,6 +317,10 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
+        if not policy.host_ok(ws.headers.get("host")) or not policy.origin_ok(ws.headers.get("origin")):
+            # Başka bir web sitesinden gelen bağlantı: araç çalıştırmasına izin verme.
+            await ws.close(code=1008)
+            return
         await hub.connect(ws)
         pending_approvals: dict[str, asyncio.Future[bool]] = {}
         active_task: asyncio.Task[Any] | None = None
