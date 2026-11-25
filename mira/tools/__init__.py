@@ -605,8 +605,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "properties": {
                     "query": {"type": "string", "description": "Şarkı adı, sanatçı, albüm, çalma listesi veya Spotify linki/URI'si"},
                     "item_type": {"type": "string", "enum": ["track", "artist", "album", "playlist"], "default": "track"},
-                    "mode": {"type": "string", "enum": ["auto", "desktop", "web"], "default": "auto", "description": "Chrome/Web istenirse 'web', masaüstü uygulaması için 'desktop' veya 'auto'"},
-                    "browser": {"type": "string", "description": "Web modu için tarayıcı (ör: chrome, edge)"},
+                    "mode": {"type": "string", "enum": ["desktop", "web", "auto"], "default": "desktop", "description": "Varsayılan 'desktop' (Spotify masaüstü uygulaması — kapalıysa kendisi açar). Yalnızca kullanıcı Chrome/Web isterse 'web' kullan."},
+                    "browser": {"type": "string", "description": "Yalnızca mode='web' için tarayıcı (ör: chrome, edge)"},
                 },
             },
         },
@@ -960,8 +960,8 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
             res = await spotify.spotify_play(
                 args.get("query", ""),
                 item_type=args.get("item_type", "track"),
-                mode=args.get("mode", "auto"),
-                browser=args.get("browser", "chrome"),
+                mode=args.get("mode", "desktop"),
+                browser=args.get("browser", ""),
                 settings=settings,
             )
         elif name == "spotify_now_playing":

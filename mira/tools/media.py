@@ -238,7 +238,7 @@ async def play_music(
 
     from mira.tools.spotify import spotify_play
 
-    mode = "web" if plat in {"spotify_web", "web"} else "auto"
+    mode = "web" if plat in {"spotify_web", "web"} else "desktop"
     return await spotify_play(
         query=query,
         item_type="track",

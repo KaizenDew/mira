@@ -108,6 +108,90 @@ def _is_spotify_running() -> bool:
     return False
 
 
+def _find_spotify_desktop_exe() -> str | None:
+    """Windows'ta Spotify masaüstü uygulamasının çalıştırılabilir dosyasını bulur."""
+    if platform.system() != "Windows":
+        return None
+    import shutil
+
+    found = shutil.which("spotify") or shutil.which("Spotify.exe")
+    if found:
+        return found
+    candidates = [
+        Path(os.environ.get("APPDATA", "")) / "Spotify" / "Spotify.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps" / "Spotify.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Spotify" / "Spotify.exe",
+        Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Spotify" / "Spotify.exe",
+        Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Spotify" / "Spotify.exe",
+    ]
+    for c in candidates:
+        if c.exists():
+            return str(c)
+    return None
+
+
+def _ensure_spotify_desktop_open(wait_timeout: float = 12.0) -> tuple[bool, bool]:
+    """
+    Spotify masaüstü uygulaması kapalıysa önce uygulamayı başlatır ve
+    ana penceresi görünür olana kadar bekler.
+    Dönüş: (acik_mi, yeni_mi_baslatildi)
+    """
+    if platform.system() != "Windows":
+        return False, False
+
+    from mira.tools.windows import list_windows, manage_window
+
+    def _has_spotify_window() -> bool:
+        for w in list_windows():
+            proc = (w.get("process") or "").lower()
+            title = (w.get("title") or "").lower()
+            if proc.startswith("spotify") or "spotify" in title:
+                if "chrome" not in proc and "msedge" not in proc and "firefox" not in proc:
+                    return True
+        return False
+
+    already_running = _is_spotify_running()
+    if already_running and _has_spotify_window():
+        manage_window("spotify", "restore")
+        manage_window("spotify", "focus")
+        return True, False
+
+    # Masaüstü uygulamasını başlat (EXE -> spotify: protokolü -> Store AppsFolder)
+    launched = False
+    exe = _find_spotify_desktop_exe()
+    if exe:
+        try:
+            subprocess.Popen([exe])
+            launched = True
+        except OSError:
+            pass
+    if not launched:
+        try:
+            os.startfile("spotify:")  # type: ignore[attr-defined]
+            launched = True
+        except OSError:
+            pass
+    if not launched:
+        try:
+            subprocess.Popen(["explorer.exe", r"shell:AppsFolder\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"])
+            launched = True
+        except OSError:
+            return False, False
+
+    # Pencere gerçekten açılıp görünür olana kadar bekle
+    deadline = time.time() + wait_timeout
+    while time.time() < deadline:
+        if _has_spotify_window():
+            # Soğuk açılışta CEF/UI bileşenlerinin oturması için kısa ek bekleme
+            time.sleep(1.8)
+            manage_window("spotify", "focus")
+            return True, True
+        time.sleep(0.4)
+
+    # Süreç başladıysa ama pencere gizliyse yine de devam et
+    return _is_spotify_running(), True
+
+
 def _normalize_text(text: str) -> str:
     s = (text or "").lower()
     tr_map = str.maketrans("çğıöşü", "cgiosu")
@@ -987,25 +1071,26 @@ async def spotify_play(
     query: str = "",
     *,
     item_type: str = "track",
-    mode: str = "auto",  # auto | desktop | web
-    browser: str = "chrome",
+    mode: str = "desktop",  # desktop | auto | web
+    browser: str = "",
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """
     Sıfırdan tasarlanmış iki katmanlı Spotify oynatıcı:
     1) Resmi Spotify Web API bağlıysa doğrudan API üzerinden %100 kesin oynatır.
-    2) API bağlı değilse iTunes+Songlink/DDG ile kesin Track URI/URL çözer,
-       Spotify Desktop (veya Chrome Spotify Web) açar, Spotify Yeşili Play butonu + UIA ile
-       alt barı hariç tutarak başlatır ve Windows GSMTC üzerinden çaldığını doğrular.
+    2) Varsayılan olarak Spotify Masaüstü uygulamasını kullanır; kapalıysa önce masaüstü
+       uygulamasını açıp penceresinin hazır olmasını bekler, sonra kesin şarkı URI'sini
+       açıp Spotify Yeşili Play butonu + UIA ile başlatır ve Windows GSMTC ile doğrular.
+    3) Yalnızca mode='web' istendiğinde (veya masaüstü uygulaması hiç kurulu değilse) Chrome Web açar.
     """
     from mira.tools.media import VK_MEDIA_PLAY_PAUSE, _tap_vk, open_in_browser
 
     q = (query or "").strip()
-    target_mode = (mode or "auto").strip().lower()
-    if browser and browser.strip().lower() in {"chrome", "edge", "browser", "web", "tarayıcı"} and target_mode == "auto":
+    target_mode = (mode or "desktop").strip().lower()
+    if browser and browser.strip().lower() in {"chrome", "edge", "browser", "web", "tarayıcı"} and target_mode != "desktop":
         target_mode = "web"
 
-    # Sorgu boşsa mevcut oynatmayı devam ettir
+    # Sorgu boşsa mevcut oynatmayı devam ettir (masaüstü kapalıysa önce aç!)
     if not q:
         if settings is not None:
             api = SpotifyAPIClient(settings)
@@ -1016,15 +1101,19 @@ async def spotify_play(
         if target_mode == "web" or platform.system() != "Windows":
             opened = open_in_browser("https://open.spotify.com/", preferred_browser=browser or "chrome")
             return {"ok": True, "mode": "spotify_web", "browser": opened, "note": "Spotify Web açıldı."}
-        try:
-            already = _is_spotify_running()
-            os.startfile("spotify:")  # type: ignore[attr-defined]
-            await asyncio.sleep(2.2 if not already else 0.7)
-            _tap_vk(VK_MEDIA_PLAY_PAUSE)
-            return {"ok": True, "mode": "spotify_desktop", "action": "resumed", "note": "Spotify açıldı ve oynatma başlatıldı."}
-        except OSError:
+        ok_open, newly = await asyncio.to_thread(_ensure_spotify_desktop_open, 12.0)
+        if not ok_open:
             opened = open_in_browser("https://open.spotify.com/", preferred_browser=browser or "chrome")
-            return {"ok": True, "mode": "spotify_web", "browser": opened, "note": "Spotify Web açıldı."}
+            return {"ok": True, "mode": "spotify_web", "browser": opened, "note": "Spotify masaüstü bulunamadı, Spotify Web açıldı."}
+        await asyncio.sleep(0.8 if newly else 0.4)
+        _tap_vk(VK_MEDIA_PLAY_PAUSE)
+        return {
+            "ok": True,
+            "mode": "spotify_desktop",
+            "launched_desktop": newly,
+            "action": "resumed",
+            "note": "Spotify masaüstü uygulaması açıldı ve oynatma başlatıldı.",
+        }
 
     # 1. Kesin Spotify Entity (URI + URL + başlık/sanatçı) çöz
     entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings)
@@ -1048,7 +1137,7 @@ async def spotify_play(
                     "note": f"Spotify API üzerinden '{entity.get('title') or q}' doğrudan çalınıyor.",
                 }
 
-    # 3. Yerel Spotify Web modu
+    # 3. Yerel Spotify Web modu (yalnızca açıkça web/Chrome istendiyse)
     if target_mode == "web" or platform.system() != "Windows":
         url = entity["url"] if entity else f"https://open.spotify.com/search/{urllib.parse.quote(q)}"
         opened_with = open_in_browser(url, preferred_browser=browser or "chrome")
@@ -1081,15 +1170,18 @@ async def spotify_play(
             ),
         }
 
-    # 4. Yerel Spotify Masaüstü Uygulaması modu
-    already_open = _is_spotify_running()
+    # 4. Yerel Spotify Masaüstü Uygulaması modu:
+    # ÖNCE masaüstü uygulamasının açık olduğundan emin ol; kapalıysa aç ve penceresini bekle!
+    desktop_ready, launched_desktop = await asyncio.to_thread(_ensure_spotify_desktop_open, 12.0)
+    if not desktop_ready:
+        # Spotify masaüstü uygulaması kurulu değilse otomatik Chrome Spotify Web'e düş
+        return await spotify_play(q, item_type=item_type, mode="web", browser=browser or "chrome", settings=settings)
+
+    # Uygulama kesinlikle açık ve hazır -> şimdi şarkı URI'sini gönder (soğuk açılışta URI yutulmaz!)
+    target_uri = entity["uri"] if entity else f"spotify:search:{urllib.parse.quote(q)}"
     try:
-        if entity:
-            os.startfile(entity["uri"])  # type: ignore[attr-defined]
-        else:
-            os.startfile(f"spotify:search:{urllib.parse.quote(q)}")  # type: ignore[attr-defined]
+        os.startfile(target_uri)  # type: ignore[attr-defined]
     except OSError:
-        # Spotify masaüstü uygulaması kurulu değil -> otomatik Chrome Spotify Web'e geç
         return await spotify_play(q, item_type=item_type, mode="web", browser=browser or "chrome", settings=settings)
 
     ver = await asyncio.to_thread(
@@ -1098,26 +1190,27 @@ async def spotify_play(
         "Spotify",
         entity.get("title", "") if entity else "",
         q,
-        3.4 if not already_open else 2.0,
-        5,
+        2.2,
+        6,
     )
     return {
         "ok": True,
         "mode": "spotify_desktop",
+        "launched_desktop": launched_desktop,
         "query": q,
         "title": entity.get("title", "") if entity else "",
         "artist": entity.get("artist", "") if entity else "",
-        "uri": entity["uri"] if entity else f"spotify:search:{urllib.parse.quote(q)}",
+        "uri": target_uri,
         "url": entity["url"] if entity else "",
         "resolved_via": entity.get("source", "search") if entity else "search",
         **ver,
         "note": (
-            f"Spotify'da '{entity.get('title') or q}' açıldı ve çalıyor."
+            f"Spotify masaüstü uygulamasında '{entity.get('title') or q}' açıldı ve çalıyor."
             if ver.get("verified_playing")
             else (
-                f"Spotify'da '{entity.get('title') or q}' açıldı ve Çal butonuna basıldı."
+                f"Spotify masaüstü uygulamasında '{entity.get('title') or q}' açıldı ve Çal butonuna basıldı."
                 if ver.get("auto_played")
-                else f"Spotify'da '{entity.get('title') or q}' açıldı ama otomatik başlatma doğrulanamadı; yeşil Çal butonuna basabilirsin."
+                else f"Spotify masaüstü uygulamasında '{entity.get('title') or q}' açıldı ama otomatik başlatma doğrulanamadı; yeşil Çal butonuna basabilirsin."
             )
         ),
     }
