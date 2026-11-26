@@ -161,9 +161,9 @@ async def _gemini_tts_once(model: str, text: str, api_key: str, voice_name: str)
         "contents": [
             {
                 "parts": [
-                    {
-                        "text": f"Doğal, sıcak, samimi ve akıcı bir Türk gibi, robotik olmadan oku: {text}",
-                    }
+                    # Yalnız okunacak metin gönderilir. Eskiden başa "...bir Türk gibi oku:" talimatı
+                    # ekleniyordu; yeni TTS modelleri bunu metnin parçası sanıp yüksek sesle okuyor.
+                    {"text": text}
                 ]
             }
         ],

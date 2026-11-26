@@ -209,11 +209,21 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
-def _matches_expected(actual_title: str, actual_artist: str, expected_title: str, expected_query: str) -> bool:
-    """GSMTC'den okunan aktif şarkının aranan şarkıyla eşleşip eşleşmediğini kontrol eder."""
+def _matches_expected(
+    actual_title: str, actual_artist: str, expected_title: str, expected_query: str, expected_artist: str = ""
+) -> bool:
+    """GSMTC'den okunan aktif şarkının aranan şarkıyla eşleşip eşleşmediğini kontrol eder.
+
+    Sanatçı biliniyorsa o da tutmalı: "Mevsim Sonbahar - Emir", Metro'nun orijinali yerine kabul edilmez.
+    """
     actual = _normalize_text(f"{actual_title} {actual_artist}")
     if not actual:
         return False
+    want_artist = [t for t in _normalize_text(expected_artist).split() if len(t) >= 2]
+    if want_artist:
+        have_artist = _normalize_text(actual_artist)
+        if not any(t in have_artist for t in want_artist):
+            return False
     for ref in (expected_title, expected_query):
         norm_ref = _normalize_text(ref)
         if not norm_ref:
@@ -495,55 +505,39 @@ class SpotifyAPIClient:
 # =====================================================================
 
 
-async def _resolve_via_itunes_songlink(query: str) -> dict[str, Any] | None:
-    """
-    1) iTunes Search API ile şarkı adını + sanatçısını + Apple Music linkini alır (resmi JSON, API key'siz).
-    2) Odesli / Songlink API ile o şarkının kesin Spotify Track ID ve URL'sini alır.
+async def _itunes_canonical(query: str) -> dict[str, str] | None:
+    """iTunes araması ile şarkının orijinal adını ve sanatçısını bulur (anahtarsız, resmi JSON).
+
+    Ör. "mevsim sonbahar" -> {"title": "Mevsim Sonbahar", "artist": "Metro"}. Spotify bağlantısına
+    çeviren Songlink'in ücretsiz API'si 2026'da kapandığı için Spotify kimliği burada çözülmez.
     """
     try:
         async with httpx.AsyncClient(timeout=7.0, follow_redirects=True) as client:
-            it_resp = await client.get(
+            resp = await client.get(
                 "https://itunes.apple.com/search",
-                params={"term": query, "media": "music", "entity": "song", "limit": 3, "country": "TR"},
+                params={"term": query, "media": "music", "entity": "song", "limit": 1, "country": "TR"},
             )
-            if it_resp.status_code != 200:
+            if resp.status_code != 200:
                 return None
-            results = (it_resp.json() or {}).get("results") or []
+            results = (resp.json() or {}).get("results") or []
             if not results:
                 return None
-
-            for item in results[:2]:
-                apple_url = item.get("trackViewUrl")
-                if not apple_url:
-                    continue
-                sl_resp = await client.get(
-                    "https://api.song.link/v1-alpha.1/links",
-                    params={"url": apple_url, "userCountry": "TR"},
-                )
-                if sl_resp.status_code != 200:
-                    continue
-                sl_data = sl_resp.json() or {}
-                sp_info = (sl_data.get("linksByPlatform") or {}).get("spotify") or {}
-                sp_url = sp_info.get("url", "")
-                m = re.search(r"open\.spotify\.com/(?:intl-[a-z]{2}/)?track/([A-Za-z0-9]{22})", sp_url)
-                if m:
-                    tid = m.group(1)
-                    return {
-                        "type": "track",
-                        "id": tid,
-                        "uri": f"spotify:track:{tid}",
-                        "url": f"https://open.spotify.com/track/{tid}",
-                        "title": item.get("trackName", ""),
-                        "artist": item.get("artistName", ""),
-                        "source": "itunes+songlink",
-                    }
+            item = results[0]
+            title, artist = item.get("trackName", ""), item.get("artistName", "")
+            if not title:
+                return None
+            return {"title": title, "artist": artist}
     except Exception:
         return None
-    return None
 
 
-def _resolve_via_ddg_sync(query: str, item_type: str = "track") -> dict[str, Any] | None:
-    """Yedek: DuckDuckGo API + HTML üzerinden open.spotify.com/<type>/<id> bulur."""
+def _resolve_via_ddg_sync(query: str, item_type: str = "track", expected_title: str = "") -> dict[str, Any] | None:
+    """Yedek: DuckDuckGo API + HTML üzerinden open.spotify.com/<type>/<id> bulur.
+
+    expected_title verilirse yalnız başlığında bu ad geçen sonuç kabul edilir ve başlıksız HTML yedeği
+    atlanır: DDG "Mevsim Sonbahar Metro" için Metro'nun başka bir şarkısının bağlantısını döndürebiliyor.
+    """
+    want = _normalize_text(expected_title)
     t = item_type if item_type in {"track", "album", "artist", "playlist"} else "track"
     pat = re.compile(rf"https?://open\.spotify\.com/(?:intl-[a-z]{{2}}/)?({t})/([A-Za-z0-9]{{22}})")
     try:
@@ -552,6 +546,8 @@ def _resolve_via_ddg_sync(query: str, item_type: str = "track") -> dict[str, Any
         with DDGS() as ddgs:
             for q in (f"{query} open.spotify.com/{t}", f"{query} spotify"):
                 for item in ddgs.text(q, max_results=6):
+                    if want and want not in _normalize_text(item.get("title") or ""):
+                        continue
                     for field in (item.get("href", ""), item.get("body", "")):
                         m = pat.search(field)
                         if m:
@@ -568,6 +564,8 @@ def _resolve_via_ddg_sync(query: str, item_type: str = "track") -> dict[str, Any
     except Exception:
         pass
 
+    if want:
+        return None
     try:
         search_u = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(f'{query} open.spotify.com {t}')}"
         resp = httpx.get(
@@ -637,11 +635,26 @@ async def resolve_spotify_entity(
             if hit:
                 return hit
 
-    # 2. Track aramasıysa iTunes + Songlink/Odesli (API key'siz, scraping'siz!)
+    # 2. Şarkıysa iTunes ile orijinal ad + sanatçıyı bul, sonra Spotify kimliğini o ikisiyle ara.
+    #    Kimlik bulunamasa da Spotify'da "ad + sanatçı" araması açılır; böylece aynı adlı başka
+    #    bir şarkı yerine orijinali en üstte çıkar.
     if item_type == "track":
-        hit = await _resolve_via_itunes_songlink(q)
-        if hit:
-            return hit
+        canon = await _itunes_canonical(q)
+        if canon:
+            full = f"{canon['title']} {canon['artist']}".strip()
+            hit = await asyncio.to_thread(_resolve_via_ddg_sync, full, item_type, canon["title"])
+            if hit:
+                hit.update(title=canon["title"], artist=canon["artist"], source="itunes+ddg")
+                return hit
+            return {
+                "type": "search",
+                "id": "",
+                "uri": f"spotify:search:{urllib.parse.quote(full)}",
+                "url": f"https://open.spotify.com/search/{urllib.parse.quote(full)}",
+                "title": canon["title"],
+                "artist": canon["artist"],
+                "source": "itunes+spotify_search",
+            }
 
     # 3. DuckDuckGo yedeği
     return await asyncio.to_thread(_resolve_via_ddg_sync, q, item_type)
@@ -892,7 +905,11 @@ def _clean_title(title: str) -> str:
 
 
 def _click_play_button_uia_strict(
-    process_prefix: str, title_keyword: str = "Spotify", exclude_bottom_bar: bool = True, expected_title: str = ""
+    process_prefix: str,
+    title_keyword: str = "Spotify",
+    exclude_bottom_bar: bool = True,
+    expected_title: str = "",
+    expected_artist: str = "",
 ) -> bool:
     """Yalnızca hedef uygulamanın (Spotify veya Chrome) ana içerik alanındaki Çal/Play butonuna UIA ile tıklar."""
     if platform.system() != "Windows":
@@ -955,10 +972,54 @@ $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button
 )
-$btns = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
-# Aranan şarkının butonunu seç: "Çal: <şarkı>" tam eşleşme > adı içeren > sayfanın tek büyük "Çal" butonu.
-# Eskiden bölgedeki İLK Çal butonuna basılıyordu; arama sayfasında bu yanlış şarkı demekti.
 $expect = ([string]$env:MIRA_EXPECT).Trim().ToLower()
+$artist = ([string]$env:MIRA_ARTIST).Trim().ToLower()
+# 1) Arama/şarkı listesi satırları: satır adı = şarkı adı, satırdaki bağlantılarda sanatçı geçmeli.
+#    Spotify en üstteki satırın butonunu "Çal: <ad>" yerine yalnız "Çal" diye adlandırır; bu yüzden
+#    eski buton taraması Metro'nun orijinalini atlayıp aynı adlı başka sanatçının şarkısına basıyordu.
+if ($expect -and $artist) {
+    $rowCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::DataItem
+    )
+    $linkCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Hyperlink
+    )
+    $rowHit = $null; $rowTop = [double]::MaxValue
+    foreach ($row in $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, $rowCond)) {
+        $rn = ([string]$row.Current.Name).Trim().ToLower()
+        # Arama sayfasında satır adı = şarkı adı; albüm sayfasında "Çal <ad> <sanatçı> <dinlenme> ..." gelir
+        if ($rn -ne $expect -and -not (" $rn ").Contains(" $expect ")) { continue }
+        $rr = $row.Current.BoundingRectangle
+        if ($rr.Top -lt $minTop -or $rr.Bottom -gt $maxBottom) { continue }
+        $links = ($row.FindAll([System.Windows.Automation.TreeScope]::Descendants, $linkCond) | ForEach-Object { ([string]$_.Current.Name).ToLower() }) -join " | "
+        if (-not $links.Contains($artist) -and -not $rn.Contains($artist)) { continue }
+        if ($rr.Top -lt $rowTop) { $rowHit = $row; $rowTop = $rr.Top }
+    }
+    if ($rowHit) {
+        $playBtn = $null
+        foreach ($b in $rowHit.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)) {
+            $bl = ([string]$b.Current.Name).Trim().ToLower()
+            if ($bl -eq "çal" -or $bl -eq "play" -or $bl.StartsWith("çal:") -or $bl.StartsWith("play:")) { $playBtn = $b; break }
+            if ($bl.StartsWith("duraklat") -or $bl.StartsWith("pause")) { Write-Output "ALREADY:$($rowHit.Current.Name)"; exit 0 }
+        }
+        $target = if ($playBtn) { $playBtn } else { $rowHit }
+        if ($env:MIRA_DRY -eq "1") { Write-Output "WOULD_ROW:$($rowHit.Current.Name) [$artist]"; exit 0 }
+        try {
+            $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Write-Output "INVOKED_ROW:$($rowHit.Current.Name)"
+            exit 0
+        } catch { }
+    }
+}
+
+# Sanatçı biliniyorsa ama satır henüz yoksa (sayfa yükleniyor) rastgele bir Çal butonuna basma:
+# aynı adlı başka sanatçının şarkısı çalardı. Çağıran taraf kısa bir süre sonra tekrar dener.
+if ($expect -and $artist) { Write-Output "NO_ROW"; exit 0 }
+$btns = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+# 2) Satır bulunamazsa buton adına göre seç: "Çal: <şarkı>" tam eşleşme > adı içeren > sayfanın tek büyük "Çal" butonu.
+# Eskiden bölgedeki İLK Çal butonuna basılıyordu; arama sayfasında bu yanlış şarkı demekti.
 $best = $null; $bestScore = 0; $bestTop = [double]::MaxValue
 foreach ($b in $btns) {
     $bn = ($b.Current.Name -as [string])
@@ -1004,6 +1065,7 @@ Write-Output "NO_BTN"
             "MIRA_WIN_PROC": process_prefix if process_prefix.lower() == "spotify" else "",
             "MIRA_EXCL_BOTTOM": "1" if exclude_bottom_bar else "0",
             "MIRA_EXPECT": _clean_title(expected_title),
+            "MIRA_ARTIST": (expected_artist or "").strip(),
         }
         res = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
@@ -1013,7 +1075,7 @@ Write-Output "NO_BTN"
             env=env,
         )
         out = (res.stdout or "").strip()
-        return out.startswith("INVOKED:") or out.startswith("CLICKED:")
+        return out.startswith(("INVOKED", "CLICKED", "ALREADY"))
     except Exception:
         return False
 
@@ -1025,6 +1087,7 @@ def _trigger_and_verify_local_playback(
     expected_query: str,
     initial_wait: float = 2.4,
     max_attempts: int = 5,
+    expected_artist: str = "",
 ) -> dict[str, Any]:
     """
     Sayfa/uygulama açıldıktan sonra:
@@ -1046,7 +1109,7 @@ def _trigger_and_verify_local_playback(
     for attempt in range(max_attempts):
         sess = get_windows_media_session(prefer_spotify=True)
         if sess.get("playing") and _matches_expected(
-            sess.get("title", ""), sess.get("artist", ""), expected_title, expected_query
+            sess.get("title", ""), sess.get("artist", ""), expected_title, expected_query, expected_artist
         ):
             return {
                 "auto_played": True,
@@ -1057,14 +1120,18 @@ def _trigger_and_verify_local_playback(
 
         # 1) UI Automation Invoke: butona fareyi hiç kullanmadan basar (tercih edilen yol)
         if _click_play_button_uia_strict(
-            process_prefix, title_keyword, exclude_bottom_bar=True, expected_title=expected_title or expected_query
+            process_prefix,
+            title_keyword,
+            exclude_bottom_bar=True,
+            expected_title=expected_title or expected_query,
+            expected_artist=expected_artist,
         ):
             clicked_any = True
             method_used = "uia"
             time.sleep(1.0)
             sess_after = get_windows_media_session(prefer_spotify=True)
             if sess_after.get("playing") and _matches_expected(
-                sess_after.get("title", ""), sess_after.get("artist", ""), expected_title, expected_query
+                sess_after.get("title", ""), sess_after.get("artist", ""), expected_title, expected_query, expected_artist
             ):
                 return {
                     "auto_played": True,
@@ -1081,7 +1148,7 @@ def _trigger_and_verify_local_playback(
                 time.sleep(1.0)
                 sess_after = get_windows_media_session(prefer_spotify=True)
                 if sess_after.get("playing") and _matches_expected(
-                    sess_after.get("title", ""), sess_after.get("artist", ""), expected_title, expected_query
+                    sess_after.get("title", ""), sess_after.get("artist", ""), expected_title, expected_query, expected_artist
                 ):
                     return {
                         "auto_played": True,
@@ -1102,7 +1169,7 @@ def _trigger_and_verify_local_playback(
     final_sess = get_windows_media_session(prefer_spotify=True)
     verified = bool(
         final_sess.get("playing")
-        and _matches_expected(final_sess.get("title", ""), final_sess.get("artist", ""), expected_title, expected_query)
+        and _matches_expected(final_sess.get("title", ""), final_sess.get("artist", ""), expected_title, expected_query, expected_artist)
     )
     return {
         "auto_played": clicked_any or verified,
@@ -1119,6 +1186,22 @@ def _trigger_and_verify_local_playback(
 # =====================================================================
 # 5. YÜKSEK SEVİYE SPOTIFY ARAÇLARI (MIRA TOOLS TARAFINDAN ÇAĞRILIR)
 # =====================================================================
+
+
+def _desktop_note(entity: dict[str, Any] | None, q: str, ver: dict[str, Any]) -> str:
+    """Modele dürüst durum bildirir: doğrulanmadıysa gerçekte neyin çaldığını söyler."""
+    want = (entity or {}).get("title") or q
+    artist = (entity or {}).get("artist") or ""
+    label = f"{want} - {artist}" if artist else want
+    if ver.get("verified_playing"):
+        return f"Spotify'da '{label}' çalıyor (doğrulandı)."
+    now = ver.get("now_playing") or {}
+    if now.get("title"):
+        return (
+            f"'{label}' istendi ama Spotify'da şu an '{now.get('title')} - {now.get('artist', '')}' çalıyor; "
+            "istenen kayıt doğrulanamadı. Kullanıcıya bunu açıkça söyle."
+        )
+    return f"Spotify'da '{label}' açıldı ama çalmaya başladığı doğrulanamadı."
 
 
 async def spotify_play(
@@ -1173,7 +1256,7 @@ async def spotify_play(
     entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings)
 
     # 2. Resmi Spotify Web API bağlıysa doğrudan API'den çal (0 UI hack!)
-    if settings is not None and entity and target_mode != "web":
+    if settings is not None and entity and entity.get("type") != "search" and target_mode != "web":
         api = SpotifyAPIClient(settings)
         if api.is_connected():
             play_res = await api.play_entity(entity["uri"], item_type=entity.get("type", "track"))
@@ -1188,7 +1271,7 @@ async def spotify_play(
                     "url": entity["url"],
                     "verified_playing": True,
                     "auto_played": True,
-                    "note": f"Spotify API üzerinden '{entity.get('title') or q}' doğrudan çalınıyor.",
+                    "note": f"Spotify API üzerinden '{(entity or {}).get('title') or q}' doğrudan çalınıyor.",
                 }
 
     # 3. Yerel Spotify Web modu (yalnızca açıkça web/Chrome istendiyse)
@@ -1204,6 +1287,7 @@ async def spotify_play(
                 q,
                 3.6,
                 5,
+                (entity or {}).get("artist", ""),
             )
         else:
             ver = {"auto_played": False, "verified_playing": False, "method": "opened_only", "now_playing": {}}
@@ -1218,7 +1302,7 @@ async def spotify_play(
             "resolved_via": entity.get("source", "search") if entity else "search",
             **ver,
             "note": (
-                f"'{entity.get('title') or q}' Chrome'da Spotify Web'de açıldı ve çalıyor."
+                f"'{(entity or {}).get('title') or q}' Chrome'da Spotify Web'de açıldı ve çalıyor."
                 if ver.get("verified_playing") or ver.get("auto_played")
                 else "Şarkı Spotify Web'de açıldı; tarayıcı otomatik oynatmayı engellediyse yeşil Çal butonuna basabilirsin."
             ),
@@ -1232,7 +1316,13 @@ async def spotify_play(
         return await spotify_play(q, item_type=item_type, mode="web", browser=browser or "chrome", settings=settings)
 
     # Uygulama kesinlikle açık ve hazır -> şimdi şarkı URI'sini gönder (soğuk açılışta URI yutulmaz!)
-    target_uri = entity["uri"] if entity else f"spotify:search:{urllib.parse.quote(q)}"
+    # Şarkı için masaüstünde kesin URI yerine "ad + sanatçı" araması açılır: track URI masaüstünde
+    # albüm sayfasını açar, şarkının satırı ekran dışında kalınca albümün 1. şarkısı çalıyordu.
+    # Arama sayfasında aranan satır en üstte çıkar ve satır sanatçısıyla doğrulanarak seçilir.
+    if entity and entity.get("type") in {"track", "search"} and entity.get("title") and entity.get("artist"):
+        target_uri = f"spotify:search:{urllib.parse.quote(_clean_title(entity['title']) + ' ' + entity['artist'])}"
+    else:
+        target_uri = entity["uri"] if entity else f"spotify:search:{urllib.parse.quote(q)}"
     try:
         os.startfile(target_uri)  # type: ignore[attr-defined]
     except OSError:
@@ -1246,6 +1336,7 @@ async def spotify_play(
         q,
         2.2,
         6,
+        (entity or {}).get("artist", ""),
     )
     return {
         "ok": True,
@@ -1258,15 +1349,7 @@ async def spotify_play(
         "url": entity["url"] if entity else "",
         "resolved_via": entity.get("source", "search") if entity else "search",
         **ver,
-        "note": (
-            f"Spotify masaüstü uygulamasında '{entity.get('title') or q}' açıldı ve çalıyor."
-            if ver.get("verified_playing")
-            else (
-                f"Spotify masaüstü uygulamasında '{entity.get('title') or q}' açıldı ve Çal butonuna basıldı."
-                if ver.get("auto_played")
-                else f"Spotify masaüstü uygulamasında '{entity.get('title') or q}' açıldı ama otomatik başlatma doğrulanamadı; yeşil Çal butonuna basabilirsin."
-            )
-        ),
+        "note": _desktop_note(entity, q, ver),
     }
 
 

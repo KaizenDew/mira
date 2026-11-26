@@ -222,3 +222,80 @@ def test_spotify_window_helpers_use_raw_window_list(monkeypatch):
     assert spotify._ensure_spotify_desktop_open(0.1) == (True, False)
     # hwnd 0 için GetWindowRect başarısız olur; önemli olan çökmeden None dönmesi
     assert spotify._get_window_rect_for_target("spotify", "Spotify") is None
+
+
+# ---- Spotify: orijinal şarkı (sanatçıyla) seçimi ----
+def test_spotify_match_requires_artist_when_known():
+    from mira.tools.spotify import _matches_expected
+
+    assert _matches_expected("Mevsim Sonbahar", "Metro", "Mevsim Sonbahar", "Mevsim Sonbahar Metro", "Metro")
+    # Aynı adlı başka sanatçının şarkısı orijinal sayılmamalı
+    assert not _matches_expected("Mevsim Sonbahar", "Emir", "Mevsim Sonbahar", "Mevsim Sonbahar Metro", "Metro")
+    assert not _matches_expected("Avucumda Gökyüzü", "Metro", "Mevsim Sonbahar", "Mevsim Sonbahar", "Metro")
+
+
+def test_spotify_resolver_falls_back_to_artist_search(monkeypatch):
+    from mira.tools import spotify
+
+    async def fake_canon(q):
+        return {"title": "Mevsim Sonbahar", "artist": "Metro"}
+
+    seen = {}
+
+    def fake_ddg(query, item_type="track", expected_title=""):
+        seen["args"] = (query, expected_title)
+        return None  # DDG kesin kaydı bulamadı
+
+    monkeypatch.setattr(spotify, "_itunes_canonical", fake_canon)
+    monkeypatch.setattr(spotify, "_resolve_via_ddg_sync", fake_ddg)
+    ent = asyncio.run(spotify.resolve_spotify_entity("mevsim sonbahar"))
+    assert seen["args"] == ("Mevsim Sonbahar Metro", "Mevsim Sonbahar")
+    assert ent["type"] == "search" and ent["artist"] == "Metro"
+    assert ent["uri"] == "spotify:search:Mevsim%20Sonbahar%20Metro"
+
+
+def test_spotify_note_is_honest_when_other_song_plays():
+    from mira.tools.spotify import _desktop_note
+
+    ent = {"title": "Mevsim Sonbahar", "artist": "Metro"}
+    ok = _desktop_note(ent, "q", {"verified_playing": True})
+    assert "doğrulandı" in ok
+    wrong = _desktop_note(ent, "q", {"verified_playing": False, "now_playing": {"title": "Avucumda Gökyüzü", "artist": "Metro"}})
+    assert "Avucumda Gökyüzü" in wrong and "doğrulanamadı" in wrong
+    assert "Mevsim Sonbahar" in _desktop_note(None, "Mevsim Sonbahar", {})  # kayıt yokken çökmez
+
+
+def test_gemini_tts_sends_only_the_text(monkeypatch):
+    import httpx
+
+    from mira import voice
+
+    sent = {}
+
+    class FakeResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"inlineData": {"data": "AAAA", "mimeType": "audio/L16;rate=24000"}}]}}]}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            sent["text"] = json["contents"][0]["parts"][0]["text"]
+            return FakeResp()
+
+    monkeypatch.setattr(voice.httpx, "AsyncClient", FakeClient)
+    asyncio.run(voice._gemini_tts_once("m", "Merhaba, ben Mira.", "k", "Kore"))
+    # Talimat cümlesi metne eklenmemeli; yeni TTS modelleri onu yüksek sesle okuyordu
+    assert sent["text"] == "Merhaba, ben Mira."
