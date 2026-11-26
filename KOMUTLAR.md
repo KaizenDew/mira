@@ -11,11 +11,14 @@ Mira'ya yazarak ya da sesle (mikrofon / "Hey Mira") doğal Türkçe konuşabilir
 ## Müzik ve medya
 | Örnek | Ne yapar | Test |
 |---|---|---|
-| "Spotify'da Dans Et çal" | Şarkıyı bulur; Spotify kapalıysa açar, **fareye dokunmadan** doğru şarkının Çal butonuna basar ve çaldığını doğrular | ✔ (bulma ve buton seçimi; basma senin denemende) |
+| "Spotify'da Mevsim Sonbahar çal" | Orijinal kaydı (ad + sanatçı) bulur ve **Spotify Web API** ile arka planda çalar: pencere öne gelmez, fare kullanılmaz; Spotify kapalıysa simge durumunda açılır. API bağlı değilse masaüstünde Çal butonuna fareye dokunmadan basar | ✔ (API ile ~5 sn, gerçek denemede doğrulandı) |
 | "Şu an ne çalıyor?" | Çalan şarkıyı ve sanatçıyı söyler | ✔ |
 | "Şarkıyı durdur", "Sonraki şarkıya geç" | Oynatmayı kontrol eder | ◐ |
 | "YouTube'da Tarkan Kuzu Kuzu aç" | İlk videoyu bulup otomatik oynatır | ◐ |
-| "Sıraya Mevsim Sonbahar'ı ekle" | Spotify çalma sırasına ekler | ◐ |
+| "Sıraya Mevsim Sonbahar'ı ekle" | Spotify çalma sırasına ekler (API bağlantısı gerekir) | ◐ |
+
+**Spotify API bağlantısı (Premium gerekir):** developer.spotify.com'da bir uygulama oluştur, Redirect URI olarak
+`http://127.0.0.1:8765/api/spotify/callback` yaz, Client ID'yi HUD'da **Ayarlar → Spotify**'a yapıştırıp **Spotify'a bağlan**'a bas.
 
 ## Bilgisayar ve ayarlar
 | Örnek | Ne yapar | Test |

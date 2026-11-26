@@ -366,6 +366,21 @@ async def exchange_pkce_code(settings: Settings, code: str, state: str) -> dict[
     return {"ok": True, "connected": True}
 
 
+_HTTP_CLIENTS: dict[int, httpx.AsyncClient] = {}
+
+
+def _api_http() -> httpx.AsyncClient:
+    """Olay döngüsü başına açık tutulan HTTP istemcisi: her istekte yeni TLS el sıkışması ~1 sn sürüyordu."""
+    loop = asyncio.get_running_loop()
+    client = _HTTP_CLIENTS.get(id(loop))
+    if client is None or client.is_closed:
+        for key in [k for k, c in _HTTP_CLIENTS.items() if c.is_closed]:
+            _HTTP_CLIENTS.pop(key, None)
+        client = httpx.AsyncClient(timeout=12.0)
+        _HTTP_CLIENTS[id(loop)] = client
+    return client
+
+
 class SpotifyAPIClient:
     """Resmi Spotify Web API istemcisi (otomatik token yenilemeli)."""
 
@@ -410,39 +425,53 @@ class SpotifyAPIClient:
         if not token:
             return 401, {"error": "Spotify API bağlı değil."}
         headers = {"Authorization": f"Bearer {token}"}
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.request(
-                method,
-                f"{SPOTIFY_API_BASE}{path}",
-                headers=headers,
-                params=params,
-                json=json_body,
-            )
-            if resp.status_code == 204 or not resp.content:
-                return resp.status_code, {}
-            try:
-                return resp.status_code, resp.json()
-            except Exception:
-                return resp.status_code, {"raw": resp.text[:300]}
+        resp = await _api_http().request(
+            method,
+            f"{SPOTIFY_API_BASE}{path}",
+            headers=headers,
+            params=params,
+            json=json_body,
+        )
+        if resp.status_code == 204 or not resp.content:
+            return resp.status_code, {}
+        try:
+            return resp.status_code, resp.json()
+        except Exception:
+            return resp.status_code, {"raw": resp.text[:300]}
+
+    async def search_items(self, query: str, item_type: str = "track", limit: int = 5) -> list[dict[str, Any]]:
+        t = item_type if item_type in {"track", "album", "artist", "playlist"} else "track"
+        code, data = await self._request("GET", "/search", params={"q": query, "type": t, "limit": limit, "market": "TR"})
+        if code != 200 or not isinstance(data, dict):
+            return []
+        return [i for i in ((data.get(f"{t}s") or {}).get("items") or []) if i]
 
     async def search(
         self, query: str, item_type: str = "track", limit: int = 5, expected_artist: str = ""
     ) -> dict[str, Any] | None:
-        t = item_type if item_type in {"track", "album", "artist", "playlist"} else "track"
-        code, data = await self._request("GET", "/search", params={"q": query, "type": t, "limit": limit, "market": "TR"})
-        if code != 200 or not isinstance(data, dict):
-            return None
-        items = [i for i in ((data.get(f"{t}s") or {}).get("items") or []) if i]
+        items = await self.search_items(query, item_type, limit)
+        return self.pick(items, item_type, expected_artist=expected_artist)
+
+    @staticmethod
+    def pick(
+        items: list[dict[str, Any]], item_type: str = "track", expected_artist: str = "", expected_title: str = ""
+    ) -> dict[str, Any] | None:
+        """Sonuçlardan beklenen sanatçı (ve varsa şarkı adı) tutanı, yoksa ilkini entity'ye çevirir."""
         if not items:
             return None
+        t = item_type if item_type in {"track", "album", "artist", "playlist"} else "track"
         top = items[0]
         want = _normalize_text(expected_artist)
+        want_title = _normalize_text(expected_title)
         if want:
             for it in items:
                 names = " ".join(_normalize_text(a.get("name", "")) for a in (it.get("artists") or []))
-                if want in names:
+                if want in names and (not want_title or want_title in _normalize_text(it.get("name", ""))):
                     top = it
                     break
+            else:
+                if want_title:
+                    return None
         artists = ", ".join(a.get("name", "") for a in (top.get("artists") or []) if a.get("name"))
         return {
             "type": t,
@@ -681,14 +710,20 @@ async def resolve_spotify_entity(
     if settings is not None:
         api = SpotifyAPIClient(settings)
         if api.is_connected():
-            canon = await _itunes_canonical(q) if item_type == "track" else None
+            # iTunes (orijinal ad + sanatçı) ve Spotify araması aynı anda yapılır
+            if item_type == "track":
+                canon, items = await asyncio.gather(_itunes_canonical(q), api.search_items(q, item_type, 10))
+            else:
+                canon, items = None, await api.search_items(q, item_type, 5)
             if canon:
-                hit = await api.search(
-                    f"track:{canon['title']} artist:{canon['artist']}", item_type, expected_artist=canon["artist"]
-                )
+                hit = api.pick(items, item_type, expected_artist=canon["artist"], expected_title=canon["title"])
+                if not hit:  # düz aramada orijinal yoksa ad + sanatçıyla kesin ara
+                    hit = await api.search(
+                        f"track:{canon['title']} artist:{canon['artist']}", item_type, expected_artist=canon["artist"]
+                    )
                 if hit:
                     return hit
-            hit = await api.search(q, item_type=item_type, expected_artist=(canon or {}).get("artist", ""))
+            hit = api.pick(items, item_type)
             if hit:
                 return hit
 
@@ -1318,8 +1353,12 @@ async def spotify_play(
         if api.is_connected():
             play_res = await api.play_entity(entity["uri"], item_type=entity.get("type", "track"))
             if play_res.get("ok"):
-                await asyncio.sleep(1.2)
-                now = await api.now_playing()
+                now: dict[str, Any] = {}
+                for _ in range(4):
+                    await asyncio.sleep(0.4)
+                    now = await api.now_playing()
+                    if now.get("playing") and now.get("uri") == entity["uri"]:
+                        break
                 return {
                     "ok": True,
                     "mode": "spotify_api",

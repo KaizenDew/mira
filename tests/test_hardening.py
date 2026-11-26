@@ -367,3 +367,15 @@ def test_spotify_client_id_endpoint(tmp_path: Path, monkeypatch):
         login = client.get("/api/spotify/login", follow_redirects=False)
         assert login.status_code in (302, 307) and cid in login.headers["location"]
     os.environ.pop("SPOTIFY_CLIENT_ID", None)
+
+
+def test_spotify_pick_needs_title_and_artist():
+    from mira.tools.spotify import SpotifyAPIClient
+
+    items = [
+        {"name": "Başka Şarkı", "uri": "spotify:track:x", "artists": [{"name": "Metro"}]},
+        {"name": "Mevsim Sonbahar", "uri": "spotify:track:y", "artists": [{"name": "Emir"}]},
+    ]
+    assert SpotifyAPIClient.pick(items, expected_artist="Metro", expected_title="Mevsim Sonbahar") is None
+    items.append({"name": "Mevsim Sonbahar", "uri": "spotify:track:orig", "artists": [{"name": "Metro"}]})
+    assert SpotifyAPIClient.pick(items, expected_artist="Metro", expected_title="Mevsim Sonbahar")["uri"] == "spotify:track:orig"
