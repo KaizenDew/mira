@@ -43,6 +43,7 @@ function SpotifySection() {
     }).then((r) => r.json()).catch(() => ({ ok: false, error: "Sunucuya ulaşılamadı." }));
     setBusy(false);
     if (!res.ok) return setErr(res.error || "Kaydedilemedi.");
+    setErr(res.warning || "");
     setCid("");
     setSt((prev) => ({ ...(prev || {}), api_configured: true }));
     load();
@@ -83,12 +84,12 @@ function SpotifySection() {
             Client ID
             <input type="text" autoComplete="off" spellCheck={false} placeholder="32 karakterlik kod" value={cid} onChange={(e) => setCid(e.target.value)} />
           </label>
-          {err && <p className="muted" role="alert">{err}</p>}
           <button type="submit" className="btn btn-accent" disabled={busy || !cid.trim()}>
             {busy ? <Loader2 size={15} className="spin" /> : null} Kaydet
           </button>
         </form>
       )}
+      {err && <p className="muted" role="alert">{err}</p>}
     </section>
   );
 }
@@ -98,6 +99,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
   const [keys, setKeys] = useState({ gemini_api_key: "", elevenlabs_api_key: "", local_tts_url: "" });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveWarn, setSaveWarn] = useState("");
   const [testing, setTesting] = useState(false);
 
   if (!open) return null;
@@ -107,6 +109,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
     setSaving(true);
     const res = await mira.saveVoiceKeys(keys);
     setSaving(false);
+    setSaveWarn(res.warning || "");
     if (res.ok) {
       setKeys({ gemini_api_key: "", elevenlabs_api_key: "", local_tts_url: "" });
       setSaved(true);
@@ -170,6 +173,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
               Yerel TTS adresi
               <input type="text" placeholder={config.has_local_tts ? "Kayıtlı · değiştirmek için yaz" : "http://127.0.0.1:8880/v1/audio/speech"} value={keys.local_tts_url} onChange={(e) => setKeys({ ...keys, local_tts_url: e.target.value })} />
             </label>
+            {saveWarn && <p className="muted" role="alert">{saveWarn}</p>}
             <button type="submit" className="btn btn-accent" disabled={saving}>
               {saving ? <Loader2 size={15} className="spin" /> : saved ? <Check size={15} /> : null}
               {saved ? "Kaydedildi" : "Kaydet"}

@@ -10,11 +10,14 @@ from bs4 import BeautifulSoup
 
 
 def _ddg_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
-    from duckduckgo_search import DDGS
+    try:
+        from ddgs import DDGS  # paketin yeni adı
+    except ImportError:  # eski kurulumlar için geriye dönük
+        from duckduckgo_search import DDGS
 
     results: list[dict[str, str]] = []
     with DDGS() as ddgs:
-        for item in ddgs.text(query, region="tr-tr", max_results=max_results):
+        for item in ddgs.text(query, region="tr-tr", max_results=max_results) or []:
             results.append(
                 {
                     "title": item.get("title", ""),

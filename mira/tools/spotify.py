@@ -307,8 +307,12 @@ def disconnect_spotify_api(settings: Settings) -> dict[str, Any]:
 
 
 def spotify_client_id(settings: Settings) -> str:
-    """Client ID: .env'deki ayar ya da HUD'dan çalışırken kaydedilen değer (yeniden başlatma gerekmez)."""
-    return (settings.spotify_client_id or os.environ.get("SPOTIFY_CLIENT_ID", "")).strip()
+    """Client ID: HUD'dan çalışırken kaydedilen değer önce gelir (yeniden başlatma gerekmez).
+
+    os.environ açılışta .env'den doldurulur ve HUD her kayıtta günceller; bu yüzden her zaman en
+    güncel değerdir. Ayar nesnesi (frozen) yalnızca ortam değişkeni yoksa kullanılır.
+    """
+    return (os.environ.get("SPOTIFY_CLIENT_ID", "") or settings.spotify_client_id).strip()
 
 
 def build_pkce_auth_url(settings: Settings) -> dict[str, Any]:

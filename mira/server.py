@@ -70,16 +70,16 @@ class SpotifyClientIdRequest(BaseModel):
 
 
 class VoiceSettingsRequest(BaseModel):
-    gemini_api_key: str = ""
-    elevenlabs_api_key: str = ""
-    local_tts_url: str = ""
+    # None = bu alana dokunma; "" = kayıtlı değeri sil
+    gemini_api_key: str | None = None
+    elevenlabs_api_key: str | None = None
+    local_tts_url: str | None = None
 
 
 def _upsert_env_var(key: str, value: str) -> None:
+    """.env içindeki anahtarı günceller; dosya yoksa oluşturur. Hata olursa OSError fırlatır."""
     env_path = PROJECT_ROOT / ".env"
-    if not env_path.exists():
-        return
-    lines = env_path.read_text(encoding="utf-8").splitlines()
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     updated = False
     out: list[str] = []
     for line in lines:
@@ -186,27 +186,28 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.post("/api/voice-settings")
     async def api_voice_settings(req: VoiceSettingsRequest):
-        if req.gemini_api_key is not None:
-            runtime_tts["gemini_api_key"] = req.gemini_api_key.strip()
+        fields = {
+            "gemini_api_key": ("GEMINI_API_KEY", req.gemini_api_key),
+            "elevenlabs_api_key": ("ELEVENLABS_API_KEY", req.elevenlabs_api_key),
+            "local_tts_url": ("LOCAL_TTS_URL", req.local_tts_url),
+        }
+        not_saved: list[str] = []
+        for field, (env_key, value) in fields.items():
+            if value is None:
+                continue  # gönderilmeyen alan kayıtlı değeri silmez
+            runtime_tts[field] = value.strip()
             try:
-                _upsert_env_var("GEMINI_API_KEY", runtime_tts["gemini_api_key"])
-            except Exception:
-                pass
-        if req.elevenlabs_api_key is not None:
-            runtime_tts["elevenlabs_api_key"] = req.elevenlabs_api_key.strip()
-            try:
-                _upsert_env_var("ELEVENLABS_API_KEY", runtime_tts["elevenlabs_api_key"])
-            except Exception:
-                pass
-        if req.local_tts_url is not None:
-            runtime_tts["local_tts_url"] = req.local_tts_url.strip()
-            try:
-                _upsert_env_var("LOCAL_TTS_URL", runtime_tts["local_tts_url"])
-            except Exception:
-                pass
+                _upsert_env_var(env_key, runtime_tts[field])
+            except OSError:
+                not_saved.append(env_key)
         voices, default_voice = _build_voice_list()
         return {
             "ok": True,
+            "warning": (
+                f".env dosyasına yazılamadı ({', '.join(not_saved)}); ayar yalnızca bu oturum için geçerli."
+                if not_saved
+                else ""
+            ),
             "has_gemini_tts": bool(runtime_tts["gemini_api_key"]),
             "has_elevenlabs": bool(runtime_tts["elevenlabs_api_key"]),
             "has_local_tts": bool(runtime_tts["local_tts_url"]),
@@ -250,9 +251,13 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         cid = req.client_id.strip()
         if not re.fullmatch(r"[0-9a-fA-F]{32}", cid):
             return JSONResponse({"ok": False, "error": "Client ID 32 karakterlik bir kod olmalı."}, status_code=400)
-        os.environ["SPOTIFY_CLIENT_ID"] = cid
-        _upsert_env_var("SPOTIFY_CLIENT_ID", cid)
-        return {"ok": True, "redirect_uri": cfg.spotify_redirect_uri}
+        os.environ["SPOTIFY_CLIENT_ID"] = cid  # çalışırken hemen geçerli olur
+        try:
+            _upsert_env_var("SPOTIFY_CLIENT_ID", cid)
+            warning = ""
+        except OSError:
+            warning = ".env dosyasına yazılamadı; Client ID yalnızca bu oturum için geçerli."
+        return {"ok": True, "redirect_uri": cfg.spotify_redirect_uri, "warning": warning}
 
     @app.post("/api/spotify/disconnect")
     async def api_spotify_disconnect():
@@ -446,4 +451,18 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     return app
 
 
-app = create_app()
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> Any:
+    """`mira.server:app` istendiğinde uygulamayı ilk erişimde kurar.
+
+    Modülü yalnızca içe aktarmak (testler, tepsi) artık .env okumaz ve veritabanı açmaz;
+    uvicorn "mira.server:app" yolunu kullanmaya devam edebilir.
+    """
+    global _default_app
+    if name == "app":
+        if _default_app is None:
+            _default_app = create_app()
+        return _default_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

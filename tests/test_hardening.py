@@ -399,3 +399,80 @@ def test_music_routing_defaults_to_spotify_and_single_place():
     # Müzik dışı araçlar etkilenmez
     args, skip = route_music_call("open_url", {"target": "x", "platform": "youtube"}, "aç", True)
     assert args["platform"] == "youtube" and skip is None
+
+
+# ---- Kırılgan yer düzeltmeleri ----
+def test_claims_action_metrics_need_a_number():
+    assert claims_action("RAM kullanımı yüzde 40 civarında")
+    assert claims_action("Pil: 80")
+    assert claims_action("İşlemci %95'te")
+    # Ölçüm adı geçmesi tek başına uydurma değildir
+    assert not claims_action("CPU, bilgisayarın işlemcisidir.")
+    assert not claims_action("RAM ile disk arasındaki fark hızdır.")
+    assert not claims_action("Pilini korumak için parlaklığı düşürebilirsin.")
+
+
+def test_voice_settings_partial_update_keeps_other_keys(tmp_path: Path, monkeypatch):
+    from mira import server
+
+    written: dict[str, str] = {}
+    monkeypatch.setattr(server, "_upsert_env_var", lambda k, v: written.update({k: v}))
+    cfg = _make_settings(tmp_path)
+    app = create_app(settings=cfg, brain_override=MiraBrain(cfg, MemoryStore(cfg.db_path), client=_FakeOpenAI([])))
+    with TestClient(app) as client:
+        assert client.post("/api/voice-settings", json={"gemini_api_key": "AIza-1"}).json()["has_gemini_tts"] is True
+        # Yalnız ElevenLabs gönderilince Gemini anahtarı silinmemeli
+        r = client.post("/api/voice-settings", json={"elevenlabs_api_key": "sk_2"}).json()
+        assert r["has_gemini_tts"] is True and r["has_elevenlabs"] is True and r["warning"] == ""
+        assert "GEMINI_API_KEY" in written and written["ELEVENLABS_API_KEY"] == "sk_2"
+        assert "LOCAL_TTS_URL" not in written
+        # Açıkça boş gönderilen alan silinir
+        assert client.post("/api/voice-settings", json={"gemini_api_key": ""}).json()["has_gemini_tts"] is False
+
+
+def test_voice_settings_reports_env_write_failure(tmp_path: Path, monkeypatch):
+    from mira import server
+
+    def boom(_k: str, _v: str) -> None:
+        raise PermissionError("salt okunur")
+
+    monkeypatch.setattr(server, "_upsert_env_var", boom)
+    cfg = _make_settings(tmp_path)
+    app = create_app(settings=cfg, brain_override=MiraBrain(cfg, MemoryStore(cfg.db_path), client=_FakeOpenAI([])))
+    with TestClient(app) as client:
+        r = client.post("/api/voice-settings", json={"gemini_api_key": "AIza-1"}).json()
+        assert r["ok"] is True and r["has_gemini_tts"] is True and "GEMINI_API_KEY" in r["warning"]
+
+
+def test_upsert_env_var_creates_and_updates(tmp_path: Path, monkeypatch):
+    from mira import server
+
+    monkeypatch.setattr(server, "PROJECT_ROOT", tmp_path)
+    env = tmp_path / ".env"
+    server._upsert_env_var("GEMINI_API_KEY", "a")  # dosya yokken oluşturulur
+    assert env.read_text(encoding="utf-8") == "GEMINI_API_KEY=a\n"
+    env.write_text("# GEMINI_API_KEY=eski\nPORT=8765\n", encoding="utf-8")
+    server._upsert_env_var("GEMINI_API_KEY", "b")
+    assert env.read_text(encoding="utf-8") == "GEMINI_API_KEY=b\nPORT=8765\n"
+
+
+def test_spotify_client_id_runtime_value_wins(tmp_path: Path, monkeypatch):
+    from mira.config import Settings
+    from mira.tools.spotify import spotify_client_id
+
+    cfg = Settings(**{**_make_settings(tmp_path).__dict__, "spotify_client_id": "eski"})
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    assert spotify_client_id(cfg) == "eski"
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "yeni")  # HUD'dan kaydedilen değer
+    assert spotify_client_id(cfg) == "yeni"
+
+
+def test_server_import_does_not_build_app():
+    import importlib
+
+    from mira import server
+
+    importlib.reload(server)
+    assert server._default_app is None  # yalnız içe aktarmak uygulama kurmaz
+    with pytest.raises(AttributeError):
+        server.yok_boyle_bir_sey  # noqa: B018

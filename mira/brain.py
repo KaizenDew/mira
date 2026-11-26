@@ -66,8 +66,13 @@ _ACTION_HINTS = (
 _CLAIM_HINTS = (
     "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
     "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı", "tamamlandı",
-    # Araç çağırmadan sistem sayısı söylemek = uydurma
-    "cpu", "ram", "pil %", "disk %",
+)
+# Araç çağırmadan sistem SAYISI söylemek = uydurma ("CPU %11", "RAM kullanımı yüzde 40", "pil: 80").
+# Yalnızca kelimenin geçmesi ("CPU nedir?") uydurma sayılmaz.
+_METRIC_CLAIM_RE = re.compile(
+    r"(?<!\w)(?:cpu|işlemci|ram|bellek|pil|batarya|disk)\w*"  # ölçüm adı (+ Türkçe ek)
+    r"(?:\s+\w+)?"  # isteğe bağlı tek kelime: "kullanımı", "seviyesi"
+    r"\s*[:=]?\s*(?:%|yüzde)?\s*\d"
 )
 # "aç"/"çal" ön ekleri bilgi isteklerini ("açıkla", "çalışıyor mu") yakalamasın
 _ACTION_EXCLUDE = ("açıkla", "açıklama", "çalış")
@@ -92,7 +97,8 @@ def expects_action(user_text: str) -> bool:
 
 
 def claims_action(text: str) -> bool:
-    return bool(_CLAIM_RE.search(_turkish_lower(text)))
+    low = _turkish_lower(text)
+    return bool(_CLAIM_RE.search(low) or _METRIC_CLAIM_RE.search(low))
 
 
 _MUSIC_TOOLS = {"play_music", "spotify_play"}
