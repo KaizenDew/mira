@@ -135,8 +135,28 @@ def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
     return buf.getvalue()
 
 
+# Yeniden eskiye. gemini-2.5-flash-preview-tts kotası doldu (429); kotalı/kaldırılmış model
+# model_health ile bir süre atlanır, böylece her cümlede önce başarısız istek beklenmez.
+GEMINI_TTS_MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+
+
 async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tuple[bytes, str]:
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
+    from mira import model_health
+
+    last: Exception | None = None
+    for model in model_health.candidates("gemini_tts", GEMINI_TTS_MODELS):
+        try:
+            out = await _gemini_tts_once(model, text, api_key, voice_name)
+            model_health.mark_ok("gemini_tts", model)
+            return out
+        except Exception as exc:
+            model_health.mark_failed(model, model_health.status_of(exc))
+            last = exc
+    raise RuntimeError(f"Gemini TTS modelleri kullanılamıyor: {last}")
+
+
+async def _gemini_tts_once(model: str, text: str, api_key: str, voice_name: str) -> tuple[bytes, str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [
             {

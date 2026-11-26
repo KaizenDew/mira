@@ -145,16 +145,69 @@ def test_spotify_callback_escapes_error(tmp_path: Path):
 
 
 # ---- Görsel model yedekleme sırası ----
-def test_vision_candidates_skip_dead_models(tmp_path: Path, monkeypatch):
+def test_vision_candidates_skip_dead_models(tmp_path: Path):
+    from mira import model_health
+
+    model_health.reset()
     cfg = _make_settings(tmp_path)
-    monkeypatch.setattr(vision, "_dead_models", set())
-    monkeypatch.setattr(vision, "_working_model", {})
     cands = vision.vision_candidates(cfg)
     assert cands[0] == cfg.nvidia_vision_model  # önce kullanıcının seçtiği model
-    vision._dead_models.add(cfg.nvidia_vision_model)
+    model_health.mark_failed(cfg.nvidia_vision_model, 404)  # kaldırılmış
     assert cfg.nvidia_vision_model not in vision.vision_candidates(cfg)
-    vision._working_model["name"] = "qwen/qwen2.5-vl-72b-instruct"
-    assert vision.vision_candidates(cfg)[0] == "qwen/qwen2.5-vl-72b-instruct"
+    model_health.mark_ok("nim_vision", "nvidia/nemotron-nano-12b-v2-vl")
+    assert vision.vision_candidates(cfg)[0] == "nvidia/nemotron-nano-12b-v2-vl"
+    model_health.reset()
+
+
+def test_model_health_cooldown_and_dead():
+    from mira import model_health
+
+    model_health.reset()
+    models = ["a", "b", "c"]
+    model_health.mark_failed("a", 429)  # kota: bir süre dinlenir
+    model_health.mark_failed("b", 410)  # kaldırıldı: oturum boyunca atlanır
+    assert model_health.candidates("g", models) == ["c"]
+    model_health._cooldown["a"] = 0.0  # süre doldu
+    assert model_health.candidates("g", models) == ["a", "c"]
+    model_health.reset()
+
+
+def test_gemini_tts_falls_back_to_next_model(monkeypatch):
+    import httpx
+
+    from mira import model_health, voice
+
+    model_health.reset()
+    tried: list[str] = []
+
+    async def fake_once(model, text, api_key, voice_name):
+        tried.append(model)
+        if model == voice.GEMINI_TTS_MODELS[0]:
+            req = httpx.Request("POST", "https://x")
+            raise httpx.HTTPStatusError("kota", request=req, response=httpx.Response(429, request=req))
+        return b"RIFF", "audio/wav"
+
+    monkeypatch.setattr(voice, "_gemini_tts_once", fake_once)
+    assert asyncio.run(voice._gemini_tts("merhaba", "key")) == (b"RIFF", "audio/wav")
+    assert tried == list(voice.GEMINI_TTS_MODELS[:2])
+    tried.clear()
+    asyncio.run(voice._gemini_tts("tekrar", "key"))
+    assert tried == [voice.GEMINI_TTS_MODELS[1]]  # kotası dolan model artık önce denenmiyor
+    model_health.reset()
+
+
+def test_proc_helper_works_on_selector_loop():
+    """uvicorn --reload Windows'ta SelectorEventLoop kullanır; alt süreç yardımcısı orada da çalışmalı."""
+    import sys
+
+    from mira.tools import _proc
+
+    async def go():
+        return await _proc.run([sys.executable, "-c", "print('ğüş')"], timeout=20)
+
+    factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    code, out, _ = asyncio.run(go(), loop_factory=factory) if factory else asyncio.run(go())
+    assert code == 0 and out.strip()
 
 
 # ---- Spotify pencere yardımcıları (regresyon: list_windows sözlük döndürür, liste değil) ----

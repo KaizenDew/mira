@@ -5,8 +5,10 @@ import base64
 import io
 from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
+from mira import model_health
 from mira.config import Settings
 
 
@@ -28,89 +30,109 @@ def _capture_screen_jpeg_b64(max_width: int = 1280) -> str:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+# Gemini görsel modelleri, 2026-11-26 ölçümüne göre (3.5-flash ~7 sn, lite modeller ~3 sn; 3.8-flash 503, flash-latest zaman aşımı).
+GEMINI_VISION_MODELS = ("gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash")
+# NVIDIA NIM yedekleri. nemotron-3.5-super-vl önce uzun bir düşünme bölümü yazar; token sınırı geniş tutulur.
 FALLBACK_VISION_MODELS = (
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "meta/llama-4-maverick-17b-128e-instruct",
     "nvidia/nemotron-nano-12b-v2-vl",
-    "qwen/qwen2.5-vl-72b-instruct",
 )
-_dead_models: set[str] = set()
-_working_model: dict[str, str] = {}
 
 
 def vision_candidates(settings: Settings) -> list[str]:
-    """Son çalışan model > .env'deki model > yedekler; kaldırılmış (404/410) modeller atlanır."""
-    order = [_working_model.get("name", ""), settings.nvidia_vision_model, *FALLBACK_VISION_MODELS]
-    out: list[str] = []
-    for m in order:
-        if m and m not in out and m not in _dead_models:
-            out.append(m)
-    return out
+    """Son çalışan model > .env'deki model > yedekler; kaldırılmış veya dinlenen modeller atlanır."""
+    return model_health.candidates("nim_vision", [settings.nvidia_vision_model, *FALLBACK_VISION_MODELS])
+
+
+async def _ask_gemini(model: str, api_key: str, prompt: str, b64_img: str) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": f"Türkçe ve kısa yanıt ver. Kullanıcının sorusu: {prompt}"},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                ]
+            }
+        ]
+    }
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(url, json=payload, headers={"x-goog-api-key": api_key})
+        resp.raise_for_status()
+        parts = resp.json()["candidates"][0]["content"]["parts"]
+        return " ".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
 
 
 async def analyze_screen(question: str, settings: Settings) -> dict[str, Any]:
-    if not settings.has_api_key:
-        return {"ok": False, "error": "NVIDIA_API_KEY tanımlı değil."}
+    if not settings.has_api_key and not settings.gemini_api_key:
+        return {"ok": False, "error": "NVIDIA_API_KEY veya GEMINI_API_KEY tanımlı değil."}
 
     try:
         b64_img = await asyncio.to_thread(_capture_screen_jpeg_b64)
     except Exception as exc:
         return {"ok": False, "error": f"Ekran görüntüsü alınamadı: {exc}"}
 
-    client = AsyncOpenAI(base_url=settings.nvidia_base_url, api_key=settings.nvidia_api_key)
     prompt = question.strip() or "Ekranda ne görüyorsun? Önemli noktaları Türkçe ve kısa özetle."
+    errors: list[str] = []
 
-    # 1. Gemini API anahtarı varsa hızlı ve yüksek kaliteli Gemini 2.5 Flash görsel analizini dene
+    # 1. Gemini (anahtar varsa). Modeller dalgalı (503/zaman aşımı) olduğundan ilk üçü aynı anda
+    #    sorulur ve ilk gelen dolu cevap alınır; sırayla beklemek 30 sn'yi bulabiliyordu.
     if settings.gemini_api_key:
+        racers = model_health.candidates("gemini_vision", GEMINI_VISION_MODELS)[:3]
+
+        async def ask(model: str) -> tuple[str, str]:
+            return model, await _ask_gemini(model, settings.gemini_api_key, prompt, b64_img)
+
+        tasks = {asyncio.create_task(ask(m)): m for m in racers}
         try:
-            import httpx
+            for fut in asyncio.as_completed(list(tasks)):
+                try:
+                    model, answer = await fut
+                except Exception as exc:
+                    # Hangi modelin düştüğünü bulmak için biten görevleri tara
+                    for t, m in tasks.items():
+                        if t.done() and not t.cancelled() and t.exception() is exc:
+                            model_health.mark_failed(m, model_health.status_of(exc))
+                            errors.append(f"{m}: {model_health.status_of(exc) or type(exc).__name__}")
+                    continue
+                if answer:
+                    model_health.mark_ok("gemini_vision", model)
+                    return {"ok": True, "vision_model": model, "analysis": answer}
+                errors.append(f"{model}: boş cevap")
+        finally:
+            for t in tasks:
+                t.cancel()
 
-            g_url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-            g_payload = {
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": f"Türkçe ve kısa yanıt ver. Kullanıcının sorusu: {prompt}"},
-                            {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
-                        ]
-                    }
-                ]
-            }
-            async with httpx.AsyncClient(timeout=20.0) as hclient:
-                gresp = await hclient.post(g_url, json=g_payload, headers={"x-goog-api-key": settings.gemini_api_key})
-                if gresp.status_code == 200:
-                    gdata = gresp.json()
-                    answer = (gdata["candidates"][0]["content"]["parts"][0].get("text") or "").strip()
-                    if answer:
-                        return {"ok": True, "vision_model": "gemini-2.5-flash", "analysis": answer}
-        except Exception:
-            pass
+    # 2. NVIDIA NIM görsel modelleri
+    if settings.has_api_key:
+        client = AsyncOpenAI(base_url=settings.nvidia_base_url, api_key=settings.nvidia_api_key)
+        for model in vision_candidates(settings):
+            try:
+                resp = await client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": f"Türkçe yanıt ver. Kullanıcının sorusu: {prompt}"},
+                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                            ],
+                        }
+                    ],
+                    max_tokens=2048,
+                    temperature=0.3,
+                    timeout=60,
+                )
+                answer = (resp.choices[0].message.content or "").strip()
+                if not answer:
+                    # Düşünen modeller sınırı düşünmeye harcarsa içerik boş gelir: başarısız say
+                    errors.append(f"{model}: boş cevap")
+                    continue
+                model_health.mark_ok("nim_vision", model)
+                return {"ok": True, "vision_model": model, "analysis": answer}
+            except Exception as exc:
+                model_health.mark_failed(model, model_health.status_of(exc))
+                errors.append(f"{model}: {model_health.status_of(exc) or type(exc).__name__}")
 
-    # 2. NVIDIA NIM görsel modelleri: önce .env'deki model, sonra yedekler.
-    #    404/410 veren (kaldırılmış) modeller bu oturumda bir daha denenmez.
-    last_err = ""
-    for model_name in vision_candidates(settings):
-        try:
-            resp = await client.chat.completions.create(
-                model=model_name,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": f"Türkçe yanıt ver. Kullanıcının sorusu: {prompt}"},
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                        ],
-                    }
-                ],
-                max_tokens=700,
-                temperature=0.3,
-            )
-            answer = (resp.choices[0].message.content or "").strip()
-            _working_model["name"] = model_name
-            return {"ok": True, "vision_model": model_name, "analysis": answer}
-        except Exception as exc:
-            if getattr(exc, "status_code", None) in {404, 410}:
-                _dead_models.add(model_name)
-            last_err = f"{model_name}: {exc}"
-            continue
-
-    return {"ok": False, "error": f"Görsel model hatası: {last_err or 'kullanılabilir model yok'}"}
+    return {"ok": False, "error": "Görsel model hatası: " + ("; ".join(errors[-4:]) or "kullanılabilir model yok")}

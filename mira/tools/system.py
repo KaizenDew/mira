@@ -14,6 +14,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import psutil
+from mira.tools import _proc
 
 if TYPE_CHECKING:
     from mira.memory import MemoryStore
@@ -501,26 +502,15 @@ async def run_powershell(command: str, timeout: int = 15) -> dict[str, Any]:
     if not command.strip():
         return {"ok": False, "error": "Komut boş."}
 
-    proc = await asyncio.create_subprocess_exec(
-        "powershell",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        command,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
+    code, stdout, stderr = await _proc.run(_proc.powershell_args(command), timeout=timeout)
+    if code is None:
         return {"ok": False, "error": f"Komut {timeout} saniyede tamamlanamadı ve durduruldu."}
 
     out = stdout.decode("utf-8", errors="replace").strip()
     err = stderr.decode("utf-8", errors="replace").strip()
     return {
-        "ok": proc.returncode == 0,
-        "exit_code": proc.returncode,
+        "ok": code == 0,
+        "exit_code": code,
         "stdout": out[:3000],
         "stderr": err[:1500],
     }

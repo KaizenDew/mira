@@ -14,6 +14,7 @@ import time
 from typing import Any
 
 import psutil
+from mira.tools import _proc
 
 # ---- Ghost Type R: Win32 SendInput Unicode klavye enjeksiyonu ----
 INPUT_KEYBOARD = 1
@@ -242,6 +243,23 @@ def _clean_temp_files() -> dict[str, Any]:
     }
 
 
+def _cmd_result(action: str, code: int | None, out: bytes, err: bytes) -> dict[str, Any]:
+    """Komut sonucunu modele açık bir dille bildir: yetki gerekiyorsa bunu söyle."""
+    text = (out.decode("utf-8", errors="replace") or err.decode("utf-8", errors="replace")).strip()[:800]
+    if code == 0:
+        return {"ok": True, "action": action, "output": text}
+    low = text.lower()
+    if "yükseltme" in low or "elevation" in low or "administrator" in low or "yönetici" in low:
+        return {
+            "ok": False,
+            "action": action,
+            "needs_admin": True,
+            "error": "Bu işlem yönetici yetkisi istiyor. Mira'yı yönetici olarak başlatman ya da komutu kendin çalıştırman gerekir.",
+            "output": text,
+        }
+    return {"ok": False, "action": action, "error": text or f"Komut başarısız (kod {code}).", "output": text}
+
+
 async def system_repair(action: str) -> dict[str, Any]:
     """
     Belirli Windows sistem sorunları için güvenli onarım yardımcıları:
@@ -260,27 +278,12 @@ async def system_repair(action: str) -> dict[str, Any]:
         return await asyncio.to_thread(_clean_temp_files)
 
     if act == "flush_dns":
-        proc = await asyncio.create_subprocess_exec(
-            "ipconfig", "/flushdns", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=10)
-        return {
-            "ok": proc.returncode == 0,
-            "action": "flush_dns",
-            "output": (out.decode("utf-8", errors="replace") or err.decode("utf-8", errors="replace")).strip()[:800],
-        }
+        code, out, err = await _proc.run(["ipconfig", "/flushdns"], timeout=10)
+        return _cmd_result("flush_dns", code, out, err)
 
     if act == "network_refresh":
-        proc = await asyncio.create_subprocess_exec(
-            "cmd", "/c", "ipconfig /flushdns && ipconfig /registerdns",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=15)
-        return {
-            "ok": proc.returncode == 0,
-            "action": "network_refresh",
-            "output": (out.decode("utf-8", errors="replace") or err.decode("utf-8", errors="replace")).strip()[:800],
-        }
+        code, out, err = await _proc.run(["cmd", "/c", "ipconfig /flushdns && ipconfig /registerdns"], timeout=15)
+        return _cmd_result("network_refresh", code, out, err)
 
     if act == "restart_explorer":
         subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True, timeout=5)
@@ -289,12 +292,8 @@ async def system_repair(action: str) -> dict[str, Any]:
         return {"ok": True, "action": "restart_explorer", "note": "Windows Explorer yeniden başlatıldı."}
 
     if act == "restart_audio":
-        proc = await asyncio.create_subprocess_exec(
-            "powershell", "-NoProfile", "-Command", "Restart-Service -Name Audiosrv -Force",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=15)
-        if proc.returncode != 0:
+        code, out, err = await _proc.run(_proc.powershell_args("Restart-Service -Name Audiosrv -Force"), timeout=15)
+        if code != 0:
             return {
                 "ok": False,
                 "action": "restart_audio",
@@ -304,18 +303,13 @@ async def system_repair(action: str) -> dict[str, Any]:
         return {"ok": True, "action": "restart_audio", "note": "Windows Ses hizmeti yeniden başlatıldı."}
 
     if act == "sfc_verify":
-        proc = await asyncio.create_subprocess_exec(
-            "sfc", "/verifyonly", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=45)
-        except asyncio.TimeoutError:
-            proc.kill()
+        code, out, err = await _proc.run(["sfc", "/verifyonly"], timeout=45)
+        if code is None:
             return {"ok": False, "action": "sfc_verify", "error": "Doğrulama zaman aşımına uğradı."}
         text_out = (out.decode("utf-16", errors="ignore") or out.decode("utf-8", errors="replace")).strip()
         if not text_out:
             text_out = err.decode("utf-8", errors="replace").strip()
-        return {"ok": proc.returncode == 0, "action": "sfc_verify", "output": text_out[:1200]}
+        return {"ok": code == 0, "action": "sfc_verify", "output": text_out[:1200]}
 
     return {
         "ok": False,

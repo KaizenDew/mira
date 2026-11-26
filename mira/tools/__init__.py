@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import traceback
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from mira.config import Settings
@@ -182,7 +184,11 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
             if inspect.isawaitable(res):
                 res = await res
     except Exception as exc:
-        res = {"ok": False, "error": str(exc)}
+        # Boş mesajlı hatalar (ör. NotImplementedError) için türünü göster; nerede patladığını log'a yaz
+        res = {"ok": False, "error": str(exc) or type(exc).__name__}
+        tb = traceback.extract_tb(exc.__traceback__)
+        where = " <- ".join(f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(tb[-3:]))
+        _append_log(settings, f"[Mira Tool Hata] {name}: {type(exc).__name__}: {exc} @ {where}")
 
     out_str = json.dumps(res, ensure_ascii=False, default=str)
     line = f"[Mira Tool] {name}({_args_for_log(args)}) -> {out_str[:220]}"

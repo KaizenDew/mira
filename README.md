@@ -12,6 +12,9 @@
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
 - **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 
+## Neler Yapabilir?
+Örnek komutların ve hangilerinin test edildiğinin listesi: **[KOMUTLAR.md](KOMUTLAR.md)**.
+
 ## Güvenlik Notları
 - Mira yalnızca `127.0.0.1` üzerinde dinler ve **yalnızca kendi HUD adresinden** (`http://127.0.0.1:8765`, `http://localhost:8765` ve Vite için `:5173`) gelen WebSocket bağlantılarını ve değişiklik yapan istekleri kabul eder. Böylece tarayıcıda açık olan başka bir web sitesi Mira'ya bağlanıp araç çalıştıramaz; DNS rebinding'e karşı da `Host` başlığı denetlenir.
 - Mira'yı başka bir adresten (ör. yerel ağdaki telefonundan) kullanmak istersen `.env` dosyasına ekle:

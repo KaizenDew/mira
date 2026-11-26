@@ -9,6 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from mira.tools import _proc
 
 if TYPE_CHECKING:
     from mira.memory import MemoryStore
@@ -407,13 +408,8 @@ def create_local_backup(source_path: str, backup_dir: str = "", label: str = "")
 async def get_clipboard(memory: MemoryStore | None = None) -> dict[str, Any]:
     if platform.system() != "Windows":
         return {"ok": False, "error": "Pano okuma şu an yalnızca Windows'ta destekleniyor."}
-    proc = await asyncio.create_subprocess_exec(
-        "powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
-    if proc.returncode != 0:
+    code, stdout, stderr = await _proc.run(_proc.powershell_args("Get-Clipboard -Raw"), timeout=8)
+    if code != 0:
         return {"ok": False, "error": stderr.decode("utf-8", errors="replace").strip()}
     text = stdout.decode("utf-8", errors="replace").strip()
     if text and memory is not None:
@@ -424,14 +420,13 @@ async def get_clipboard(memory: MemoryStore | None = None) -> dict[str, Any]:
 async def set_clipboard(text: str, memory: MemoryStore | None = None) -> dict[str, Any]:
     if platform.system() != "Windows":
         return {"ok": False, "error": "Pano yazma şu an yalnızca Windows'ta destekleniyor."}
-    proc = await asyncio.create_subprocess_exec(
-        "powershell", "-NoProfile", "-Command", "$input | Set-Clipboard",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    # Metni stdin'den UTF-8 olarak oku; $input satırlara böldüğü için ham okuma kullanılır
+    code, _, stderr = await _proc.run(
+        _proc.powershell_args("Set-Clipboard -Value ([Console]::In.ReadToEnd())"),
+        timeout=8,
+        input_bytes=text.encode("utf-8"),
     )
-    _, stderr = await asyncio.wait_for(proc.communicate(input=text.encode("utf-8")), timeout=5)
-    if proc.returncode != 0:
+    if code != 0:
         return {"ok": False, "error": stderr.decode("utf-8", errors="replace").strip()}
     if text.strip() and memory is not None:
         memory.add_clipboard_entry(text)
@@ -453,12 +448,9 @@ async def clipboard_helper(action: str, text: str = "", memory: MemoryStore | No
     if act == "clear":
         if platform.system() != "Windows":
             return {"ok": False, "error": "Pano temizleme yalnızca Windows'ta destekleniyor."}
-        proc = await asyncio.create_subprocess_exec(
-            "powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $null",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await asyncio.wait_for(proc.communicate(), timeout=5)
+        code, _, stderr = await _proc.run(_proc.powershell_args("Set-Clipboard -Value $null"), timeout=8)
+        if code != 0:
+            return {"ok": False, "error": stderr.decode("utf-8", errors="replace").strip()}
         return {"ok": True, "action": "cleared"}
     if act == "history":
         if memory is None:

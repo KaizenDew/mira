@@ -88,14 +88,24 @@ def _click_screen_point(x: int, y: int) -> None:
     user32.SetCursorPos.restype = wintypes.BOOL
     user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
     user32.SendInput.restype = wintypes.UINT
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    user32.GetCursorPos.restype = wintypes.BOOL
+
+    # Kullanıcının imlecini kaybetmemek için tıklamadan önceki yeri hatırla, sonra geri koy
+    before = wintypes.POINT()
+    had_pos = bool(user32.GetCursorPos(ctypes.byref(before)))
 
     user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.06)
+    time.sleep(0.04)
 
     down = _INPUT(type=INPUT_MOUSE, union=_INPUT_UNION(mi=_MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTDOWN)))
     up = _INPUT(type=INPUT_MOUSE, union=_INPUT_UNION(mi=_MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP)))
     arr = (_INPUT * 2)(down, up)
     user32.SendInput(2, arr, ctypes.sizeof(_INPUT))
+
+    if had_pos:
+        time.sleep(0.05)
+        user32.SetCursorPos(int(before.x), int(before.y))
 
 
 def _is_spotify_running() -> bool:
@@ -874,7 +884,16 @@ def _click_green_play_in_window(process_prefix: str, title_keyword: str = "") ->
     return True, (sx, sy)
 
 
-def _click_play_button_uia_strict(process_prefix: str, title_keyword: str = "Spotify", exclude_bottom_bar: bool = True) -> bool:
+def _clean_title(title: str) -> str:
+    """Arama sonucundan gelen başlığı sadeleştirir: 'Dans Et - song and lyrics by Hayko Cepkin' -> 'Dans Et'."""
+    t = (title or "").strip()
+    t = re.split(r"\s+[-–|]\s+(?:song and lyrics by|song by|şarkı sözleri|spotify)\b", t, maxsplit=1, flags=re.IGNORECASE)[0]
+    return t.strip()
+
+
+def _click_play_button_uia_strict(
+    process_prefix: str, title_keyword: str = "Spotify", exclude_bottom_bar: bool = True, expected_title: str = ""
+) -> bool:
     """Yalnızca hedef uygulamanın (Spotify veya Chrome) ana içerik alanındaki Çal/Play butonuna UIA ile tıklar."""
     if platform.system() != "Windows":
         return False
@@ -890,19 +909,34 @@ using System.Runtime.InteropServices;
 public class MiraMouse2 {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+    [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT p);
     public static void Click(int x, int y) {
+        PT before; bool had = GetCursorPos(out before);
         SetCursorPos(x, y);
-        System.Threading.Thread.Sleep(50);
+        System.Threading.Thread.Sleep(40);
         mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
         System.Threading.Thread.Sleep(35);
         mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(40);
+        if (had) { SetCursorPos(before.X, before.Y); }
     }
 }
 "@
 
 $root = [System.Windows.Automation.AutomationElement]::RootElement
-$wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
 $targetWin = $null
+# Önce işlem adına göre bul: Spotify çalarken pencere başlığı "Sanatçı - Şarkı" olur, "Spotify" geçmez
+$procName = $env:MIRA_WIN_PROC
+if ($procName) {
+    foreach ($p in (Get-Process -Name $procName -ErrorAction SilentlyContinue)) {
+        if ($p.MainWindowHandle -ne 0) {
+            $targetWin = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            if ($targetWin) { break }
+        }
+    }
+}
+$wins = if ($targetWin) { @() } else { $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) }
 foreach ($w in $wins) {
     $nm = $w.Current.Name
     if ($nm -and $nm.ToLower().Contains($kw.ToLower())) {
@@ -922,24 +956,40 @@ $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.ControlType]::Button
 )
 $btns = $targetWin.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+# Aranan şarkının butonunu seç: "Çal: <şarkı>" tam eşleşme > adı içeren > sayfanın tek büyük "Çal" butonu.
+# Eskiden bölgedeki İLK Çal butonuna basılıyordu; arama sayfasında bu yanlış şarkı demekti.
+$expect = ([string]$env:MIRA_EXPECT).Trim().ToLower()
+$best = $null; $bestScore = 0; $bestTop = [double]::MaxValue
 foreach ($b in $btns) {
     $bn = ($b.Current.Name -as [string])
     if (-not $bn) { continue }
     $low = $bn.Trim().ToLower()
-    $isPlay = ($low -eq "çal" -or $low -eq "play" -or $low -eq "oynat" -or $low.StartsWith("çal ") -or $low.StartsWith("play ") -or $low.EndsWith(" çal"))
-    if (-not $isPlay) { continue }
+    $score = 0
+    if ($low -eq "çal" -or $low -eq "play" -or $low -eq "oynat") { $score = 1 }
+    elseif ($expect -and ($low.StartsWith("çal:") -or $low.StartsWith("play:"))) {
+        $label = $low.Substring($low.IndexOf(":") + 1).Trim()
+        if ($label -eq $expect) { $score = 3 }
+        elseif ($label.Contains($expect) -or $expect.Contains($label)) { $score = 2 }
+    }
+    if ($score -eq 0) { continue }
     $rect = $b.Current.BoundingRectangle
     if ($rect.Width -lt 24 -or $rect.Height -lt 24) { continue }
     if ($rect.Left -lt $minLeft -or $rect.Top -lt $minTop -or $rect.Bottom -gt $maxBottom) { continue }
+    if ($score -gt $bestScore -or ($score -eq $bestScore -and $rect.Top -lt $bestTop)) {
+        $best = $b; $bestScore = $score; $bestTop = $rect.Top
+    }
+}
+if ($best) {
+    $bn = $best.Current.Name
+    if ($env:MIRA_DRY -eq "1") { Write-Output "WOULD:$bn"; exit 0 }
     try {
-        $pat = $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $pat = $best.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
         $pat.Invoke()
         Write-Output "INVOKED:$bn"
         exit 0
     } catch {
-        $cx = [int]($rect.Left + $rect.Width / 2)
-        $cy = [int]($rect.Top + $rect.Height / 2)
-        [MiraMouse2]::Click($cx, $cy)
+        $rect = $best.Current.BoundingRectangle
+        [MiraMouse2]::Click([int]($rect.Left + $rect.Width / 2), [int]($rect.Top + $rect.Height / 2))
         Write-Output "CLICKED:$bn"
         exit 0
     }
@@ -950,7 +1000,10 @@ Write-Output "NO_BTN"
         env = {
             **os.environ,
             "MIRA_WIN_KW": title_keyword or process_prefix,
+            # Tarayıcıda (chrome/msedge) aynı işlemde onlarca pencere olabilir; işlemle arama yalnız uygulama için
+            "MIRA_WIN_PROC": process_prefix if process_prefix.lower() == "spotify" else "",
             "MIRA_EXCL_BOTTOM": "1" if exclude_bottom_bar else "0",
+            "MIRA_EXPECT": _clean_title(expected_title),
         }
         res = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_script],
@@ -1002,11 +1055,12 @@ def _trigger_and_verify_local_playback(
                 "now_playing": {"title": sess.get("title", ""), "artist": sess.get("artist", "")},
             }
 
-        # 1) Spotify Yeşili büyük Play butonu taraması (CEF / Web / dil bağımsız, alt bar hariç!)
-        clicked, _pt = _click_green_play_in_window(process_prefix, title_keyword)
-        if clicked:
+        # 1) UI Automation Invoke: butona fareyi hiç kullanmadan basar (tercih edilen yol)
+        if _click_play_button_uia_strict(
+            process_prefix, title_keyword, exclude_bottom_bar=True, expected_title=expected_title or expected_query
+        ):
             clicked_any = True
-            method_used = "green_button"
+            method_used = "uia"
             time.sleep(1.0)
             sess_after = get_windows_media_session(prefer_spotify=True)
             if sess_after.get("playing") and _matches_expected(
@@ -1015,22 +1069,15 @@ def _trigger_and_verify_local_playback(
                 return {
                     "auto_played": True,
                     "verified_playing": True,
-                    "method": "green_button",
-                    "now_playing": {"title": sess_after.get("title", ""), "artist": sess_after.get("artist", "")},
-                }
-            # Tıkladıysak ve oynatma başladıysa (şarkı adı farklı/boş gelse bile) 1 kez daha kontrol edip çık
-            if sess_after.get("playing") and attempt >= 1:
-                return {
-                    "auto_played": True,
-                    "verified_playing": False,
-                    "method": "green_button",
+                    "method": "uia",
                     "now_playing": {"title": sess_after.get("title", ""), "artist": sess_after.get("artist", "")},
                 }
         else:
-            # 2) UIAutomation yedeği (yalnızca ana içerik alanı, alt bar hariç)
-            if _click_play_button_uia_strict(process_prefix, title_keyword, exclude_bottom_bar=True):
+            # 2) Son çare: yeşil Play butonunu ekranda bulup tıkla (imleç tıklamadan sonra eski yerine döner)
+            clicked, _pt = _click_green_play_in_window(process_prefix, title_keyword)
+            if clicked:
                 clicked_any = True
-                method_used = "uia"
+                method_used = "green_button"
                 time.sleep(1.0)
                 sess_after = get_windows_media_session(prefer_spotify=True)
                 if sess_after.get("playing") and _matches_expected(
@@ -1039,7 +1086,14 @@ def _trigger_and_verify_local_playback(
                     return {
                         "auto_played": True,
                         "verified_playing": True,
-                        "method": "uia",
+                        "method": "green_button",
+                        "now_playing": {"title": sess_after.get("title", ""), "artist": sess_after.get("artist", "")},
+                    }
+                if sess_after.get("playing") and attempt >= 1:
+                    return {
+                        "auto_played": True,
+                        "verified_playing": False,
+                        "method": "green_button",
                         "now_playing": {"title": sess_after.get("title", ""), "artist": sess_after.get("artist", "")},
                     }
 
