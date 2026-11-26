@@ -30,4 +30,10 @@ Start-Job -ScriptBlock {
     Start-Process $targetUrl
 } -ArgumentList $url | Out-Null
 
+# Masaüstü mini HUD (dinlerken / konuşurken ekranın üstünde beliren küçük pencere)
+$venvPyw = Join-Path $PSScriptRoot ".venv\Scripts\pythonw.exe"
+if (Test-Path $venvPyw) {
+    Start-Process -FilePath $venvPyw -ArgumentList "-m", "mira.desktop_hud" -WorkingDirectory $PSScriptRoot
+}
+
 & $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port --reload --reload-dir mira

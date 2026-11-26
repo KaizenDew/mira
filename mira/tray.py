@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
@@ -18,6 +21,16 @@ def _create_icon_image():
     return img
 
 
+def start_desktop_hud() -> subprocess.Popen | None:
+    """Masaüstü mini HUD'u konsol penceresi açmadan ayrı süreçte başlatır."""
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    try:
+        return subprocess.Popen([str(pythonw if pythonw.exists() else exe), "-m", "mira.desktop_hud"])
+    except Exception:
+        return None
+
+
 def main() -> None:
     cfg = load_settings()
     url = f"http://{cfg.host}:{cfg.port}"
@@ -27,6 +40,7 @@ def main() -> None:
 
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
+    hud = start_desktop_hud()
 
     try:
         import pystray
@@ -39,12 +53,23 @@ def main() -> None:
     def open_hud(_icon, _item):
         webbrowser.open(url)
 
+    def toggle_hud(_icon, _item):
+        nonlocal hud
+        if hud and hud.poll() is None:
+            hud.terminate()
+            hud = None
+        else:
+            hud = start_desktop_hud()
+
     def quit_app(icon, _item):
         server.should_exit = True
+        if hud and hud.poll() is None:
+            hud.terminate()
         icon.stop()
 
     menu = pystray.Menu(
         pystray.MenuItem(f"{cfg.assistant_name} HUD'u Aç", open_hud, default=True),
+        pystray.MenuItem("Masaüstü mini HUD'u aç / kapat", toggle_hud),
         pystray.MenuItem("Çıkış", quit_app),
     )
     icon = pystray.Icon("mira", _create_icon_image(), f"{cfg.assistant_name} — Aktif", menu)

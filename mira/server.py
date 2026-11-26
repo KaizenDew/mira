@@ -4,6 +4,7 @@ import asyncio
 import html
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -263,6 +264,27 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     async def api_spotify_disconnect():
         return disconnect_spotify_api(cfg)
 
+    # ---------- Masaüstü mini HUD ----------
+    # Dinleme ve konuşma tarayıcıda olur; tarayıcı durumunu buraya bildirir,
+    # masaüstündeki küçük HUD penceresi (mira.desktop_hud) bunu okur.
+    hud_state: dict[str, Any] = {"phase": "idle", "text": "", "level": 0.0, "wake": False, "ts": 0.0}
+    hud_phases = {"idle", "listening", "thinking", "writing", "working", "speaking"}
+
+    @app.get("/api/hud")
+    async def api_hud():
+        state = dict(hud_state)
+        state["age"] = round(time.time() - state["ts"], 2) if state["ts"] else None
+        state["clients"] = len(hub.clients)
+        state["assistant_name"] = cfg.assistant_name
+        return state
+
+    @app.post("/api/hud/command/{action}")
+    async def api_hud_command(action: str):
+        if action not in {"hush", "mic", "open"}:
+            return JSONResponse({"error": "Bilinmeyen komut"}, status_code=400)
+        await hub.broadcast({"type": "hud_command", "action": action})
+        return {"ok": True, "clients": len(hub.clients)}
+
     @app.get("/api/status")
     async def api_status():
         return await asyncio.to_thread(get_system_status)
@@ -435,6 +457,19 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     speak = bool(data.get("speak", True))
                     voice = str(data.get("voice") or cfg.tts_voice)
                     active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice))
+                elif msg_type == "hud":
+                    phase = str(data.get("phase", "idle"))
+                    try:
+                        level = float(data.get("level") or 0.0)
+                    except (TypeError, ValueError):
+                        level = 0.0
+                    hud_state.update(
+                        phase=phase if phase in hud_phases else "idle",
+                        text=str(data.get("text", ""))[:300],
+                        level=max(0.0, min(1.0, level)),
+                        wake=bool(data.get("wake")),
+                        ts=time.time(),
+                    )
                 elif msg_type == "cancel":
                     if active_task and not active_task.done():
                         active_task.cancel()

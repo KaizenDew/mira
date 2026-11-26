@@ -7,6 +7,31 @@ let seq = 1;
 const uid = () => `m${Date.now().toString(36)}${seq++}`;
 const HISTORY = 60; // telemetri grafiği için örnek sayısı (4 sn x 60 = 4 dk)
 
+// Masaüstü HUD'u için kısa, düz metin: markdown işaretleri atılır, sondan kırpılır.
+function hudTail(text, max = 160) {
+  const clean = (text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`#>~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(-max);
+  const space = cut.indexOf(" ");
+  return "…" + (space > 0 && space < 30 ? cut.slice(space + 1) : cut);
+}
+
+function hudText(phase, heard, messages) {
+  if (phase === "listening") return heard;
+  if (phase === "speaking" || phase === "writing") {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === "assistant" || (m.role === "note" && m.tone === "reminder")) return hudTail(m.text);
+    }
+  }
+  return "";
+}
+
 const FALLBACK_VOICES = [
   { id: "tr-TR-EmelNeural", label: "Emel — Türkçe kadın" },
   { id: "tr-TR-AhmetNeural", label: "Ahmet — Türkçe erkek" },
@@ -33,6 +58,7 @@ export function useMira() {
   const [thinking, setThinking] = useState(false);
   const [wakeMode, setWakeMode] = useState(false);
   const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState(""); // dinlerken anlık duyulan metin (HUD için)
 
   const wsRef = useRef(null);
   const activeIdRef = useRef(null);
@@ -45,6 +71,8 @@ export function useMira() {
   const speakRef = useRef(true);
   const nameRef = useRef("Mira");
   const busyRef = useRef(false);
+  const hudCmdRef = useRef({});
+  const hudRef = useRef({ phase: "idle", text: "" });
 
   useEffect(() => { wakeRef.current = wakeMode; }, [wakeMode]);
   useEffect(() => { speakRef.current = speak; }, [speak]);
@@ -278,6 +306,10 @@ export function useMira() {
             finishTurn();
             note("Durduruldu.", "muted");
             break;
+          case "hud_command":
+            if (msg.action === "hush") hudCmdRef.current.hush?.();
+            else if (msg.action === "mic") hudCmdRef.current.toggleMic?.();
+            break;
           case "reminder_due":
             note(`Hatırlatma: ${msg.text}`, "reminder");
             if (speakRef.current && msg.audio_b64) enqueue(msg.audio_b64, msg.audio_mime || "audio/mpeg");
@@ -385,15 +417,19 @@ export function useMira() {
     const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new Rec();
     rec.lang = "tr-TR";
-    rec.interimResults = false;
+    rec.interimResults = true;
     recRef.current = rec;
     rec.onstart = () => {
+      setHeard("");
       setListening(true);
       setPhase("listening");
     };
     rec.onresult = (event) => {
-      const said = event.results[event.results.length - 1][0].transcript.trim();
-      if (!said) return;
+      const result = event.results[event.results.length - 1];
+      const said = result[0].transcript.trim();
+      setHeard(said);
+      if (!said || !result.isFinal) return;
+      setHeard("");
       if (wakeRef.current) {
         const wake = nameRef.current.toLowerCase();
         const low = said.toLowerCase();
@@ -440,9 +476,48 @@ export function useMira() {
     try { if (on) rec.start(); else rec.stop(); } catch { /* yoksay */ }
   }, []);
 
+  // ---------- Masaüstü mini HUD'a durum bildir ----------
+  const sendHud = useCallback((level = 0) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const { phase: p, text, wake } = hudRef.current;
+    ws.send(JSON.stringify({ type: "hud", phase: p, text, level, wake }));
+  }, []);
+
+  useEffect(() => { hudCmdRef.current = { hush, toggleMic }; }, [hush, toggleMic]);
+
+  useEffect(() => {
+    const text = hudText(phase, heard, messages);
+    const prev = hudRef.current;
+    if (prev.phase === phase && prev.text === text && prev.wake === wakeMode) return;
+    hudRef.current = { phase, text, wake: wakeMode };
+    sendHud(0);
+  }, [phase, heard, messages, wakeMode, sendHud]);
+
+  // Bağlantı yeniden kurulunca son durumu tekrar gönder
+  useEffect(() => { if (connected) sendHud(0); }, [connected, sendHud]);
+
+  // Konuşurken ses seviyesini HUD'daki dalga için ~14 kez/sn gönder
+  useEffect(() => {
+    if (phase !== "speaking") return undefined;
+    const freq = new Uint8Array(128);
+    const t = setInterval(() => {
+      const an = analyserRef.current;
+      let level = 0;
+      if (an) {
+        an.getByteFrequencyData(freq);
+        let sum = 0;
+        for (let i = 2; i < 48; i++) sum += freq[i];
+        level = Math.min(1, (sum / (46 * 255)) * 1.8);
+      }
+      sendHud(Number(level.toFixed(3)));
+    }, 70);
+    return () => clearInterval(t);
+  }, [phase, sendHud]);
+
   return {
     config, connected, phase, busy, messages, status, series, memory,
-    voice, speak, thinking, wakeMode, listening, speechSupported, analyserRef,
+    voice, speak, thinking, wakeMode, listening, heard, speechSupported, analyserRef,
     send, cancel, approve, clear, hush, toggleMic, toggleWake,
     setSpeak, setThinking, chooseVoice, testVoice, saveVoiceKeys,
     addRoutine, deleteRoutine, media, refreshMemory,
