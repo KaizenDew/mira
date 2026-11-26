@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import html
+import os
+import re
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -61,6 +63,10 @@ class ConnectionHub:
 class TTSRequest(BaseModel):
     text: str
     voice: str | None = None
+
+
+class SpotifyClientIdRequest(BaseModel):
+    client_id: str = ""
 
 
 class VoiceSettingsRequest(BaseModel):
@@ -237,6 +243,15 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             "<p>Bu sekmeyi kapatıp Mira'dan doğrudan şarkı çalabilirsin.</p>"
             "</body></html>"
         )
+
+    @app.post("/api/spotify/client-id")
+    async def api_spotify_client_id(req: SpotifyClientIdRequest):
+        cid = req.client_id.strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", cid):
+            return JSONResponse({"ok": False, "error": "Client ID 32 karakterlik bir kod olmalı."}, status_code=400)
+        os.environ["SPOTIFY_CLIENT_ID"] = cid
+        _upsert_env_var("SPOTIFY_CLIENT_ID", cid)
+        return {"ok": True, "redirect_uri": cfg.spotify_redirect_uri}
 
     @app.post("/api/spotify/disconnect")
     async def api_spotify_disconnect():

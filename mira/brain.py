@@ -151,6 +151,9 @@ class MiraBrain:
             "- Kullanıcı kendisiyle ilgili kalıcı bir bilgi paylaştığında (ad, şehir, tercih vb.) save_memory aracını çağır.\n"
             "- Bir araç `\"ok\": false` dönerse işi YAPMADIN demektir: 'açtım/çalıyor' deme, ne olmadığını kısaca söyle ve "
             "mümkünse başka bir yol dene (ör. spotify_play masaüstünde başarısızsa mode='web').\n"
+            "- Hata ya da başarısızlık yalnızca BU istekte çağırdığın bir araç `ok: false` döndürdüyse söylenir. "
+            "Önceki mesajlardaki hataları tekrarlama; çağırmadığın bir araç için 'hata oldu' deme. İstenenden farklı "
+            "bir yol kullandıysan (ör. Spotify yerine YouTube) bunu dürüstçe söyle.\n"
             "- Kullanıcı bir riskli işlemi reddederse bunu saygıyla kabul et."
             f"{fact_block}"
         )

@@ -140,6 +140,43 @@ def _find_spotify_desktop_exe() -> str | None:
     return None
 
 
+def _launch_spotify_background() -> bool:
+    """Spotify masaüstünü pencereyi öne getirmeden, simge durumunda başlatır (API'nin çalacağı cihaz için)."""
+    if _is_spotify_running():
+        return True
+    exe = _find_spotify_desktop_exe()
+    if exe:
+        try:
+            si = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
+            si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+            subprocess.Popen([exe, "--minimized"], startupinfo=si)
+            return True
+        except OSError:
+            pass
+    try:
+        os.startfile("spotify:")  # type: ignore[attr-defined]
+        return True
+    except OSError:
+        return False
+
+
+def _minimize_spotify_windows() -> None:
+    """Az önce başlatılan Spotify penceresi yine de açıldıysa odağı çalmadan simge durumuna küçültür."""
+    if platform.system() != "Windows":
+        return
+    import ctypes
+
+    from mira.tools.windows import _enumerate_windows
+
+    for w in _enumerate_windows():
+        if (w.get("process") or "").lower().startswith("spotify") and w.get("state") != "minimized":
+            try:
+                ctypes.windll.user32.ShowWindowAsync(int(w["hwnd"]), 7)  # SW_SHOWMINNOACTIVE
+            except Exception:
+                pass
+
+
 def _ensure_spotify_desktop_open(wait_timeout: float = 12.0) -> tuple[bool, bool]:
     """
     Spotify masaüstü uygulaması kapalıysa önce uygulamayı başlatır ve
@@ -269,9 +306,14 @@ def disconnect_spotify_api(settings: Settings) -> dict[str, Any]:
     return {"ok": True, "connected": False}
 
 
+def spotify_client_id(settings: Settings) -> str:
+    """Client ID: .env'deki ayar ya da HUD'dan çalışırken kaydedilen değer (yeniden başlatma gerekmez)."""
+    return (settings.spotify_client_id or os.environ.get("SPOTIFY_CLIENT_ID", "")).strip()
+
+
 def build_pkce_auth_url(settings: Settings) -> dict[str, Any]:
     """Spotify OAuth 2.0 PKCE yetkilendirme URL'si üretir."""
-    client_id = settings.spotify_client_id.strip()
+    client_id = spotify_client_id(settings)
     if not client_id:
         return {
             "ok": False,
@@ -307,7 +349,7 @@ async def exchange_pkce_code(settings: Settings, code: str, state: str) -> dict[
     verifier, _ = entry
 
     payload = {
-        "client_id": settings.spotify_client_id.strip(),
+        "client_id": spotify_client_id(settings),
         "grant_type": "authorization_code",
         "code": code,
         "redirect_uri": settings.spotify_redirect_uri,
@@ -332,7 +374,7 @@ class SpotifyAPIClient:
 
     def is_connected(self) -> bool:
         tok = _load_token(self.settings)
-        return bool(tok and (tok.get("access_token") or tok.get("refresh_token")) and self.settings.spotify_client_id.strip())
+        return bool(tok and (tok.get("access_token") or tok.get("refresh_token")) and spotify_client_id(self.settings))
 
     async def _get_access_token(self) -> str | None:
         tok = _load_token(self.settings)
@@ -342,7 +384,7 @@ class SpotifyAPIClient:
             return str(tok["access_token"])
 
         refresh = tok.get("refresh_token")
-        client_id = self.settings.spotify_client_id.strip()
+        client_id = spotify_client_id(self.settings)
         if not refresh or not client_id:
             return None
 
@@ -383,15 +425,24 @@ class SpotifyAPIClient:
             except Exception:
                 return resp.status_code, {"raw": resp.text[:300]}
 
-    async def search(self, query: str, item_type: str = "track", limit: int = 5) -> dict[str, Any] | None:
+    async def search(
+        self, query: str, item_type: str = "track", limit: int = 5, expected_artist: str = ""
+    ) -> dict[str, Any] | None:
         t = item_type if item_type in {"track", "album", "artist", "playlist"} else "track"
         code, data = await self._request("GET", "/search", params={"q": query, "type": t, "limit": limit, "market": "TR"})
         if code != 200 or not isinstance(data, dict):
             return None
-        items = (data.get(f"{t}s") or {}).get("items") or []
+        items = [i for i in ((data.get(f"{t}s") or {}).get("items") or []) if i]
         if not items:
             return None
         top = items[0]
+        want = _normalize_text(expected_artist)
+        if want:
+            for it in items:
+                names = " ".join(_normalize_text(a.get("name", "")) for a in (it.get("artists") or []))
+                if want in names:
+                    top = it
+                    break
         artists = ", ".join(a.get("name", "") for a in (top.get("artists") or []) if a.get("name"))
         return {
             "type": t,
@@ -416,17 +467,16 @@ class SpotifyAPIClient:
                 return str(d["id"])
         if devices and devices[0].get("id"):
             return str(devices[0]["id"])
-        # Hiç aktif cihaz yoksa Windows'ta Spotify Desktop'ı uyandırıp bekle
-        if platform.system() == "Windows":
-            try:
-                os.startfile("spotify:")  # type: ignore[attr-defined]
-                await asyncio.sleep(3.0)
+        # Hiç cihaz yoksa Windows'ta Spotify'ı arka planda (simge durumunda) başlatıp cihaz olarak bekle
+        if platform.system() == "Windows" and await asyncio.to_thread(_launch_spotify_background):
+            deadline = time.time() + 15.0
+            while time.time() < deadline:
+                await asyncio.sleep(1.0)
                 devices = await self.get_devices()
                 for d in devices:
                     if d.get("id"):
+                        await asyncio.to_thread(_minimize_spotify_windows)
                         return str(d["id"])
-            except OSError:
-                pass
         return None
 
     async def play_entity(self, uri: str, item_type: str = "track") -> dict[str, Any]:
@@ -631,7 +681,14 @@ async def resolve_spotify_entity(
     if settings is not None:
         api = SpotifyAPIClient(settings)
         if api.is_connected():
-            hit = await api.search(q, item_type=item_type)
+            canon = await _itunes_canonical(q) if item_type == "track" else None
+            if canon:
+                hit = await api.search(
+                    f"track:{canon['title']} artist:{canon['artist']}", item_type, expected_artist=canon["artist"]
+                )
+                if hit:
+                    return hit
+            hit = await api.search(q, item_type=item_type, expected_artist=(canon or {}).get("artist", ""))
             if hit:
                 return hit
 
@@ -1261,6 +1318,8 @@ async def spotify_play(
         if api.is_connected():
             play_res = await api.play_entity(entity["uri"], item_type=entity.get("type", "track"))
             if play_res.get("ok"):
+                await asyncio.sleep(1.2)
+                now = await api.now_playing()
                 return {
                     "ok": True,
                     "mode": "spotify_api",
@@ -1269,10 +1328,13 @@ async def spotify_play(
                     "artist": entity.get("artist", ""),
                     "uri": entity["uri"],
                     "url": entity["url"],
-                    "verified_playing": True,
+                    "verified_playing": bool(now.get("playing")),
+                    "now_playing": {k: now.get(k) for k in ("title", "artist", "device")},
                     "auto_played": True,
-                    "note": f"Spotify API üzerinden '{(entity or {}).get('title') or q}' doğrudan çalınıyor.",
+                    "physical_clicks": [],
+                    "note": f"Spotify API üzerinden '{(entity or {}).get('title') or q}' arka planda çalınıyor.",
                 }
+            # API çalamadıysa (cihaz yok, 403 vb.) aşağıdaki masaüstü yoluna düşülür
 
     # 3. Yerel Spotify Web modu (yalnızca açıkça web/Chrome istendiyse)
     if target_mode == "web" or platform.system() != "Windows":
@@ -1437,7 +1499,7 @@ async def spotify_status(settings: Settings) -> dict[str, Any]:
     devices = await api.get_devices() if connected else []
     return {
         "ok": True,
-        "api_configured": bool(settings.spotify_client_id.strip()),
+        "api_configured": bool(spotify_client_id(settings)),
         "api_connected": connected,
         "desktop_running": running,
         "devices": [{"name": d.get("name"), "type": d.get("type"), "active": d.get("is_active")} for d in devices],

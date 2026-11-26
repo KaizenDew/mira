@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, Loader2, Play, X } from "lucide-react";
 
 function Toggle({ checked, onChange, label, hint }) {
@@ -11,6 +11,82 @@ function Toggle({ checked, onChange, label, hint }) {
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <i aria-hidden="true" />
     </label>
+  );
+}
+
+const REDIRECT_URI = "http://127.0.0.1:8765/api/spotify/callback";
+
+function SpotifySection() {
+  const [st, setSt] = useState(null);
+  const [cid, setCid] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    fetch("/api/spotify/status").then((r) => r.json()).then(setSt).catch(() => setSt({ ok: false }));
+
+  useEffect(() => {
+    load();
+    const onFocus = () => load();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  const saveId = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    const res = await fetch("/api/spotify/client-id", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: cid }),
+    }).then((r) => r.json()).catch(() => ({ ok: false, error: "Sunucuya ulaşılamadı." }));
+    setBusy(false);
+    if (!res.ok) return setErr(res.error || "Kaydedilemedi.");
+    setCid("");
+    load();
+  };
+
+  const disconnect = async () => {
+    await fetch("/api/spotify/disconnect", { method: "POST" }).catch(() => {});
+    load();
+  };
+
+  const devices = (st?.devices || []).map((d) => d.name).filter(Boolean);
+
+  return (
+    <section>
+      <h3>Spotify</h3>
+      {st?.api_connected ? (
+        <>
+          <p className="muted">
+            Bağlı. Şarkılar Spotify'ın kendi API'siyle, pencere açılmadan çalınıyor.
+            {devices.length ? ` Cihazlar: ${devices.join(", ")}.` : ""}
+          </p>
+          <button type="button" className="btn btn-quiet" onClick={disconnect}>Bağlantıyı kes</button>
+        </>
+      ) : st?.api_configured ? (
+        <>
+          <p className="muted">Client ID kayıtlı. Bir kez Spotify hesabınla izin vermen yeterli (Premium gerekir).</p>
+          <a className="btn btn-accent" href="/api/spotify/login" target="_blank" rel="noreferrer">Spotify'a bağlan</a>
+        </>
+      ) : (
+        <form onSubmit={saveId} className="keys">
+          <p className="muted">
+            <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com</a>'da
+            bir uygulama oluştur, Redirect URI olarak <code>{REDIRECT_URI}</code> yaz, "Web API"yi seç ve Client ID'yi buraya yapıştır.
+          </p>
+          <label>
+            Client ID
+            <input type="text" autoComplete="off" spellCheck={false} placeholder="32 karakterlik kod" value={cid} onChange={(e) => setCid(e.target.value)} />
+          </label>
+          {err && <p className="muted" role="alert">{err}</p>}
+          <button type="submit" className="btn btn-accent" disabled={busy || !cid.trim()}>
+            {busy ? <Loader2 size={15} className="spin" /> : null} Kaydet
+          </button>
+        </form>
+      )}
+    </section>
   );
 }
 
@@ -97,6 +173,8 @@ export default function SettingsDrawer({ open, onClose, mira }) {
             </button>
           </form>
         </section>
+
+        <SpotifySection />
 
         <section>
           <h3>Hakkında</h3>

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -299,3 +300,70 @@ def test_gemini_tts_sends_only_the_text(monkeypatch):
     asyncio.run(voice._gemini_tts_once("m", "Merhaba, ben Mira.", "k", "Kore"))
     # Talimat cümlesi metne eklenmemeli; yeni TTS modelleri onu yüksek sesle okuyordu
     assert sent["text"] == "Merhaba, ben Mira."
+
+
+# ---- Spotify Web API yolu ----
+def test_spotify_api_search_prefers_expected_artist(tmp_path: Path, monkeypatch):
+    from mira.tools import spotify
+
+    api = spotify.SpotifyAPIClient(_make_settings(tmp_path))
+
+    async def fake_request(method, path, *, params=None, json_body=None):
+        items = [
+            {"name": "Mevsim Sonbahar", "uri": "spotify:track:cover", "artists": [{"name": "Emir"}]},
+            {"name": "Mevsim Sonbahar", "uri": "spotify:track:orig", "artists": [{"name": "Metro"}]},
+        ]
+        return 200, {"tracks": {"items": items}}
+
+    monkeypatch.setattr(api, "_request", fake_request)
+    hit = asyncio.run(api.search("Mevsim Sonbahar", expected_artist="Metro"))
+    assert hit["uri"] == "spotify:track:orig" and hit["artist"] == "Metro"
+
+
+def test_spotify_play_uses_api_without_desktop(tmp_path: Path, monkeypatch):
+    from mira.tools import spotify
+
+    calls = {}
+
+    async def fake_resolve(q, item_type="track", settings=None):
+        return {"type": "track", "uri": "spotify:track:orig", "url": "u", "title": "Mevsim Sonbahar", "artist": "Metro"}
+
+    async def fake_play(self, uri, item_type="track"):
+        calls["play"] = uri
+        return {"ok": True, "device_id": "d1"}
+
+    async def fake_now(self):
+        return {"ok": True, "playing": True, "title": "Mevsim Sonbahar", "artist": "Metro", "device": "PC"}
+
+    def no_desktop(*a, **k):
+        raise AssertionError("masaüstü arayüzü kullanılmamalı")
+
+    monkeypatch.setattr(spotify, "resolve_spotify_entity", fake_resolve)
+    monkeypatch.setattr(spotify.SpotifyAPIClient, "is_connected", lambda self: True)
+    monkeypatch.setattr(spotify.SpotifyAPIClient, "play_entity", fake_play)
+    monkeypatch.setattr(spotify.SpotifyAPIClient, "now_playing", fake_now)
+    monkeypatch.setattr(spotify, "_ensure_spotify_desktop_open", no_desktop)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(spotify.asyncio, "sleep", lambda s: real_sleep(0))
+    res = asyncio.run(spotify.spotify_play("mevsim sonbahar", settings=_make_settings(tmp_path)))
+    assert res["mode"] == "spotify_api" and res["verified_playing"] is True
+    assert calls["play"] == "spotify:track:orig" and res["physical_clicks"] == []
+
+
+def test_spotify_client_id_endpoint(tmp_path: Path, monkeypatch):
+    from mira import server
+
+    written = {}
+    monkeypatch.setattr(server, "_upsert_env_var", lambda k, v: written.update({k: v}))
+    os.environ.pop("SPOTIFY_CLIENT_ID", None)
+    cfg = _make_settings(tmp_path)
+    app = create_app(settings=cfg, brain_override=MiraBrain(cfg, MemoryStore(cfg.db_path), client=_FakeOpenAI([])))
+    with TestClient(app) as client:
+        assert client.post("/api/spotify/client-id", json={"client_id": "nope"}).status_code == 400
+        cid = "0123456789abcdef0123456789abcdef"
+        r = client.post("/api/spotify/client-id", json={"client_id": cid})
+        assert r.status_code == 200 and written == {"SPOTIFY_CLIENT_ID": cid}
+        assert client.get("/api/spotify/status").json()["api_configured"] is True
+        login = client.get("/api/spotify/login", follow_redirects=False)
+        assert login.status_code in (302, 307) and cid in login.headers["location"]
+    os.environ.pop("SPOTIFY_CLIENT_ID", None)
