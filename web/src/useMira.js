@@ -68,6 +68,8 @@ export function useMira() {
   const analyserRef = useRef(null);
   const recRef = useRef(null);
   const wakeRef = useRef(false);
+  const activeRef = useRef(false); // "Hey Mira" modunda kullanıcı şu an doğrudan konuşuyor
+  const hushRef = useRef(null);
   const speakRef = useRef(true);
   const nameRef = useRef("Mira");
   const busyRef = useRef(false);
@@ -419,36 +421,64 @@ export function useMira() {
     rec.lang = "tr-TR";
     rec.interimResults = true;
     recRef.current = rec;
-    rec.onstart = () => {
-      setHeard("");
+    // "Hey Mira" bekleme arka planda sessizce sürer; arayüz yalnızca kullanıcı konuşurken
+    // (mikrofon düğmesi ya da çağrı kelimesinden sonra) "dinliyor" gösterir.
+    const showListening = () => {
       setListening(true);
-      setPhase("listening");
+      setPhase((p) => (p === "idle" ? "listening" : p));
+    };
+    const hideListening = () => {
+      activeRef.current = false;
+      setListening(false);
+      setHeard("");
+      setPhase((p) => (p === "listening" ? "idle" : p));
+    };
+    rec.onstart = () => {
+      if (wakeRef.current && !activeRef.current) return;
+      setHeard("");
+      showListening();
     };
     rec.onresult = (event) => {
       const result = event.results[event.results.length - 1];
       const said = result[0].transcript.trim();
-      setHeard(said);
+      const background = wakeRef.current && !activeRef.current;
+      if (!background) setHeard(said);
       if (!said || !result.isFinal) return;
       setHeard("");
-      if (wakeRef.current) {
+      if (background) {
         const wake = nameRef.current.toLowerCase();
         const low = said.toLowerCase();
         if (low.includes(`hey ${wake}`) || low.startsWith(wake)) {
-          const rest = said.replace(new RegExp(`(hey\\s+)?${wake}[,\\s]*`, "i"), "").trim();
-          sendRef.current(rest || "Merhaba");
+          const rest = said.replace(new RegExp(`(hey\s+)?${wake}[,\s]*`, "i"), "").trim();
+          if (rest) {
+            sendRef.current(rest);
+          } else {
+            // Sadece "Hey Mira" dendi: bir sonraki cümleyi doğrudan dinle
+            activeRef.current = true;
+            hushRef.current?.();
+            showListening();
+          }
         }
-      } else {
-        sendRef.current(said);
+        return;
       }
+      sendRef.current(said);
+      if (wakeRef.current) hideListening();
     };
     rec.onend = () => {
-      setListening(false);
-      setPhase((p) => (p === "listening" ? "idle" : p));
-      if (wakeRef.current) setTimeout(() => { try { rec.start(); } catch { /* zaten açık */ } }, 300);
+      if (wakeRef.current) {
+        hideListening();
+        setTimeout(() => { try { rec.start(); } catch { /* zaten açık */ } }, 300);
+      } else {
+        setListening(false);
+        setPhase((p) => (p === "listening" ? "idle" : p));
+      }
     };
-    rec.onerror = () => {
-      setListening(false);
-      setPhase((p) => (p === "listening" ? "idle" : p));
+    rec.onerror = (e) => {
+      if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
+        wakeRef.current = false;
+        setWakeMode(false);
+      }
+      hideListening();
     };
     return () => { try { rec.stop(); } catch { /* yoksay */ } };
   }, [speechSupported]);
@@ -456,16 +486,33 @@ export function useMira() {
   const toggleMic = useCallback(() => {
     const rec = recRef.current;
     if (!rec) return;
+    if (wakeRef.current) {
+      // "Hey Mira" arka planda açıkken düğme: hemen konuş ya da konuşmayı iptal et (bekleme sürer)
+      if (activeRef.current) {
+        activeRef.current = false;
+        setListening(false);
+        setHeard("");
+        setPhase((p) => (p === "listening" ? "idle" : p));
+      } else {
+        hush();
+        activeRef.current = true;
+        setHeard("");
+        setListening(true);
+        setPhase((p) => (p === "idle" ? "listening" : p));
+        try { rec.start(); } catch { /* arka plan dinlemesi zaten açık */ }
+      }
+      return;
+    }
     if (listening) {
-      setWakeMode(false);
-      wakeRef.current = false;
       rec.stop();
     } else {
       hush();
-      rec.continuous = wakeRef.current;
+      rec.continuous = false;
       try { rec.start(); } catch { /* yoksay */ }
     }
   }, [listening, hush]);
+
+  useEffect(() => { hushRef.current = hush; }, [hush]);
 
   const toggleWake = useCallback((on) => {
     setWakeMode(on);

@@ -23,7 +23,8 @@ export default function Presence({ mira }) {
       <div className={`orb-wrap phase-${phase}`}>
         <Orb phase={phase} analyserRef={analyserRef} />
         <p className="phase" aria-live="polite">
-          {wakeMode && phase === "listening" ? `"Hey ${config.assistant_name}" bekliyor` : PHASE_LABEL[phase]}
+          {PHASE_LABEL[phase]}
+          {wakeMode && phase === "idle" && <small className="wake-hint"> · "Hey {config.assistant_name}" açık</small>}
         </p>
         <div className="presence-actions">
           {speechSupported && (
