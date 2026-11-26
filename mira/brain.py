@@ -95,6 +95,30 @@ def claims_action(text: str) -> bool:
     return bool(_CLAIM_RE.search(_turkish_lower(text)))
 
 
+_MUSIC_TOOLS = {"play_music", "spotify_play"}
+_YOUTUBE_WORDS = re.compile(r"youtu|yutub|(?<![a-zçğıöşü])yt(?![a-zçğıöşü])", re.IGNORECASE)
+
+
+def route_music_call(
+    name: str, args: dict[str, Any] | None, user_text: str, already_played: bool
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Müzik isteklerinde sabit kurallar: Spotify varsayılan, YouTube yalnız kullanıcı söylerse, istek başına tek yer.
+
+    Dönüş: (düzeltilmiş argümanlar, atlanırsa hazır sonuç).
+    """
+    if name not in _MUSIC_TOOLS or not isinstance(args, dict):
+        return args, None
+    if already_played and (args.get("query") or "").strip():
+        return args, {
+            "ok": True,
+            "skipped": True,
+            "note": "Bu istekte müzik zaten başlatıldı; ikinci bir yerde açılmadı. Kullanıcıya yalnızca çalan tek kaydı söyle.",
+        }
+    if name == "play_music" and str(args.get("platform", "spotify")).lower() == "youtube" and not _YOUTUBE_WORDS.search(user_text or ""):
+        args = {**args, "platform": "spotify"}
+    return args, None
+
+
 def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
     """Model bazen yarım/bozuk JSON üretir; aracı sessizce {} ile çalıştırmak yerine hatayı modele bildir."""
     if not raw or not raw.strip():
@@ -143,7 +167,8 @@ class MiraBrain:
             "- ASLA kullanıcıya 'şimdi sen Win+Ok tuşuna bas', 'şuraya tıkla', 'şu adımları izle' gibi manuel talimat verip işi yarıda bırakma! Kullanıcının istediği tüm adımları (ör. iki uygulamayı yan yana koymak için doğrudan `split_screen`, tek pencereyi yaslamak için `manage_window`, metin yazmak için `ghost_type_r`, profil başlatmak için `launch_profile`) arka arkaya araç çağırarak bizzat SEN tamamla.\n"
             "- İki pencereyi yan yana koyma / ekranı bölme istendiğinde açık olmasalar bile doğrudan `split_screen(left_window, right_window)` çağır; o araç açık olmayan uygulamayı da kendisi açıp iki pencereyi otomatik yerleştirir.\n"
             "- Şarkı/müzik çalmak veya Spotify'ı kontrol etmek için open_app yerine mutlaka `spotify_play` (varsayılan mode='desktop' ile Spotify masaüstü uygulamasını kapalıysa kendisi açıp çalar; yalnızca kullanıcı Chrome/Web derse mode='web', browser='chrome' kullan), `spotify_now_playing`, `spotify_control`, `spotify_queue` veya YouTube için `play_music(platform='youtube')` aracını çağır. "
-            "YouTube'da şarkı/video açma isteklerinde open_url DEĞİL `play_music(platform='youtube')` kullan: ilk videoyu bulup otomatik oynatır.\n"
+            "YouTube'da şarkı/video açma isteklerinde open_url DEĞİL `play_music(platform='youtube')` kullan: ilk videoyu bulup otomatik oynatır. "
+            "Kullanıcı açıkça 'YouTube' demediyse şarkıyı HER ZAMAN Spotify'dan (spotify_play) aç ve bir istekte yalnızca TEK yerde aç; ikisini birden açma.\n"
             "- Kullanıcı 'Chrome'da arat', 'Google'da arat', 'tarayıcıda aç' dediğinde web_search yerine MUTLAKA `open_url(target=..., platform='browser')` çağır! `web_search` tarayıcı sekmesi açmaz, sadece arka planda bilgi okur.\n"
             "- Bilgisayar kontrolü, çalışma profilleri (save_profile/launch_profile), pencere düzenleme ve ekran bölme (list_windows/manage_window/split_screen/minimize_all_windows), uygulama bazlı ses (set_app_volume), ağ/sistem bilgisi, dosya/hash/temizlik/yedekleme, pano yardımcısı, Ghost Type R ile odaktaki pencereye yazma (ghost_type_r) ve sistem tanı/onarım (diagnose_system/system_repair) gerektiğinde mutlaka ilgili aracı çağır.\n"
             "- Anlık bilgiler (CPU/RAM/disk/pil, ağ, açık pencereler, çalan şarkı, ekran, dosyalar) her an değişir: "
@@ -183,6 +208,7 @@ class MiraBrain:
         client = self._get_client()
         final_parts: list[str] = []
         any_tool_called = False
+        music_played = False
         forced_retry = False
 
         wants_action = expects_action(user_text)
@@ -316,8 +342,11 @@ class MiraBrain:
                 await on_event({"type": "tool_call", "id": tc["id"], "name": tc["name"], "arguments": tc["arguments"]})
 
                 parsed_args, arg_error = _parse_tool_args(tc["arguments"])
+                parsed_args, music_skip = route_music_call(tc["name"], parsed_args, user_text, music_played)
                 ask_confirm, blocked_msg = needs_confirmation(tc["name"], self.settings.security_mode)
-                if arg_error:
+                if music_skip:
+                    result_str = json.dumps(music_skip, ensure_ascii=False)
+                elif arg_error:
                     result_str = json.dumps({"ok": False, "error": arg_error}, ensure_ascii=False)
                 elif blocked_msg:
                     result_str = json.dumps({"ok": False, "error": blocked_msg}, ensure_ascii=False)
@@ -330,6 +359,8 @@ class MiraBrain:
                 else:
                     result_str = await execute_tool(tc["name"], parsed_args, self.memory, self.settings)
 
+                if tc["name"] in _MUSIC_TOOLS and not music_skip and '"ok": true' in result_str[:40].lower():
+                    music_played = True
                 await on_event(
                     {
                         "type": "tool_result",

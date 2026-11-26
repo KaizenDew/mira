@@ -379,3 +379,23 @@ def test_spotify_pick_needs_title_and_artist():
     assert SpotifyAPIClient.pick(items, expected_artist="Metro", expected_title="Mevsim Sonbahar") is None
     items.append({"name": "Mevsim Sonbahar", "uri": "spotify:track:orig", "artists": [{"name": "Metro"}]})
     assert SpotifyAPIClient.pick(items, expected_artist="Metro", expected_title="Mevsim Sonbahar")["uri"] == "spotify:track:orig"
+
+
+def test_music_routing_defaults_to_spotify_and_single_place():
+    from mira.brain import route_music_call
+
+    # Kullanıcı YouTube demediyse model youtube seçse bile Spotify'a çevrilir
+    args, skip = route_music_call("play_music", {"query": "Dans Et", "platform": "youtube"}, "dans et aç", False)
+    assert args["platform"] == "spotify" and skip is None
+    # Kullanıcı açıkça YouTube derse dokunulmaz
+    for text in ("youtube'da dans et aç", "yt den aç", "YouTubeda aç"):
+        args, _ = route_music_call("play_music", {"query": "Dans Et", "platform": "youtube"}, text, False)
+        assert args["platform"] == "youtube", text
+    # Aynı istekte ikinci müzik çağrısı atlanır; sorgusuz kontrol (devam) atlanmaz
+    _, skip = route_music_call("spotify_play", {"query": "Dans Et"}, "dans et aç", True)
+    assert skip and skip["skipped"] is True
+    _, skip = route_music_call("spotify_play", {}, "devam et", True)
+    assert skip is None
+    # Müzik dışı araçlar etkilenmez
+    args, skip = route_music_call("open_url", {"target": "x", "platform": "youtube"}, "aç", True)
+    assert args["platform"] == "youtube" and skip is None
