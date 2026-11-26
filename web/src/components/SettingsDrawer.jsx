@@ -44,6 +44,7 @@ function SpotifySection() {
     setBusy(false);
     if (!res.ok) return setErr(res.error || "Kaydedilemedi.");
     setCid("");
+    setSt((prev) => ({ ...(prev || {}), api_configured: true }));
     load();
   };
 
@@ -57,7 +58,9 @@ function SpotifySection() {
   return (
     <section>
       <h3>Spotify</h3>
-      {st?.api_connected ? (
+      {!st ? (
+        <p className="muted"><Loader2 size={14} className="spin" /> Durum kontrol ediliyor…</p>
+      ) : st.api_connected ? (
         <>
           <p className="muted">
             Bağlı. Şarkılar Spotify'ın kendi API'siyle, pencere açılmadan çalınıyor.
@@ -65,7 +68,7 @@ function SpotifySection() {
           </p>
           <button type="button" className="btn btn-quiet" onClick={disconnect}>Bağlantıyı kes</button>
         </>
-      ) : st?.api_configured ? (
+      ) : st.api_configured ? (
         <>
           <p className="muted">Client ID kayıtlı. Bir kez Spotify hesabınla izin vermen yeterli (Premium gerekir).</p>
           <a className="btn btn-accent" href="/api/spotify/login" target="_blank" rel="noreferrer">Spotify'a bağlan</a>

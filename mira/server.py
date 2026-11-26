@@ -155,7 +155,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     async def index():
         dist_index = WEB_DIST_DIR / "index.html"
         if dist_index.exists():
-            return FileResponse(dist_index)
+            # index.html önbelleğe alınmaz: yeni derlemenin dosya adları her yenilemede görünsün
+            return FileResponse(dist_index, headers={"Cache-Control": "no-cache"})
         return HTMLResponse(
             "<html><body style='font-family:Segoe UI;background:#050a14;color:#e2e8f0;padding:40px'>"
             "<h2>Mira React HUD henüz derlenmemiş</h2>"

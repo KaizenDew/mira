@@ -322,6 +322,8 @@ kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); borde
 .drawer h3 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .drawer p { margin: 0; font-size: 13px; line-height: 1.5; }
 .drawer a { color: var(--accent); }
+.drawer a.btn { color: inherit; text-decoration: none; align-self: flex-start; }
+.drawer a.btn-accent { color: var(--accent-ink); }
 .voice-row { display: flex; gap: 8px; }
 .voice-row select, .keys input { flex: 1; min-width: 0; height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); }
 .keys { display: flex; flex-direction: column; gap: 12px; }
