@@ -65,7 +65,8 @@ class CommandParserTest {
         assertEquals(Command.Ringer(RingerMode.Silent), p("telefonu sessize al"))
         assertEquals(Command.Ringer(RingerMode.Vibrate), p("telefonu titreşime al"))
         assertEquals(Command.Ringer(RingerMode.Normal), p("telefonu sessizden çıkar"))
-        assertNull(p("sesi kıs")) // bilgisayarın sesi
+        assertEquals(Command.Volume(-1), p("sesi kıs")) // telefon önce
+        assertEquals(Command.Volume(0, 30), p("sesi yüzde 30 yap"))
         assertNull(p("bilgisayarın sesini aç"))
         assertEquals(Command.Battery, p("telefonun şarjı kaç"))
     }

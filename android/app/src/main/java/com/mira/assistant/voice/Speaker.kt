@@ -3,6 +3,8 @@ package com.mira.assistant.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.audiofx.Visualizer
 import android.util.Base64
 import androidx.annotation.OptIn
@@ -33,6 +35,28 @@ class Speaker(private val context: Context) {
     private var player: ExoPlayer? = null
     private val files = ArrayDeque<File>()
     private var visualizer: Visualizer? = null
+    private val audio = context.getSystemService(AudioManager::class.java)
+
+    // ExoPlayer ses odağını yalnızca müzik/oyun türünde kendisi yönetebilir (asistan türünde çöker).
+    // Odak burada istenir: konuşurken diğer uygulamaların sesi kısılır, bitince geri açılır.
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        .build()
+    private var hasFocus = false
+
+    private fun takeFocus() {
+        if (!hasFocus) hasFocus = runCatching { audio.requestAudioFocus(focus) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun dropFocus() {
+        if (hasFocus) runCatching { audio.abandonAudioFocusRequest(focus) }
+        hasFocus = false
+    }
 
     fun enqueue(base64: String, mime: String) {
         val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return
@@ -43,6 +67,7 @@ class Speaker(private val context: Context) {
         val p = player()
         p.addMediaItem(MediaItem.fromUri(file.toURI().toString()))
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
+        takeFocus()
         p.play()
     }
 
@@ -55,6 +80,7 @@ class Speaker(private val context: Context) {
         files.clear()
         _playing.value = false
         _level.value = 0f
+        dropFocus()
     }
 
     fun release() {
@@ -71,7 +97,7 @@ class Speaker(private val context: Context) {
                 .setUsage(C.USAGE_ASSISTANT)
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                 .build(),
-            true,
+            false,
         )
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -95,6 +121,7 @@ class Speaker(private val context: Context) {
                     p.clearMediaItems()
                     files.forEach { it.delete() }
                     files.clear()
+                    dropFocus()
                 }
             }
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import base64
 import ctypes
 from ctypes import wintypes
@@ -82,6 +83,10 @@ class _INPUT_UNION(ctypes.Union):
 class _INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
 
+
+# Telefondan gelen istekte brain bunu ayarlar: async fn(uri) telefonda bir adres/Spotify URI'si açar.
+# Ayarlıyken bilgisayarda Spotify açılmaz; çalma telefondaki Spotify'a gider.
+PHONE_TARGET: contextvars.ContextVar[Any] = contextvars.ContextVar("mira_spotify_phone_target", default=None)
 
 def _click_screen_point(x: int, y: int) -> None:
     """64-bit Win32 SendInput ile belirtilen ekran koordinatına gerçek sol tıklama gönderir."""
@@ -498,6 +503,9 @@ class SpotifyAPIClient:
         return list(data.get("devices") or [])
 
     async def _ensure_device(self) -> str | None:
+        phone = PHONE_TARGET.get()
+        if phone is not None:
+            return await self._phone_device(phone)
         devices = await self.get_devices()
         for d in devices:
             if d.get("is_active") and d.get("id"):
@@ -514,6 +522,26 @@ class SpotifyAPIClient:
                     if d.get("id"):
                         await asyncio.to_thread(_minimize_spotify_windows)
                         return str(d["id"])
+        return None
+
+    async def _phone_device(self, open_on_phone: Any) -> str | None:
+        """Telefondan istendi: telefondaki Spotify'ı seç; kapalıysa telefonda açıp cihaz olarak bekle."""
+
+        def pick(devices: list[dict[str, Any]]) -> str | None:
+            phones = [d for d in devices if d.get("id") and str(d.get("type", "")).lower() == "smartphone"]
+            phones.sort(key=lambda d: not d.get("is_active"))
+            return str(phones[0]["id"]) if phones else None
+
+        found = pick(await self.get_devices())
+        if found:
+            return found
+        await open_on_phone("spotify:")
+        deadline = time.time() + 12.0
+        while time.time() < deadline:
+            await asyncio.sleep(1.0)
+            found = pick(await self.get_devices())
+            if found:
+                return found
         return None
 
     async def play_entity(self, uri: str, item_type: str = "track") -> dict[str, Any]:
@@ -1480,6 +1508,9 @@ async def spotify_play(
     from mira.tools.media import VK_MEDIA_PLAY_PAUSE, _tap_vk, open_in_browser
 
     q = (query or "").strip()
+    phone = PHONE_TARGET.get()
+    if phone is not None:
+        return await _spotify_play_on_phone(q, item_type, settings, phone)
     target_mode = (mode or "desktop").strip().lower()
     if browser and browser.strip().lower() in {"chrome", "edge", "browser", "web", "tarayıcı"} and target_mode != "desktop":
         target_mode = "web"
@@ -1616,6 +1647,41 @@ async def spotify_play(
         "resolved_via": entity.get("source", "search") if entity else "search",
         **ver,
         "note": _desktop_note(entity, q, ver),
+    }
+
+
+async def _spotify_play_on_phone(q: str, item_type: str, settings: Settings | None, phone: Any) -> dict[str, Any]:
+    """Telefondan istendi: bilgisayarda hiçbir şey açmadan telefondaki Spotify'da çal."""
+    api = SpotifyAPIClient(settings) if settings is not None else None
+    connected = bool(api and api.is_connected())
+    if not q:
+        if connected:
+            res = await api.control("resume")  # type: ignore[union-attr]
+            if res.get("ok"):
+                return {"ok": True, "device": "phone", "action": "resumed", "note": "Telefonunda Spotify devam ediyor."}
+        await phone("spotify:")
+        return {"ok": True, "opened_on": "phone", "note": "Telefonunda Spotify açıldı."}
+    entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings)
+    exact = entity is not None and entity.get("type") != "search"
+    if connected and exact:
+        res = await api.play_entity(entity["uri"], item_type=entity.get("type", "track"))  # type: ignore[union-attr,index]
+        if res.get("ok"):
+            return {
+                "ok": True,
+                "device": "phone",
+                "title": entity.get("title", ""),  # type: ignore[union-attr]
+                "artist": entity.get("artist", ""),  # type: ignore[union-attr]
+                "uri": entity["uri"],  # type: ignore[index]
+                "note": f"'{entity.get('title') or q}' telefonundaki Spotify'da çalıyor.",  # type: ignore[union-attr]
+            }
+    target = entity["uri"] if exact else f"spotify:search:{q}"  # type: ignore[index]
+    await phone(target)
+    return {
+        "ok": True,
+        "opened_on": "phone",
+        "title": (entity or {}).get("title", ""),
+        "artist": (entity or {}).get("artist", ""),
+        "note": "Spotify telefonda bu şarkıyla açıldı; çalmaya başlamadıysa kullanıcının oynat'a dokunması gerekebilir.",
     }
 
 

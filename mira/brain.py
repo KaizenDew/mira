@@ -8,6 +8,9 @@ from typing import Any, Awaitable, Callable
 
 from openai import AsyncOpenAI
 
+from mira import phone_mode
+from mira.tools import media
+from mira.tools import spotify as spotify_tools
 from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.tools import google, web
@@ -207,6 +210,19 @@ async def open_google_calendar(result_str: str) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
+def _phone_calendar_note(result_str: str) -> str:
+    """Telefondan sorulan takvim: bilgisayarda açılmaz, yalnızca anlatılır."""
+    try:
+        result = json.loads(result_str)
+    except ValueError:
+        return result_str
+    if isinstance(result, dict) and result.get("ok"):
+        result["shown"] = "voice_only"
+        result["note"] = "Telefondan soruldu: takvim hiçbir yerde açılmadı, yalnızca anlat. 'Açamadım' deme."
+        return json.dumps(result, ensure_ascii=False)
+    return result_str
+
+
 def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
     """Model bazen yarım/bozuk JSON üretir; aracı sessizce {} ile çalıştırmak yerine hatayı modele bildir."""
     if not raw or not raw.strip():
@@ -300,6 +316,53 @@ class MiraBrain:
         on_event: EventCallback,
         on_confirm: ConfirmCallback,
         thinking: bool | None = None,
+        client: str | None = None,
+    ) -> str:
+        """client='phone': istek telefondan; bilgisayarda bir şey açılmaz (bkz. mira.phone_mode)."""
+        phone = phone_mode.is_phone(client)
+
+        async def open_on_phone(url: str) -> None:
+            await on_event({"type": "phone_open", "url": url})
+
+        # Spotify araçları telefondaki Spotify'ı seçsin (bağlam değişkeni alt görevlere de geçer)
+        token = spotify_tools.PHONE_TARGET.set(open_on_phone) if phone_mode.stay_on_phone(client, user_text) else None
+        try:
+            return await self._chat(user_text, on_event, on_confirm, thinking, phone)
+        finally:
+            if token is not None:
+                spotify_tools.PHONE_TARGET.reset(token)
+
+    async def _open_on_phone(self, name: str, args: dict[str, Any], on_event: EventCallback) -> str | None:
+        """Telefona yönlendirilen araç. None: normal çalıştırılsın (ör. Spotify, telefon modunu kendi bilir)."""
+        if name == "open_url":
+            target = str(args.get("target", "")).strip()
+            if not target:
+                return json.dumps({"ok": False, "error": "Hedef boş."}, ensure_ascii=False)
+            url = web.build_url(target, str(args.get("platform", "browser")))
+            await on_event({"type": "phone_open", "url": url})
+            return json.dumps({"ok": True, "opened_on": "phone", "url": url}, ensure_ascii=False)
+        if name == "open_app":
+            app = str(args.get("app_name", "")).strip()
+            if not app:
+                return json.dumps({"ok": False, "error": "Uygulama adı boş."}, ensure_ascii=False)
+            await on_event({"type": "phone_open_app", "name": app})
+            return json.dumps(
+                {"ok": True, "opened_on": "phone", "note": f"'{app}' telefonda açılıyor; telefonda yüklü değilse telefon bunu söyler."},
+                ensure_ascii=False,
+            )
+        if name == "play_music" and str(args.get("platform", "spotify")).lower() == "youtube":
+            url = await media.resolve_youtube_url(str(args.get("query", "")))
+            await on_event({"type": "phone_open", "url": url})
+            return json.dumps({"ok": True, "opened_on": "phone", "platform": "youtube", "url": url}, ensure_ascii=False)
+        return None
+
+    async def _chat(
+        self,
+        user_text: str,
+        on_event: EventCallback,
+        on_confirm: ConfirmCallback,
+        thinking: bool | None,
+        phone: bool,
     ) -> str:
         if not self.settings.has_api_key and self._client is None:
             msg = "NVIDIA_API_KEY tanımlı değil. Proje klasöründeki .env dosyasına anahtarını ekleyip Mira'yı yeniden başlat."
@@ -311,7 +374,7 @@ class MiraBrain:
         self.memory.add_message("user", user_text)
 
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self._build_system_prompt()},
+            {"role": "system", "content": self._build_system_prompt() + (phone_mode.PROMPT if phone else "")},
             *history,
             {"role": "user", "content": user_text},
         ]
@@ -330,6 +393,8 @@ class MiraBrain:
         data_retried = False
         show_calendar = wants_calendar_view(user_text)
         calendar_opened = False
+        # Telefondan geldi ve kullanıcı bilgisayarı söylemedi: bilgisayarda hiçbir şey açılmaz
+        stay_on_phone = phone and not phone_mode.wants_pc(user_text)
 
         for _ in range(self.settings.max_tool_rounds):
             tool_choice_mode = "required" if forced_retry else "auto"
@@ -499,6 +564,12 @@ class MiraBrain:
                     result_str = json.dumps({"ok": False, "error": arg_error}, ensure_ascii=False)
                 elif blocked_msg:
                     result_str = json.dumps({"ok": False, "error": blocked_msg}, ensure_ascii=False)
+                elif stay_on_phone and tc["name"] in phone_mode.PC_PHYSICAL_TOOLS:
+                    result_str = json.dumps(phone_mode.skipped_on_pc(tc["name"]), ensure_ascii=False)
+                elif stay_on_phone and tc["name"] in phone_mode.PHONE_OPEN_TOOLS and (
+                    phone_result := await self._open_on_phone(tc["name"], parsed_args or {}, on_event)
+                ) is not None:
+                    result_str = phone_result
                 elif ask_confirm:
                     approved = await on_confirm(tc["id"], tc["name"], approval_text(tc["name"], tc["arguments"]))
                     if not approved:
@@ -509,8 +580,12 @@ class MiraBrain:
                     result_str = await execute_tool(tc["name"], parsed_args, self.memory, self.settings)
 
                 if show_calendar and not calendar_opened and tc["name"] == "calendar_list_events":
-                    result_str = await open_google_calendar(result_str)
-                    calendar_opened = '"google_calendar_opened": true' in result_str
+                    if stay_on_phone:
+                        result_str = _phone_calendar_note(result_str)
+                        calendar_opened = True
+                    else:
+                        result_str = await open_google_calendar(result_str)
+                        calendar_opened = '"google_calendar_opened": true' in result_str
 
                 if tc["name"] == data_tool:
                     data_tool = None

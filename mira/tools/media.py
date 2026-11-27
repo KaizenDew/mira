@@ -199,6 +199,23 @@ def _is_process_running(name: str) -> bool:
     return False
 
 
+async def resolve_youtube_url(query: str) -> str:
+    """İlk videonun izleme adresi; bulunamazsa arama sayfası. Hiçbir şey açmaz."""
+    q = query.strip()
+    if not q:
+        return "https://www.youtube.com"
+    search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(q)}"
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(search_url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0.0.0"})
+            match = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', resp.text)
+            if match:
+                return f"https://www.youtube.com/watch?v={match.group(1)}"
+    except Exception:
+        pass
+    return search_url
+
+
 async def _play_youtube_async(query: str, browser: str = "") -> dict[str, Any]:
     q = query.strip()
     if not q:

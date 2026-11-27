@@ -56,6 +56,16 @@ async def fetch_webpage(url: str) -> dict[str, Any]:
         return {"ok": False, "error": f"Sayfa okunamadı: {exc}"}
 
 
+def build_url(target: str, platform: str = "browser") -> str:
+    """open_url'ün açacağı adres: link aynen, YouTube araması ya da Google araması."""
+    t = target.strip()
+    if (platform or "").lower() == "youtube":
+        return f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(t)}"
+    if t.startswith(("http://", "https://")):
+        return t
+    return f"https://www.google.com/search?q={urllib.parse.quote_plus(t)}"
+
+
 def open_url(target: str, platform: str = "browser") -> dict[str, Any]:
     from mira.tools.media import open_in_browser
 
@@ -63,12 +73,6 @@ def open_url(target: str, platform: str = "browser") -> dict[str, Any]:
     if not t:
         return {"ok": False, "error": "Hedef boş."}
 
-    if platform.lower() == "youtube":
-        url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(t)}"
-    elif t.startswith(("http://", "https://")):
-        url = t
-    else:
-        url = f"https://www.google.com/search?q={urllib.parse.quote_plus(t)}"
-
+    url = build_url(t, platform)
     used = open_in_browser(url, preferred_browser="chrome")
     return {"ok": True, "opened_url": url, "browser": used}

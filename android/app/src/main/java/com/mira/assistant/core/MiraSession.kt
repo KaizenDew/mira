@@ -152,7 +152,8 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private fun sendChat(text: String): Boolean {
         val ws = socket ?: return false
         if (!open) return false
-        val message = JSONObject().put("type", "chat").put("text", text).put("speak", prefs.speak)
+        // "client": telefondan geldiğini bilen sunucu, açıkça istenmedikçe bilgisayarda bir şey açmaz
+        val message = JSONObject().put("type", "chat").put("text", text).put("speak", prefs.speak).put("client", "phone")
         if (prefs.voice.isNotEmpty()) message.put("voice", prefs.voice)
         return ws.send(message.toString())
     }
@@ -438,6 +439,8 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                 })
             }
             "audio", "audio_chunk" -> if (prefs.speak) speaker.enqueue(event.optString("audio_b64"), event.optString("audio_mime", "audio/mpeg"))
+            "phone_open" -> device.openUri(event.optString("url"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
+            "phone_open_app" -> device.openAppRequested(event.optString("name"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
             "done" -> finishTurn()
             "cancelled" -> {
                 finishTurn()

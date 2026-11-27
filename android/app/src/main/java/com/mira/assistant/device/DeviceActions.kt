@@ -124,6 +124,17 @@ class DeviceActions(private val context: Context) {
         return if (bm.isCharging) "Telefonun şarjı %$level, şarj oluyor." else "Telefonun şarjı %$level."
     }
 
+    /** Sunucu telefonda bir uygulama açılmasını istedi. null: açıldı; değilse kullanıcıya gösterilecek not. */
+    fun openAppRequested(name: String): String? = openApp(name).takeUnless { it.endsWith("açılıyor.") }
+
+    /** Sunucu telefonda bir adres açılmasını istedi (Spotify, YouTube, web). null: açıldı. */
+    fun openUri(raw: String): String? {
+        val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return "Adres açılamadı."
+        if (uri.scheme !in setOf("http", "https", "spotify")) return "Bu adres telefonda açılamaz."
+        if (launch(Intent(Intent.ACTION_VIEW, uri))) return null
+        return if (uri.scheme == "spotify") "Telefonda Spotify yüklü değil." else "Adresi açacak bir uygulama bulunamadı."
+    }
+
     private fun openApp(name: String): String {
         val pm = context.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

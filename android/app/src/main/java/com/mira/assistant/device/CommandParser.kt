@@ -110,7 +110,11 @@ object CommandParser {
 
     /** "telefonun sesini kıs", "telefonu sessize al", "telefonun sesini yüzde 40 yap" */
     private fun phoneSound(t: String): Command? {
-        if (!Regex("^(?:telefon(?:un|u|umun|umu)?|cep telefonu(?:nu|nun)?)(?:\\s|$)").containsMatchIn(t)) return null
+        // Telefon önce: "sesi kıs" telefonun sesidir; bilgisayarınki için "bilgisayarın sesini kıs" denir
+        val phoneFirst = Regex("^(?:telefon(?:un|u|umun|umu)?|cep telefonu(?:nu|nun)?)(?:\\s|$)").containsMatchIn(t)
+        val bareVolume = Regex("^(?:sesi|sesini|ses)\\s").containsMatchIn(t)
+        if (!phoneFirst && !bareVolume) return null
+        if (!phoneFirst && Regex("bilgisayar|\\bpc\\b|laptop").containsMatchIn(t)) return null
         return when {
             "titreşim" in t -> Command.Ringer(RingerMode.Vibrate)
             "sessizden çıkar" in t || "zil sesini aç" in t || "normal moda" in t -> Command.Ringer(RingerMode.Normal)

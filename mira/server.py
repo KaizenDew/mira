@@ -410,7 +410,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         pending_approvals: dict[str, asyncio.Future[bool]] = {}
         active_task: asyncio.Task[Any] | None = None
 
-        async def handle_chat_turn(text: str, thinking: bool, speak: bool, voice: str) -> None:
+        async def handle_chat_turn(text: str, thinking: bool, speak: bool, voice: str, client: str = "") -> None:
             sentence_buf = SentenceBuffer()
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
 
@@ -462,7 +462,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     pending_approvals.pop(call_id, None)
 
             try:
-                await brain.chat(text, on_event=on_event, on_confirm=on_confirm, thinking=thinking)
+                await brain.chat(text, on_event=on_event, on_confirm=on_confirm, thinking=thinking, client=client)
                 if speak and worker_task:
                     tail = sentence_buf.flush()
                     if tail:
@@ -498,7 +498,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     thinking = bool(data.get("thinking", cfg.enable_thinking))
                     speak = bool(data.get("speak", True))
                     voice = str(data.get("voice") or cfg.tts_voice)
-                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice))
+                    client = str(data.get("client") or "")
+                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice, client))
                 elif msg_type == "hud":
                     phase = str(data.get("phase", "idle"))
                     try:
