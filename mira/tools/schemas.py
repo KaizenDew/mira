@@ -58,6 +58,7 @@ TOOL_RISK: dict[str, str] = {
     "clipboard_helper": "safe",
     "save_routine": "safe",
     "list_routines": "safe",
+    "delete_routine": "confirm",
     "play_music": "safe",
     "spotify_play": "safe",
     "spotify_now_playing": "safe",
@@ -1014,12 +1015,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "save_routine",
-            "description": "Tek tıkla veya sesle tetiklenebilen özel bir rutin/makro kaydeder (ör: 'Oyun Modu').",
+            "description": (
+                "Kullanıcının öğrettiği beceriyi (rutini) kaydeder ya da günceller: 'X dediğimde Y yap'. "
+                "Kullanıcı o sözü söylediğinde ya da arayüzden tıkladığında adımlar uygulanır."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Rutin adı"},
-                    "prompt": {"type": "string", "description": "Rutin çalıştırıldığında yapılacak adımlar"},
+                    "name": {"type": "string", "description": "Kısa beceri adı (ör: 'Film Modu')"},
+                    "prompt": {"type": "string", "description": "Beceri çalışınca yapılacak adımlar, kendi başına anlaşılır bir komut olarak"},
+                    "triggers": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Kullanıcının bu beceriyi çalıştırmak için söyleyeceği sözler (ör: ['film modu'])",
+                    },
                 },
                 "required": ["name", "prompt"],
             },
@@ -1029,8 +1038,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_routines",
-            "description": "Kayıtlı özel rutinleri listeler.",
+            "description": "Öğretilen becerileri (rutinleri) listeler.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_routine",
+            "description": "Öğretilen bir beceriyi siler ('şunu unut', 'film modu becerisini kaldır').",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Beceri adı ya da tetikleyici sözü"}},
+                "required": ["name"],
+            },
         },
     },
     {

@@ -18,7 +18,7 @@ export default function CommandPalette({ open, onClose, mira, onOpenSettings, on
 
   const items = useMemo(() => {
     const list = [
-      ...mira.memory.routines.map((r) => ({ group: "Rutin", label: r.name, hint: r.prompt, run: () => mira.send(r.prompt) })),
+      ...mira.memory.routines.map((r) => ({ group: "Beceri", label: r.name, hint: r.prompt, run: () => mira.send(r.prompt) })),
       ...mira.memory.profiles.map((p) => ({ group: "Profil", label: `${p.name} profilini başlat`, hint: (p.apps || []).join(", "), run: () => mira.send(`'${p.name}' çalışma profilini başlat.`) })),
       { group: "Komut", label: "Ekranıma bak", run: () => mira.send("Ekranıma bak, ne görüyorsun?") },
       { group: "Komut", label: "Bilgisayarı tara", run: () => mira.send("Sistemimi tara ve sorun varsa söyle.") },

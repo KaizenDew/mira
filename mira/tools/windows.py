@@ -7,7 +7,8 @@ import subprocess
 import time
 from typing import Any
 
-import psutil
+
+from mira.tools import _winproc
 
 # Win32 sabitleri
 SW_HIDE = 0
@@ -123,6 +124,7 @@ def _enumerate_windows() -> list[dict[str, Any]]:
 
     u = _user32()
     results: list[dict[str, Any]] = []
+    names = {p.pid: p.name for p in _winproc.list_processes()}
     cb_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def enum_cb(hwnd, _lparam):
@@ -140,11 +142,7 @@ def _enumerate_windows() -> list[dict[str, Any]]:
 
             pid = wintypes.DWORD()
             u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            proc_name = ""
-            try:
-                proc_name = psutil.Process(pid.value).name()
-            except Exception:
-                pass
+            proc_name = names.get(pid.value, "")
 
             rect = wintypes.RECT()
             u.GetWindowRect(hwnd, ctypes.byref(rect))

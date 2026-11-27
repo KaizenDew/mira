@@ -6,9 +6,10 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable
 
+import httpx
 from openai import AsyncOpenAI
 
-from mira import phone_mode
+from mira import phone_mode, skills
 from mira.tools import media
 from mira.tools import spotify as spotify_tools
 from mira.config import Settings
@@ -22,6 +23,9 @@ from mira.tools import (
     needs_confirmation,
     needs_confirmation_after_untrusted,
 )
+
+# Akış sırasında iki parça arasında en fazla bu kadar beklenir; varsayılan 10 dakika takılmaya yol açıyordu
+MODEL_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
 ConfirmCallback = Callable[[str, str, str], Awaitable[bool]]
@@ -78,7 +82,7 @@ _ACTION_HINTS = (
 )
 _CLAIM_HINTS = (
     "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
-    "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı", "tamamlandı",
+    "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı", "tamamlandı", "yaptım", "silindi", "sildim",
 )
 # Araç çağırmadan sistem SAYISI söylemek = uydurma ("CPU %11", "RAM kullanımı yüzde 40", "pil: 80").
 # Yalnızca kelimenin geçmesi ("CPU nedir?") uydurma sayılmaz.
@@ -224,6 +228,15 @@ async def open_calendar_on_phone(result_str: str, on_event: EventCallback) -> st
     return json.dumps(result, ensure_ascii=False)
 
 
+def result_ok(result_str: str) -> bool:
+    """Araç sonucu başarılı mı? Metinde '"ok": true' aramak anahtar sırası değişince yanılıyordu."""
+    try:
+        val = json.loads(result_str)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(val, dict) and val.get("ok") is True
+
+
 def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
     """Model bazen yarım/bozuk JSON üretir; aracı sessizce {} ile çalıştırmak yerine hatayı modele bildir."""
     if not raw or not raw.strip():
@@ -239,18 +252,22 @@ def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
 
 class MiraBrain:
     def __init__(self, settings: Settings, memory: MemoryStore, client: AsyncOpenAI | None = None) -> None:
-        self._untrusted_carry = False  # bir önceki istekte dış kaynaklı metin okundu mu
+        # Bağlantı başına durum verilmezse kullanılan ortak durum (testler, eval betiği)
+        self._default_session: dict[str, Any] = {}
         self.settings = settings
         self.memory = memory
         self._client = client
 
     def _get_client(self) -> AsyncOpenAI:
-        if self._client is not None:
-            return self._client
-        return AsyncOpenAI(
-            base_url=self.settings.nvidia_base_url,
-            api_key=self.settings.nvidia_api_key,
-        )
+        # Tek istemci: her istekte yeni bağlantı havuzu (TLS el sıkışması) kurulmaz
+        if self._client is None:
+            self._client = AsyncOpenAI(
+                base_url=self.settings.nvidia_base_url,
+                api_key=self.settings.nvidia_api_key,
+                timeout=MODEL_TIMEOUT,
+                max_retries=1,
+            )
+        return self._client
 
     def _build_system_prompt(self) -> str:
         facts = self.memory.list_facts()
@@ -308,6 +325,7 @@ class MiraBrain:
             "Önceki mesajlardaki hataları tekrarlama; çağırmadığın bir araç için 'hata oldu' deme. İstenenden farklı "
             "bir yol kullandıysan (ör. Spotify yerine YouTube) bunu dürüstçe söyle.\n"
             "- Kullanıcı bir riskli işlemi reddederse bunu saygıyla kabul et."
+            f"{skills.prompt_block(self.memory.list_routines())}"
             f"{fact_block}"
         )
 
@@ -318,17 +336,28 @@ class MiraBrain:
         on_confirm: ConfirmCallback,
         thinking: bool | None = None,
         client: str | None = None,
+        session: dict[str, Any] | None = None,
     ) -> str:
-        """client='phone': istek telefondan; bilgisayarda bir şey açılmaz (bkz. mira.phone_mode)."""
+        """client='phone': istek telefondan; bilgisayarda bir şey açılmaz (bkz. mira.phone_mode).
+
+        session: bu bağlantıya ait durum sözlüğü (sunucu her WebSocket için ayrı verir). Örneğin
+        telefonda okunan mail, bilgisayardaki bir sonraki isteği onaya bağlamaz.
+        """
         phone = phone_mode.is_phone(client)
 
         async def open_on_phone(url: str) -> None:
             await on_event({"type": "phone_open", "url": url})
 
+        teaching = skills.is_teaching(user_text)
+        skill = None if teaching else skills.match_skill(user_text, self.memory.list_routines(), self.settings.assistant_name)
+        # Beceri tetiklendiyse yönlendirme kuralları (YouTube, "bilgisayarda") adımlardaki sözlere de bakar
+        route_text = f"{user_text} {skill['prompt']}" if skill else user_text
+
         # Spotify araçları telefondaki Spotify'ı seçsin (bağlam değişkeni alt görevlere de geçer)
-        token = spotify_tools.PHONE_TARGET.set(open_on_phone) if phone_mode.stay_on_phone(client, user_text) else None
+        token = spotify_tools.PHONE_TARGET.set(open_on_phone) if phone_mode.stay_on_phone(client, route_text) else None
         try:
-            return await self._chat(user_text, on_event, on_confirm, thinking, phone)
+            state = self._default_session if session is None else session
+            return await self._chat(user_text, on_event, on_confirm, thinking, phone, skill, teaching, route_text, state)
         finally:
             if token is not None:
                 spotify_tools.PHONE_TARGET.reset(token)
@@ -364,6 +393,10 @@ class MiraBrain:
         on_confirm: ConfirmCallback,
         thinking: bool | None,
         phone: bool,
+        skill: dict[str, Any] | None,
+        teaching: bool,
+        route_text: str,
+        state: dict[str, Any],
     ) -> str:
         if not self.settings.has_api_key and self._client is None:
             msg = "NVIDIA_API_KEY tanımlı değil. Proje klasöründeki .env dosyasına anahtarını ekleyip Mira'yı yeniden başlat."
@@ -379,6 +412,17 @@ class MiraBrain:
             *history,
             {"role": "user", "content": user_text},
         ]
+        routines = self.memory.list_routines()
+        forgetting = not teaching and skill is None and skills.is_forgetting(user_text, routines)
+        mentioned = None if teaching or skill or forgetting else skills.mentioned_skill(user_text, routines)
+        if skill:
+            messages.append({"role": "system", "content": skills.run_note(skill)})
+        elif teaching:
+            messages.append({"role": "system", "content": skills.TEACH_NOTE})
+        elif forgetting:
+            messages.append({"role": "system", "content": skills.FORGET_NOTE})
+        elif mentioned:
+            messages.append({"role": "system", "content": skills.mention_note(mentioned)})
 
         client = self._get_client()
         final_parts: list[str] = []
@@ -387,15 +431,19 @@ class MiraBrain:
         forced_retry = False
         # Dış kaynaklı metin (mail) bu istekte ya da bir önceki istekte okunduysa eylemler onay ister:
         # özet sohbet geçmişinde kaldığı için model maili yeniden okumadan da ondan etkilenebilir.
-        read_untrusted, self._untrusted_carry = self._untrusted_carry, False
+        read_untrusted = bool(state.pop("untrusted_carry", False))
 
-        wants_action = expects_action(user_text)
+        wants_action = not teaching and bool(skill or mentioned or forgetting or expects_action(user_text))
+        # Beceri öğretme/unutma, ilgili araç çağrılmadan "tamam" denerek geçiştirilemez
+        manage_tool = "save_routine" if teaching else "delete_routine" if forgetting else None
+        skill_managed = skill_retried = False
+        skill_needs_tool = skill is not None and expects_action(skill["prompt"])
         data_tool = expected_data_tool(user_text)  # çağrılmadan cevap verilmesine izin verilmeyen araç
         data_retried = False
         show_calendar = wants_calendar_view(user_text)
         calendar_opened = False
         # Telefondan geldi ve kullanıcı bilgisayarı söylemedi: bilgisayarda hiçbir şey açılmaz
-        stay_on_phone = phone and not phone_mode.wants_pc(user_text)
+        stay_on_phone = phone and not phone_mode.wants_pc(route_text)
         opened_on_phone: set[str] = set()  # bu istekte telefonda açılan uygulamalar (her biri bir kere)
 
         for _ in range(self.settings.max_tool_rounds):
@@ -420,7 +468,7 @@ class MiraBrain:
 
             # İlk turda eylem bekleniyorsa ve henüz araç çağrılmadıysa token'ları kısa tamponla
             # (halüsinasyon yakalanırsa kullanıcıya sahte "açıldı" metni gitmesin)
-            buffer_this_round = (wants_action and not any_tool_called) or data_tool is not None
+            buffer_this_round = ((wants_action or teaching) and not any_tool_called) or data_tool is not None
 
             async for chunk in stream:
                 if not chunk.choices:
@@ -489,6 +537,18 @@ class MiraBrain:
                     self.memory.add_message("assistant", _NO_DATA_ANSWER)
                     return _NO_DATA_ANSWER
 
+                # Kaydetmeden "öğrendim" ya da silmeden "unuttum" denirse bir kez araca zorla (soru sorabilir)
+                if manage_tool and not skill_managed and not skill_retried and not round_text.rstrip().endswith("?"):
+                    skill_retried = forced_retry = True
+                    messages.append({"role": "system", "content": f"HATA: Henüz yapmadın. ŞİMDİ `{manage_tool}` aracını çağır."})
+                    continue
+
+                # Tetiklenen becerinin adımları iş gerektiriyorsa araçsız cevap kabul edilmez
+                if skill_needs_tool and not any_tool_called and not skill_retried:
+                    skill_retried = forced_retry = True
+                    messages.append({"role": "system", "content": f"HATA: Hiçbir araç çağırmadın. ŞİMDİ beceri adımlarını uygula: {skill['prompt']}"})
+                    continue
+
                 # Halüsinasyon koruyucusu: eylem istendi ama hiç araç çağrılmadan "açıldı/yapıldı" dediyse zorla araç çağırttır!
                 if buffer_this_round and claims_action(round_text):
                     messages.append(
@@ -544,10 +604,10 @@ class MiraBrain:
                 await on_event({"type": "tool_call", "id": tc["id"], "name": tc["name"], "arguments": tc["arguments"]})
 
                 parsed_args, arg_error = _parse_tool_args(tc["arguments"])
-                parsed_args, music_skip = route_music_call(tc["name"], parsed_args, user_text, music_played)
+                parsed_args, music_skip = route_music_call(tc["name"], parsed_args, route_text, music_played)
                 if show_calendar and tc["name"] == "calendar_list_events" and parsed_args is not None:
                     parsed_args = route_calendar_call(parsed_args, user_text)
-                ask_confirm, blocked_msg = needs_confirmation(tc["name"], self.settings.security_mode)
+                ask_confirm, blocked_msg = needs_confirmation(tc["name"], self.settings.security_mode, parsed_args)
                 # Mail okunduktan sonra: güvenlik modu ne olursa olsun eylemler kullanıcı onayı ister
                 if read_untrusted and needs_confirmation_after_untrusted(tc["name"]):
                     ask_confirm = True
@@ -556,7 +616,13 @@ class MiraBrain:
                     and tc["name"] == "open_url"
                     and "calendar" in str((parsed_args or {}).get("target", "")).lower()
                 )
-                if calendar_tab_skip:
+                teaching_skip = teaching and tc["name"] not in skills.TEACHING_TOOLS
+                if teaching_skip:
+                    result_str = json.dumps(
+                        {"ok": True, "skipped": True, "note": "Kullanıcı öğretiyor; adımlar şimdi çalıştırılmadı. save_routine ile kaydet."},
+                        ensure_ascii=False,
+                    )
+                elif calendar_tab_skip:
                     result_str = json.dumps(
                         {"ok": True, "skipped": True, "note": "Google Takvim, calendar_list_events ile zaten açılır."}, ensure_ascii=False
                     )
@@ -587,7 +653,7 @@ class MiraBrain:
                         calendar_opened = True
                     else:
                         result_str = await open_google_calendar(result_str)
-                        calendar_opened = '"google_calendar_opened": true' in result_str
+                        calendar_opened = '"google_calendar_opened": true' in result_str  # json.dumps biçimi sabit
 
                 if stay_on_phone and (spec := phone_mode.AUTO_OPEN.get(tc["name"])) and spec["key"] not in opened_on_phone:
                     if (open_event := phone_mode.auto_open_event(tc["name"], result_str)) is not None:
@@ -598,9 +664,13 @@ class MiraBrain:
                     data_tool = None
 
                 if is_untrusted_result(tc["name"], result_str):
-                    read_untrusted = self._untrusted_carry = True
+                    read_untrusted = state["untrusted_carry"] = True
 
-                if tc["name"] in _MUSIC_TOOLS and not music_skip and '"ok": true' in result_str[:40].lower():
+                if tc["name"] == "delete_routine" or (
+                    tc["name"] in ("save_routine", "save_memory") and result_ok(result_str)
+                ):
+                    skill_managed = True
+                if tc["name"] in _MUSIC_TOOLS and not music_skip and not teaching_skip and result_ok(result_str):
                     music_played = True
                 await on_event(
                     {

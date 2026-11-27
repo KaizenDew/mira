@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import psutil
+
+from mira.tools import _winproc
 
 # Windows Sanal Tuş Kodları
 VK_MEDIA_NEXT_TRACK = 0xB0
@@ -166,6 +167,36 @@ def focus_window(title_query: str) -> dict[str, Any]:
     return manage_window(title_query, "focus")
 
 
+_MODIFIERS = {"ctrl", "alt", "shift", "win"}
+# Onaysız gönderilebilen kısayollar: gezinme ve oynatıcı tuşları. Geri kalan her kombinasyon
+# (ör. win+l kilitler, win+r çalıştır penceresi açar, ctrl+w sekme kapatır, enter bir
+# iletişim kutusunu onaylar) onay ister; kapatma/kilitleme araçlarının onayı böyle aşılamaz.
+_SAFE_COMBOS = {
+    frozenset({"alt", "tab"}),
+    frozenset({"alt", "shift", "tab"}),
+    frozenset({"win", "d"}),
+    frozenset({"ctrl", "t"}),
+    frozenset({"ctrl", "tab"}),
+    frozenset({"ctrl", "shift", "tab"}),
+    frozenset({"shift", "n"}),  # YouTube: sonraki video
+    frozenset({"shift", "p"}),  # YouTube: önceki video
+    frozenset({"shift", "left"}),
+    frozenset({"shift", "right"}),
+}
+_RISKY_SINGLE_KEYS = {"enter"}
+
+
+def hotkey_is_risky(keys: str) -> bool:
+    """Kısayol bir şeyi kapatabilir, kilitleyebilir, onaylayabilir ya da komut penceresi açabilir mi?"""
+    parts = [p.strip().lower() for p in str(keys or "").split("+") if p.strip()]
+    if not parts:
+        return False  # boş istek zaten hata döner
+    combo = frozenset(parts)
+    if len(parts) == 1:
+        return parts[0] in _RISKY_SINGLE_KEYS or parts[0] in _MODIFIERS
+    return combo not in _SAFE_COMBOS
+
+
 def send_hotkey(keys: str) -> dict[str, Any]:
     """Klavye kısayolu gönderir (ör: 'space', 'alt+tab', 'win+d', 'ctrl+t', 'f')."""
     if platform.system() != "Windows":
@@ -189,14 +220,7 @@ def send_hotkey(keys: str) -> dict[str, Any]:
 
 
 def _is_process_running(name: str) -> bool:
-    target = name.lower()
-    for p in psutil.process_iter(["name"]):
-        try:
-            if (p.info["name"] or "").lower().startswith(target):
-                return True
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    return False
+    return _winproc.is_running(name)
 
 
 async def resolve_youtube_url(query: str) -> str:

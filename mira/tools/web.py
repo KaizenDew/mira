@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import socket
 import urllib.parse
 import webbrowser
 from typing import Any
@@ -38,12 +40,53 @@ async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:
         return {"ok": False, "error": f"Web araması başarısız: {exc}"}
 
 
+class BlockedAddress(Exception):
+    pass
+
+
+def _is_public_ip(ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return addr.is_global and not addr.is_multicast
+
+
+async def ensure_public_host(host: str | None) -> None:
+    """Sayfa okuyucu bu bilgisayara (Mira'nın kendi API'si dahil) ya da ev ağındaki cihazlara gidemez.
+
+    Aksi halde bir web sayfasındaki talimat modele `http://127.0.0.1:8765/api/memory` adresini
+    okutup sonucu başka bir adrese taşıtabilirdi.
+    """
+    if not host:
+        raise BlockedAddress("Adreste sunucu adı yok.")
+    name = host.strip("[]").rstrip(".").lower()
+    if name == "localhost" or name.endswith((".localhost", ".local", ".lan", ".home", ".internal")):
+        raise BlockedAddress(f"Yerel ağ adresi okunamaz: {host}")
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, name, None)
+    except socket.gaierror as exc:
+        raise BlockedAddress(f"Sunucu bulunamadı: {host}") from exc
+    for info in infos:
+        if not _is_public_ip(str(info[4][0])):
+            raise BlockedAddress(f"Bu bilgisayarın ya da yerel ağın adresi okunamaz: {host}")
+
+
+async def _guard_request(request: httpx.Request) -> None:
+    # Yönlendirmelerin her adımı da denetlenir (dış site -> 127.0.0.1)
+    await ensure_public_host(request.url.host)
+
+
 async def fetch_webpage(url: str) -> dict[str, Any]:
     u = url.strip()
     if not (u.startswith("http://") or u.startswith("https://")):
         return {"ok": False, "error": "Geçerli bir http/https URL'si verin."}
     try:
-        async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=12.0, follow_redirects=True, max_redirects=5, event_hooks={"request": [_guard_request]}
+        ) as client:
             resp = await client.get(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Mira/1.0"})
             resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
@@ -52,6 +95,8 @@ async def fetch_webpage(url: str) -> dict[str, Any]:
         title = (soup.title.string or "").strip() if soup.title else ""
         text = " ".join(soup.get_text(" ", strip=True).split())
         return {"ok": True, "url": u, "title": title, "content": text[:5000]}
+    except BlockedAddress as exc:
+        return {"ok": False, "blocked": True, "error": str(exc)}
     except Exception as exc:
         return {"ok": False, "error": f"Sayfa okunamadı: {exc}"}
 

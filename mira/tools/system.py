@@ -14,7 +14,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import psutil
-from mira.tools import _proc
+from mira.tools import _proc, _winproc
 
 if TYPE_CHECKING:
     from mira.memory import MemoryStore
@@ -75,8 +75,7 @@ TR_WEEKDAYS = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumarte
 
 
 # ---- Pahalı ölçümler için önbellek ----
-# HUD her 4 sn'de bir durum ister (her açık sekme ayrı ayrı). Süreç taraması Windows'ta
-# ~3 sn sürdüğü için önbelleksiz hali sunucuyu sürekli meşgul ediyordu.
+# HUD her 4 sn'de bir durum ister (her açık sekme ayrı ayrı); aynı ölçüm tekrarlanmasın.
 _cache: dict[str, tuple[float, Any]] = {}
 _cache_locks: dict[str, threading.Lock] = {}
 _cache_guard = threading.Lock()
@@ -97,14 +96,9 @@ def _cached(key: str, ttl: float, fn: Any) -> Any:
 
 
 def _top_processes(limit: int = 5) -> list[dict[str, Any]]:
-    procs: list[dict[str, Any]] = []
-    for p in psutil.process_iter(["name", "memory_percent"]):
-        try:
-            info = p.info
-            if info["name"] and (info["memory_percent"] or 0) > 0.5:
-                procs.append({"name": info["name"], "ram_pct": round(info["memory_percent"], 1)})
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
+    total = psutil.virtual_memory().total
+    procs = [{"name": p.name, "ram_pct": round(p.rss / total * 100, 1)} for p in _winproc.list_processes()]
+    procs = [p for p in procs if p["ram_pct"] > 0.5]
     procs.sort(key=lambda x: x["ram_pct"], reverse=True)
     return procs[:limit]
 
@@ -113,7 +107,7 @@ psutil.cpu_percent(interval=None)  # ilk ölçümü hazırla; sonraki çağrıla
 
 
 def _get_wifi_ssid() -> str | None:
-    return _cached("wifi_ssid", 30.0, _read_wifi_ssid)
+    return _cached("wifi_ssid", 300.0, _read_wifi_ssid)  # netsh pahalı, ağ adı nadiren değişir
 
 
 def _read_wifi_ssid() -> str | None:
@@ -336,11 +330,11 @@ def close_app(app_name: str) -> dict[str, Any]:
         return {"ok": False, "error": "Kapatılacak uygulama adı boş."}
 
     closed = 0
-    for p in psutil.process_iter(["name"]):
+    for proc in _winproc.list_processes():
         try:
-            pname = (p.info["name"] or "").lower().removesuffix(".exe")
+            pname = proc.name.lower().removesuffix(".exe")
             if pname == target or target in pname:
-                p.terminate()
+                psutil.Process(proc.pid).terminate()
                 closed += 1
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue

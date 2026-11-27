@@ -6,9 +6,11 @@
 - **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira **cümle cümle canlı Türkçe sesle** (`edge-tts`, Emel/Ahmet seçilebilir) cevap versin. `Esc` veya **Sustur** butonuyla anında susturabilirsin.
 - **Sistem & Uygulama Kontrolü:** Uygulama açma, ses seviyesi, ekran parlaklığı, canlı CPU/RAM/pil durumu.
 - **Dosya, PDF & Pano Araçları:** Bilgisayarda dosya arama, metin/kod/PDF okuma ve özetleme, Windows panosunu (`Ctrl+C`) okuyup özetleme veya panoya kopyalama.
-- **Dengeli Güvenlik:** Güvenli işlemler otomatik çalışır; riskli işlemler (PowerShell komutu, dosya yazma, uygulama kapatma, uyku/kilit, not silme) HUD ekranında **İzin Ver / Reddet** onayı ister.
+- **Dengeli Güvenlik:** Güvenli işlemler otomatik çalışır; riskli işlemler (PowerShell komutu, dosya yazma, uygulama kapatma, uyku/kilit, not ve beceri silme, pencere kapatan ya da kilitleyen klavye kısayolları) HUD ekranında **İzin Ver / Reddet** onayı ister.
 - **Ekranı Görme:** *"Ekranıma bak, bu hata ne?"* dediğinde ekran görüntüsü alıp görsel modelle yorumlar.
-- **Hafıza & Özel Rutinler:** SQLite tabanlı notlar, zamanlı hatırlatıcılar, kalıcı hafıza ve tek tıkla çalışan özel rutinler (*Günaydın*, *Çalışma Modu*, *Sistem Kontrolü* ve kendi ekleyeceklerin).
+- **Hafıza:** SQLite tabanlı notlar, zamanlı hatırlatıcılar ve kalıcı hafıza.
+- **Beceriler:** Sohbette *"Film zamanı dediğimde sesi %60 yap"* diyerek öğretirsin; sözü söylediğinde adımlar uygulanır. Sol panelden tek tıkla da çalışır (*Günaydın*, *Çalışma Modu*, *Sistem Kontrolü* ve öğrettiklerin).
+- **Alkışla Uyandırma:** Ayarlar'dan açınca iki kez alkışlamak "Hey Mira" yerine geçer; ses yalnızca tarayıcıda ölçülür (HUD sekmesi açık kalmalı).
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
 - **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 

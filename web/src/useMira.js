@@ -1,41 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { startClapListener } from "./clap.js";
+import { createDictation } from "./dictation.js";
+import { hudText } from "./hud.js";
+import { wakeCommand } from "./wake.js";
 
 // Mira sunucusuyla tüm iletişim: WebSocket sohbeti, ses kuyruğu, mikrofon, telemetri, hafıza.
 // Arayüz bileşenleri yalnızca bu kancanın döndürdüğü durum ve eylemleri kullanır.
 
 let seq = 1;
 const uid = () => `m${Date.now().toString(36)}${seq++}`;
-const HISTORY = 60; // telemetri grafiği için örnek sayısı (4 sn x 60 = 4 dk)
-
-// Masaüstü HUD'u için kısa, düz metin: markdown işaretleri atılır, sondan kırpılır.
-function hudTail(text, max = 160) {
-  const clean = (text || "")
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[*_`#>~]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (clean.length <= max) return clean;
-  const cut = clean.slice(-max);
-  const space = cut.indexOf(" ");
-  return "…" + (space > 0 && space < 30 ? cut.slice(space + 1) : cut);
-}
-
-function hudText(phase, heard, messages) {
-  if (phase === "listening") return heard;
-  if (phase === "speaking" || phase === "writing") {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m.role === "assistant" || (m.role === "note" && m.tone === "reminder")) return hudTail(m.text);
-    }
-  }
-  return "";
-}
+const HISTORY = 60; // telemetri grafiği için örnek sayısı (5 sn x 60 = 5 dk)
 
 const FALLBACK_VOICES = [
   { id: "tr-TR-EmelNeural", label: "Emel — Türkçe kadın" },
   { id: "tr-TR-AhmetNeural", label: "Ahmet — Türkçe erkek" },
 ];
+
+const readSetting = (key, fallback) => {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+};
+const writeSetting = (key, value) => {
+  try { localStorage.setItem(key, value); } catch { /* gizli mod */ }
+};
 
 export function useMira() {
   const [config, setConfig] = useState({
@@ -59,6 +45,10 @@ export function useMira() {
   const [wakeMode, setWakeMode] = useState(false);
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState(""); // dinlerken anlık duyulan metin (HUD için)
+  const [clapMode, setClapMode] = useState(() => readSetting("mira.clap", "0") === "1");
+  const [clapSensitivity, setClapSensitivity] = useState(() => readSetting("mira.clapSensitivity", "medium"));
+  const [clapHeard, setClapHeard] = useState(0); // son duyulan alkışın zamanı (ayarlarda geri bildirim)
+  const [clapError, setClapError] = useState("");
 
   const wsRef = useRef(null);
   const activeIdRef = useRef(null);
@@ -68,8 +58,8 @@ export function useMira() {
   const analyserRef = useRef(null);
   const recRef = useRef(null);
   const wakeRef = useRef(false);
-  const activeRef = useRef(false); // "Hey Mira" modunda kullanıcı şu an doğrudan konuşuyor
-  const hushRef = useRef(null);
+  const dictationRef = useRef(null); // kullanıcı şu an doğrudan konuşuyor mu, ne dedi
+  const listenNowRef = useRef(null);
   const speakRef = useRef(true);
   const nameRef = useRef("Mira");
   const busyRef = useRef(false);
@@ -353,8 +343,14 @@ export function useMira() {
       await refreshMemory(true);
       await refreshStatus();
     })();
-    const t = setInterval(refreshStatus, 4000);
-    return () => clearInterval(t);
+    // Sekme görünmüyorken ölçüm istenmez; görünür olunca hemen tazelenir
+    const t = setInterval(() => { if (!document.hidden) refreshStatus(); }, 5000);
+    const onVisible = () => { if (!document.hidden) refreshStatus(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refreshMemory, refreshStatus]);
 
   const chooseVoice = useCallback((id) => {
@@ -393,11 +389,11 @@ export function useMira() {
     return res;
   }, [chooseVoice]);
 
-  const addRoutine = useCallback(async (name, prompt) => {
+  const addRoutine = useCallback(async (name, prompt, triggers) => {
     await fetch("/api/routines", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, prompt }),
+      body: JSON.stringify({ name, prompt, triggers }),
     }).catch(() => {});
     refreshMemory(false);
   }, [refreshMemory]);
@@ -420,107 +416,125 @@ export function useMira() {
     const rec = new Rec();
     rec.lang = "tr-TR";
     rec.interimResults = true;
+    rec.continuous = true; // kısa bir duraksamada oturum kapanmasın
     recRef.current = rec;
+    let disposed = false;
+
     // "Hey Mira" bekleme arka planda sessizce sürer; arayüz yalnızca kullanıcı konuşurken
-    // (mikrofon düğmesi ya da çağrı kelimesinden sonra) "dinliyor" gösterir.
-    const showListening = () => {
-      setListening(true);
-      setPhase((p) => (p === "idle" ? "listening" : p));
-    };
+    // (mikrofon düğmesi, iki alkış ya da çağrı kelimesinden sonra) "dinliyor" gösterir.
     const hideListening = () => {
-      activeRef.current = false;
       setListening(false);
       setHeard("");
       setPhase((p) => (p === "listening" ? "idle" : p));
     };
-    rec.onstart = () => {
-      if (wakeRef.current && !activeRef.current) return;
-      setHeard("");
-      showListening();
-    };
+    const dictation = createDictation({
+      onHeard: setHeard,
+      onDone: (said) => {
+        hideListening();
+        if (said) sendRef.current(said);
+        // Gönderilen sözlerin geç gelen parçaları atılsın; arka plan modu onend ile yeniden başlar
+        try { rec.abort(); } catch { /* yoksay */ }
+      },
+    });
+    dictationRef.current = dictation;
+
     rec.onresult = (event) => {
-      const result = event.results[event.results.length - 1];
-      const said = result[0].transcript.trim();
-      const background = wakeRef.current && !activeRef.current;
-      if (!background) setHeard(said);
-      if (!said || !result.isFinal) return;
-      setHeard("");
-      if (background) {
-        const wake = nameRef.current.toLowerCase();
-        const low = said.toLowerCase();
-        if (low.includes(`hey ${wake}`) || low.startsWith(wake)) {
-          const rest = said.replace(new RegExp(`(hey\s+)?${wake}[,\s]*`, "i"), "").trim();
-          if (rest) {
-            sendRef.current(rest);
-          } else {
-            // Sadece "Hey Mira" dendi: bir sonraki cümleyi doğrudan dinle
-            activeRef.current = true;
-            hushRef.current?.();
-            showListening();
-          }
-        }
+      if (dictation.active) {
+        dictation.result(event);
         return;
       }
-      sendRef.current(said);
-      if (wakeRef.current) hideListening();
+      if (!wakeRef.current) return;
+      const result = event.results[event.results.length - 1];
+      const said = result[0].transcript.trim();
+      if (!said || !result.isFinal) return;
+      const rest = wakeCommand(said, nameRef.current);
+      if (rest !== null) listenNowRef.current?.(rest);
     };
+    // Tarayıcı oturumu sessizlikte kendisi kapatır: konuşma ya da bekleme sürüyorsa yeniden açılır
     rec.onend = () => {
-      if (wakeRef.current) {
-        hideListening();
-        setTimeout(() => { try { rec.start(); } catch { /* zaten açık */ } }, 300);
-      } else {
-        setListening(false);
-        setPhase((p) => (p === "listening" ? "idle" : p));
-      }
+      dictation.ended();
+      setTimeout(() => {
+        if (disposed || !(dictation.active || wakeRef.current)) return;
+        try { rec.start(); } catch { /* zaten açık */ }
+      }, 250);
     };
     rec.onerror = (e) => {
+      if (e?.error === "no-speech" || e?.error === "aborted") return;
       if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
         wakeRef.current = false;
         setWakeMode(false);
       }
-      hideListening();
+      if (dictation.active) {
+        dictation.cancel();
+        hideListening();
+      }
     };
-    return () => { try { rec.stop(); } catch { /* yoksay */ } };
+    return () => {
+      disposed = true;
+      dictation.cancel();
+      try { rec.abort(); } catch { /* yoksay */ }
+    };
   }, [speechSupported]);
 
-  const toggleMic = useCallback(() => {
+  // Doğrudan dinlemeye geç. seed: çağrı kelimesiyle birlikte söylenmiş kısım
+  const listenNow = useCallback((seed = "") => {
     const rec = recRef.current;
     if (!rec) return;
-    if (wakeRef.current) {
-      // "Hey Mira" arka planda açıkken düğme: hemen konuş ya da konuşmayı iptal et (bekleme sürer)
-      if (activeRef.current) {
-        activeRef.current = false;
-        setListening(false);
-        setHeard("");
-        setPhase((p) => (p === "listening" ? "idle" : p));
-      } else {
-        hush();
-        activeRef.current = true;
-        setHeard("");
-        setListening(true);
-        setPhase((p) => (p === "idle" ? "listening" : p));
-        try { rec.start(); } catch { /* arka plan dinlemesi zaten açık */ }
-      }
-      return;
-    }
-    if (listening) {
-      rec.stop();
-    } else {
-      hush();
-      rec.continuous = false;
-      try { rec.start(); } catch { /* yoksay */ }
-    }
-  }, [listening, hush]);
+    hush();
+    setListening(true);
+    setPhase((p) => (p === "idle" || p === "speaking" ? "listening" : p));
+    dictationRef.current.start(seed);
+    try { rec.start(); } catch { /* arka plan dinlemesi zaten açık */ }
+  }, [hush]);
 
-  useEffect(() => { hushRef.current = hush; }, [hush]);
+  const toggleMic = useCallback(() => {
+    if (dictationRef.current?.active) dictationRef.current.finish();
+    else listenNow();
+  }, [listenNow]);
+
+  useEffect(() => { listenNowRef.current = listenNow; }, [listenNow]);
+
+  // ---------- İki alkışla uyandırma ----------
+  useEffect(() => {
+    if (!clapMode || !speechSupported) return undefined;
+    setClapError("");
+    return startClapListener({
+      sensitivity: clapSensitivity,
+      onClap: () => setClapHeard(Date.now()),
+      onDouble: (beep) => {
+        setClapHeard(Date.now());
+        // Mira konuşurken kendi sesi tetiklemesin; zaten dinliyorsa yeniden başlatma
+        if (playingRef.current || dictationRef.current?.active) return;
+        beep();
+        listenNowRef.current?.();
+      },
+      onError: (message) => {
+        setClapError(message);
+        setClapMode(false);
+      },
+    });
+  }, [clapMode, clapSensitivity, speechSupported]);
+
+  const toggleClap = useCallback((on) => {
+    setClapError("");
+    setClapMode(on);
+    writeSetting("mira.clap", on ? "1" : "0");
+  }, []);
+
+  const chooseClapSensitivity = useCallback((value) => {
+    setClapSensitivity(value);
+    writeSetting("mira.clapSensitivity", value);
+  }, []);
 
   const toggleWake = useCallback((on) => {
     setWakeMode(on);
     wakeRef.current = on;
     const rec = recRef.current;
     if (!rec) return;
-    rec.continuous = on;
-    try { if (on) rec.start(); else rec.stop(); } catch { /* yoksay */ }
+    try {
+      if (on) rec.start();
+      else if (!dictationRef.current?.active) rec.abort();
+    } catch { /* yoksay */ }
   }, []);
 
   // ---------- Masaüstü mini HUD'a durum bildir ----------
@@ -566,6 +580,7 @@ export function useMira() {
     config, connected, phase, busy, messages, status, series, memory,
     voice, speak, thinking, wakeMode, listening, heard, speechSupported, analyserRef,
     send, cancel, approve, clear, hush, toggleMic, toggleWake,
+    clapMode, clapSensitivity, clapHeard, clapError, toggleClap, chooseClapSensitivity,
     setSpeak, setThinking, chooseVoice, testVoice, saveVoiceKeys,
     addRoutine, deleteRoutine, media, refreshMemory,
   };

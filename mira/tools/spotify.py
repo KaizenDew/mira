@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import psutil
 
 from mira.config import Settings
+from mira.tools import _winproc
 
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
 SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -118,13 +118,7 @@ def _click_screen_point(x: int, y: int) -> None:
 
 
 def _is_spotify_running() -> bool:
-    for p in psutil.process_iter(["name"]):
-        try:
-            if (p.info["name"] or "").lower().startswith("spotify"):
-                return True
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    return False
+    return _winproc.is_running("spotify")
 
 
 def _find_spotify_desktop_exe() -> str | None:

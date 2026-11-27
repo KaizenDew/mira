@@ -31,6 +31,17 @@ $env:ANDROID_HOME = $sdk
 # ("Unable to establish loopback connection"). Var olmayan bir klasor verilince TCP'ye duser.
 $env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=C:\mira-yok-boyle-klasor"
 
-& $gradle -p $PSScriptRoot --no-daemon --console=plain testReleaseUnitTest assembleRelease
-if ($LASTEXITCODE -ne 0) { throw "Derleme basarisiz." }
+# Derleme bilgisayari kasmasin: dusuk oncelik (alt surecler devralir) ve cekirdeklerin yarisi
+$self = Get-Process -Id $PID
+$priority = $self.PriorityClass
+$self.PriorityClass = "BelowNormal"
+$workers = [Math]::Max(2, [int]([Environment]::ProcessorCount / 2))
+try {
+    # Java'nin bilgi satirlari stderr'e gider; cikti yonlendirilince derleme hatasi sanilmasin
+    $ErrorActionPreference = "Continue"
+    & $gradle -p $PSScriptRoot --no-daemon --console=plain --max-workers=$workers testReleaseUnitTest assembleRelease
+    if ($LASTEXITCODE -ne 0) { throw "Derleme basarisiz." }
+} finally {
+    $self.PriorityClass = $priority
+}
 Write-Host "APK: $(Join-Path $PSScriptRoot 'app\build\outputs\apk\release\app-release.apk')"

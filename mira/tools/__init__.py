@@ -47,9 +47,17 @@ _REDACT_ARGS = {"content", "text", "command"}
 _LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
-def needs_confirmation(tool_name: str, security_mode: str) -> tuple[bool, str]:
-    """(onay_gerekli_mi, tamamen_engelli_mi_mesaji) döner."""
+def tool_risk(tool_name: str, args: Args | None = None) -> str:
+    """Aracın risk seviyesi; bazı araçlarda argümana göre yükselir (ör. kilitleyen kısayol)."""
     risk = TOOL_RISK.get(tool_name, "confirm")
+    if tool_name == "send_hotkey" and media.hotkey_is_risky(str((args or {}).get("keys", ""))):
+        return "confirm"
+    return risk
+
+
+def needs_confirmation(tool_name: str, security_mode: str, args: Args | None = None) -> tuple[bool, str]:
+    """(onay_gerekli_mi, tamamen_engelli_mi_mesaji) döner."""
+    risk = tool_risk(tool_name, args)
     if risk == "safe":
         return False, ""
     if security_mode == "safe_only":
@@ -108,8 +116,12 @@ TOOL_HANDLERS: dict[str, Handler] = {
     "list_reminders": lambda a, m, s: {"ok": True, "reminders": m.list_reminders(include_done=False)},
     "save_memory": lambda a, m, s: {"ok": True, "saved": m.save_fact(a.get("key", ""), a.get("value", ""))},
     "morning_briefing": lambda a, m, s: personal.morning_briefing(m, s, a.get("city")),
-    "save_routine": lambda a, m, s: {"ok": True, "routine": m.save_routine(a.get("name", ""), a.get("prompt", ""))},
+    "save_routine": lambda a, m, s: {
+        "ok": True,
+        "routine": m.save_routine(a.get("name", ""), a.get("prompt", ""), a.get("triggers")),
+    },
     "list_routines": lambda a, m, s: {"ok": True, "routines": m.list_routines()},
+    "delete_routine": lambda a, m, s: _delete_routine(a, m),
     # Google Takvim & Görevler
     "calendar_list_events": lambda a, m, s: google.calendar_list_events(
         a.get("start_date", ""), a.get("days", 1), a.get("query", ""), settings=s
@@ -211,6 +223,13 @@ def _delete_note(args: Args, memory: MemoryStore) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {"ok": False, "error": "note_id bir sayı olmalı."}
     return {"ok": memory.delete_note(note_id), "note_id": note_id}
+
+
+def _delete_routine(args: Args, memory: MemoryStore) -> dict[str, Any]:
+    name = str(args.get("name", ""))
+    if memory.delete_routine(name):
+        return {"ok": True, "deleted": name}
+    return {"ok": False, "error": f"'{name}' adlı bir beceri yok.", "skills": [r["name"] for r in memory.list_routines()]}
 
 
 def _parse_args(raw_args: str | dict[str, Any] | None) -> Args:

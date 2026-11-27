@@ -26,7 +26,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from mira.config import PROJECT_ROOT, load_settings
 
-POLL_SECONDS = 0.07
+POLL_SECONDS = 0.07  # Mira dinlerken/konuşurken
+IDLE_POLL_SECONDS = 0.4  # boştayken: saniyede 14 istek işlemciyi boşuna yoruyordu
 FRAME_MS = 30
 LINGER_SECONDS = 1.4
 POS_FILE = PROJECT_ROOT / "data" / "hud_position.json"
@@ -226,7 +227,8 @@ class StatePoller(threading.Thread):
             except Exception:
                 self.online = False
                 time.sleep(1.0)
-            time.sleep(POLL_SECONDS)
+            busy = self.online and self.state.get("phase", "idle") != "idle"
+            time.sleep(POLL_SECONDS if busy else IDLE_POLL_SECONDS)
 
 
 # ================================================================ çizim

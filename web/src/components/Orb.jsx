@@ -3,6 +3,10 @@ import React, { useEffect, useRef } from "react";
 // Mira'nın "varlığı": sese ve duruma göre nefes alan, kenarı dalgalanan organik bir küre.
 // Renk ve hareket CSS değişkenlerinden okunur, böylece tema değişince küre de uyum sağlar.
 const PHASE_ENERGY = { idle: 0.15, listening: 0.55, thinking: 0.4, writing: 0.32, working: 0.5, speaking: 0.8 };
+// Saniyedeki kare sayısı: boşta yavaş nefes alır, işlemciyi yormaz
+const IDLE_FPS = 15;
+const ACTIVE_FPS = 30;
+const COLOR_REFRESH_MS = 500; // stil okumak pahalı: her karede değil, arada bir
 
 export default function Orb({ phase, analyserRef, size = 220 }) {
   const canvasRef = useRef(null);
@@ -23,11 +27,27 @@ export default function Orb({ phase, analyserRef, size = 220 }) {
     let level = 0;
     const freq = new Uint8Array(128);
 
-    const color = (name) => getComputedStyle(canvas).getPropertyValue(name).trim() || "#e0a26b";
+    let colors = new Map();
+    let colorsAt = 0;
+    let drawnAt = 0;
+    const color = (name) => {
+      if (!colors.has(name)) colors.set(name, getComputedStyle(canvas).getPropertyValue(name).trim() || "#e0a26b");
+      return colors.get(name);
+    };
 
-    const draw = () => {
+    const draw = (now) => {
+      raf = requestAnimationFrame(draw);
       const p = phaseRef.current;
-      t += reduce ? 0.004 : 0.016;
+      const interval = 1000 / (p === "idle" ? IDLE_FPS : ACTIVE_FPS);
+      if (now - drawnAt < interval - 2) return;
+      // Hareket hızı kare sayısından bağımsız kalsın (eskiden 60 karede çiziliyordu)
+      const step = drawnAt ? Math.min((now - drawnAt) / (1000 / 60), 6) : 1;
+      drawnAt = now;
+      if (now - colorsAt > COLOR_REFRESH_MS) {
+        colors = new Map();
+        colorsAt = now;
+      }
+      t += (reduce ? 0.004 : 0.016) * step;
 
       let audio = 0;
       const an = analyserRef?.current;
@@ -38,7 +58,7 @@ export default function Orb({ phase, analyserRef, size = 220 }) {
         audio = sum / (46 * 255);
       }
       const target = Math.max(PHASE_ENERGY[p] ?? 0.15, audio * 1.6);
-      level += (target - level) * 0.08;
+      level += (target - level) * (1 - Math.pow(0.92, step));
 
       const c = size / 2;
       const base = size * 0.3;
@@ -78,7 +98,6 @@ export default function Orb({ phase, analyserRef, size = 220 }) {
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

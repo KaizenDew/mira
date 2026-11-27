@@ -14,6 +14,34 @@ function Toggle({ checked, onChange, label, hint }) {
   );
 }
 
+function ClapSection({ mira }) {
+  const [justHeard, setJustHeard] = useState(false);
+
+  useEffect(() => {
+    if (!mira.clapHeard || Date.now() - mira.clapHeard > 1500) return undefined;
+    setJustHeard(true);
+    const t = setTimeout(() => setJustHeard(false), 1500);
+    return () => clearTimeout(t);
+  }, [mira.clapHeard]);
+
+  return (
+    <>
+      <Toggle label="Alkışla uyandır" hint="İki kez alkışlayınca bip sesiyle dinlemeye başlar" checked={mira.clapMode} onChange={mira.toggleClap} />
+      {mira.clapMode && (
+        <div className="voice-row">
+          <select value={mira.clapSensitivity} onChange={(e) => mira.chooseClapSensitivity(e.target.value)} aria-label="Alkış hassasiyeti">
+            <option value="low">Hassasiyet: düşük (gürültülü ortam)</option>
+            <option value="medium">Hassasiyet: orta</option>
+            <option value="high">Hassasiyet: yüksek (uzaktan alkış)</option>
+          </select>
+          <span className="muted" aria-live="polite">{justHeard ? "Alkış duyuldu" : "Dene: alkışla"}</span>
+        </div>
+      )}
+      {mira.clapError && <p className="muted" role="alert">{mira.clapError}</p>}
+    </>
+  );
+}
+
 const REDIRECT_URI = "http://127.0.0.1:8765/api/spotify/callback";
 
 function SpotifySection() {
@@ -151,6 +179,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
           </div>
           <Toggle label="Sesli yanıt" hint="Cevapları cümle cümle okur" checked={mira.speak} onChange={mira.setSpeak} />
           <Toggle label={`"Hey ${config.assistant_name}" modu`} hint="Mikrofon sürekli açık kalır, adını duyunca dinler" checked={mira.wakeMode} onChange={mira.toggleWake} />
+          {mira.speechSupported && <ClapSection mira={mira} />}
           <Toggle label="Derin düşünme" hint="Daha yavaş ama daha dikkatli cevaplar" checked={mira.thinking} onChange={mira.setThinking} />
         </section>
 

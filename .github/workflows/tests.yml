@@ -1,0 +1,44 @@
+# Her push ve pull request'te Python ve web testlerini Windows'ta çalıştırır.
+# Mira Windows'a özel araçlar (pycaw, Win32 pencere API'leri) kullandığı için Windows makinesi seçildi.
+name: Testler
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Bağımlılıkları kur
+        run: python -m pip install -r requirements.txt
+      - name: Testleri çalıştır
+        run: python -m pytest -q
+
+  web:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Birim testleri
+        run: npm test
+      - name: Derleme
+        run: npm run build

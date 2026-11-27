@@ -65,7 +65,17 @@ Mira'ya yazarak ya da sesle (mikrofon / "Hey Mira") doğal Türkçe konuşabilir
 | "Not al: yarın toplantı saat 3'te", "Notlarımı göster" | Notlar | ✔ |
 | "Benim adım Taha, bunu unutma" | Kalıcı hafıza (sonraki sohbetlerde hatırlar) | ✔ |
 | "Günaydın, bugünkü özetimi ver" | Saat, hava, hatırlatmalar, notlar | ✔ |
-| "Akşam modu diye rutin kaydet: …" | Tek tıkla çalışan rutin (sol panel / Ctrl+K) | ✔ |
+
+## Beceriler (Mira'ya yeni şeyler öğretmek)
+| Örnek | Ne yapar | Test |
+|---|---|---|
+| "Film zamanı dediğimde sesi %60 yap, parlaklığı %30'a indir" | Beceriyi kaydeder; o an adımları çalıştırmaz | ✔ |
+| "Film zamanı" | Öğrettiğin adımları uygular | ✔ |
+| "Bidahakine bir şarkı aç dediğimde Spotify'dan lofi çal" | Sık söylediğin bir söze kendi anlamını verir | ✔ |
+| "Neler öğrendin?" | Becerileri listeler | ✔ |
+| "Film zamanı becerisini unut" | Beceriyi siler | ✔ |
+
+Aynı sözü yeniden öğretirsen güncellenir. Beceriler sol paneldeki **Beceriler** listesinde görünür (tıklayınca çalışır, **+** ile elle de eklenir). Becerinin adı da tetikleyicidir: "Günaydın" dersen Günaydın becerisi çalışır.
 
 ## Klavye ve otomasyon
 | Örnek | Ne yapar | Test |

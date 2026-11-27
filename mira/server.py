@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import logging
 import os
 import re
 import time
@@ -12,7 +13,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
@@ -39,6 +40,9 @@ from mira.voice import (
 )
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
+log = logging.getLogger("mira.server")
+# Onay penceresi bu süre içinde yanıtlanmazsa işlem reddedilmiş sayılır
+APPROVAL_TIMEOUT_SECONDS = 60.0
 
 
 class ConnectionHub:
@@ -52,19 +56,27 @@ class ConnectionHub:
     def disconnect(self, ws: WebSocket) -> None:
         self.clients.discard(ws)
 
-    async def broadcast(self, payload: dict[str, Any]) -> None:
+    async def broadcast(self, payload: dict[str, Any]) -> int:
+        """Mesajın ulaştığı istemci sayısını döner (0 = kimse almadı)."""
         dead: list[WebSocket] = []
+        delivered = 0
         for ws in list(self.clients):
             try:
                 await ws.send_json(payload)
+                delivered += 1
             except Exception:
                 dead.append(ws)
         for ws in dead:
             self.clients.discard(ws)
+        return delivered
+
+
+# Tek istekte seslendirilecek en uzun metin (çok uzun metin ses servisini dakikalarca meşgul eder)
+MAX_TTS_CHARS = 4000
 
 
 class TTSRequest(BaseModel):
-    text: str
+    text: str = Field(max_length=MAX_TTS_CHARS)
     voice: str | None = None
 
 
@@ -79,8 +91,30 @@ class VoiceSettingsRequest(BaseModel):
     local_tts_url: str | None = None
 
 
+# İstek gövdeleri modül düzeyinde durmalı: create_app içinde tanımlanınca FastAPI onları sorgu parametresi sanır (422)
+class RoutineRequest(BaseModel):
+    name: str
+    prompt: str
+    triggers: list[str] | None = None
+
+
+class ProfileRequest(BaseModel):
+    name: str
+    apps: list[str]
+    urls: list[str] = []
+    description: str = ""
+
+
+_ENV_FORBIDDEN = ("\r", "\n", "\x00")
+
+
 def _upsert_env_var(key: str, value: str) -> None:
-    """.env içindeki anahtarı günceller; dosya yoksa oluşturur. Hata olursa OSError fırlatır."""
+    """.env içindeki anahtarı günceller; dosya yoksa oluşturur. Hata olursa OSError fırlatır.
+
+    Değerde satır sonu olamaz: yoksa tek bir alana yazılan metin .env'e yeni ayarlar ekleyebilirdi.
+    """
+    if any(ch in value for ch in _ENV_FORBIDDEN):
+        raise ValueError(f"{key} değeri satır sonu içeremez")
     env_path = PROJECT_ROOT / ".env"
     lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     updated = False
@@ -101,7 +135,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     memory = MemoryStore(cfg.db_path)
     brain = brain_override or MiraBrain(cfg, memory)
     hub = ConnectionHub()
-    scheduler = ReminderScheduler(memory, cfg, hub.broadcast)
+    scheduler = ReminderScheduler(memory, cfg, hub.broadcast, listeners=lambda: len(hub.clients))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -199,6 +233,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             "local_tts_url": ("LOCAL_TTS_URL", req.local_tts_url),
         }
         not_saved: list[str] = []
+        for env_key, value in fields.values():
+            if value is not None and any(ch in value for ch in _ENV_FORBIDDEN):
+                return JSONResponse({"ok": False, "error": f"{env_key} satır sonu içeremez."}, status_code=400)
         for field, (env_key, value) in fields.items():
             if value is None:
                 continue  # gönderilmeyen alan kayıtlı değeri silmez
@@ -342,16 +379,6 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             "messages": memory.get_recent_messages(limit=30),
         }
 
-    class RoutineRequest(BaseModel):
-        name: str
-        prompt: str
-
-    class ProfileRequest(BaseModel):
-        name: str
-        apps: list[str]
-        urls: list[str] = []
-        description: str = ""
-
     @app.get("/api/profiles")
     async def api_list_profiles():
         return {"ok": True, "profiles": memory.list_profiles()}
@@ -373,8 +400,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.post("/api/routines")
     async def api_save_routine(req: RoutineRequest):
         if not req.name.strip() or not req.prompt.strip():
-            return JSONResponse({"error": "Rutin adı ve açıklaması gerekli"}, status_code=400)
-        return {"ok": True, "routine": memory.save_routine(req.name, req.prompt)}
+            return JSONResponse({"error": "Beceri adı ve yapılacak adımlar gerekli"}, status_code=400)
+        return {"ok": True, "routine": memory.save_routine(req.name, req.prompt, req.triggers)}
 
     @app.delete("/api/routines/{name}")
     async def api_delete_routine(name: str):
@@ -409,6 +436,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         await hub.connect(ws)
         pending_approvals: dict[str, asyncio.Future[bool]] = {}
         active_task: asyncio.Task[Any] | None = None
+        session_state: dict[str, Any] = {}  # bu bağlantıya ait beyin durumu (ör. mail okundu mu)
 
         async def handle_chat_turn(text: str, thinking: bool, speak: bool, voice: str, client: str = "") -> None:
             sentence_buf = SentenceBuffer()
@@ -431,8 +459,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                         )
                         if audio_b64:
                             await ws.send_json({"type": "audio_chunk", "audio_b64": audio_b64, "audio_mime": audio_mime})
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        # Ses gelmediğinde nedeni görülsün; metin cevabı yine de akmaya devam eder
+                        log.warning("Cümle seslendirilemedi (%s: %s)", type(exc).__name__, exc)
 
             worker_task = asyncio.create_task(tts_worker()) if speak else None
 
@@ -454,7 +483,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     }
                 )
                 try:
-                    return await asyncio.wait_for(fut, timeout=60.0)
+                    return await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_SECONDS)
                 except asyncio.TimeoutError:
                     await ws.send_json({"type": "approval_timeout", "id": call_id})
                     return False
@@ -462,7 +491,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     pending_approvals.pop(call_id, None)
 
             try:
-                await brain.chat(text, on_event=on_event, on_confirm=on_confirm, thinking=thinking, client=client)
+                await brain.chat(
+                    text, on_event=on_event, on_confirm=on_confirm, thinking=thinking, client=client, session=session_state
+                )
                 if speak and worker_task:
                     tail = sentence_buf.flush()
                     if tail:

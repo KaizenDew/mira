@@ -4,17 +4,20 @@ import Orb from "./Orb.jsx";
 import { PHASE_LABEL } from "../labels.js";
 
 export default function Presence({ mira }) {
-  const { phase, analyserRef, listening, speechSupported, toggleMic, wakeMode, memory, send, media, hush, addRoutine, deleteRoutine, config } = mira;
+  const { phase, analyserRef, listening, speechSupported, toggleMic, wakeMode, clapMode, memory, send, media, hush, addRoutine, deleteRoutine, config } = mira;
   const [adding, setAdding] = useState(false);
   const [rName, setRName] = useState("");
   const [rPrompt, setRPrompt] = useState("");
+  const [rTriggers, setRTriggers] = useState("");
 
   const saveRoutine = (e) => {
     e.preventDefault();
     if (!rName.trim() || !rPrompt.trim()) return;
-    addRoutine(rName.trim(), rPrompt.trim());
+    const triggers = rTriggers.split(",").map((t) => t.trim()).filter(Boolean);
+    addRoutine(rName.trim(), rPrompt.trim(), triggers.length ? triggers : undefined);
     setRName("");
     setRPrompt("");
+    setRTriggers("");
     setAdding(false);
   };
 
@@ -25,6 +28,7 @@ export default function Presence({ mira }) {
         <p className="phase" aria-live="polite">
           {PHASE_LABEL[phase]}
           {wakeMode && phase === "idle" && <small className="wake-hint"> · "Hey {config.assistant_name}" açık</small>}
+          {clapMode && phase === "idle" && <small className="wake-hint"> · alkış açık</small>}
         </p>
         <div className="presence-actions">
           {speechSupported && (
@@ -48,14 +52,15 @@ export default function Presence({ mira }) {
 
       <section className="shelf">
         <header>
-          <h2><Sparkles size={14} /> Rutinler</h2>
-          <button type="button" className="icon-btn sm" onClick={() => setAdding((a) => !a)} aria-label="Rutin ekle" title="Rutin ekle">
+          <h2><Sparkles size={14} /> Beceriler</h2>
+          <button type="button" className="icon-btn sm" onClick={() => setAdding((a) => !a)} aria-label="Beceri ekle" title="Beceri ekle">
             <Plus size={15} />
           </button>
         </header>
         {adding && (
           <form className="mini-form" onSubmit={saveRoutine}>
-            <input placeholder="Ad (ör. Akşam modu)" value={rName} onChange={(e) => setRName(e.target.value)} />
+            <input placeholder="Ad (ör. Film modu)" aria-label="Beceri adı" value={rName} onChange={(e) => setRName(e.target.value)} />
+            <input placeholder="Ne dediğimde? (virgülle ayır)" aria-label="Tetikleyici sözler" value={rTriggers} onChange={(e) => setRTriggers(e.target.value)} />
             <textarea rows={2} placeholder={`${config.assistant_name} ne yapsın?`} value={rPrompt} onChange={(e) => setRPrompt(e.target.value)} />
             <button type="submit" className="btn btn-accent sm">Kaydet</button>
           </form>
@@ -63,13 +68,16 @@ export default function Presence({ mira }) {
         <ul>
           {memory.routines.map((r) => (
             <li key={r.id ?? r.name} className="shelf-item">
-              <button type="button" onClick={() => send(r.prompt)} title={r.prompt}>{r.name}</button>
-              <button type="button" className="icon-btn sm ghost" onClick={() => deleteRoutine(r.name)} aria-label={`${r.name} rutinini sil`}>
+              <button type="button" onClick={() => send(r.prompt)} title={r.prompt}>
+                {r.name}
+                {r.triggers?.length > 0 && <small>{r.triggers.map((t) => `“${t}”`).join(" · ")}</small>}
+              </button>
+              <button type="button" className="icon-btn sm ghost" onClick={() => deleteRoutine(r.name)} aria-label={`${r.name} becerisini sil`}>
                 <Trash2 size={13} />
               </button>
             </li>
           ))}
-          {!memory.routines.length && !adding && <li className="empty-hint">Sık yaptığın şeyleri tek tıka bağla.</li>}
+          {!adding && <li className="empty-hint">Sohbette "film modu dediğimde …" diyerek öğretebilirsin.</li>}
         </ul>
       </section>
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import urllib.parse
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -14,7 +15,9 @@ from mira.tools import google
 async def get_weather(city: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
-            resp = await client.get(f"https://wttr.in/{city}?format=%C+%t,+hissedilen+%f&lang=tr")
+            # Şehir adı yol parçası olarak kodlanır: '?', '&', '/' sorguyu bozmasın
+            place = urllib.parse.quote(city.strip(), safe="")
+            resp = await client.get(f"https://wttr.in/{place}?format=%C+%t,+hissedilen+%f&lang=tr")
             if resp.status_code == 200:
                 return resp.text.strip()
     except Exception:
@@ -34,6 +37,9 @@ def add_reminder_smart(
     elif remind_at:
         try:
             dt = datetime.fromisoformat(remind_at.strip())
+            if dt.tzinfo is not None:
+                # Hatırlatmalar yerel saatle (metin olarak) karşılaştırılır: '...Z' / '+00:00' yerel saate çevrilir
+                dt = dt.astimezone().replace(tzinfo=None)
             iso = dt.isoformat(timespec="seconds")
         except ValueError:
             return {"ok": False, "error": "Geçersiz tarih formatı. Örnek: 2026-11-25T14:30:00"}

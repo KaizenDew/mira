@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +15,9 @@ import com.mira.assistant.ui.MiraTheme
 
 /** Asistan tuşu, "Hey Mira", sesli komut ya da hızlı ayarlar kutucuğuyla açılan panel. */
 class AssistActivity : ComponentActivity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val closeIfStillHidden = Runnable { finish() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val session = mira
@@ -50,14 +55,21 @@ class AssistActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        handler.removeCallbacks(closeIfStillHidden)
         mira.attach()
     }
 
     override fun onStop() {
         super.onStop()
         mira.detach()
-        // Görünmeyen panelde mikrofon açık kalmasın
-        if (!isChangingConfigurations) finish()
+        // Görünmeyen panel kapanır (mikrofon açık kalmasın). Ekran kapalıyken "Hey Mira" ile açılınca
+        // panel uyanma sırasında bir an durdurulup yeniden başlatılır: hemen kapatılırsa hiç görünmez.
+        if (!isChangingConfigurations) handler.postDelayed(closeIfStillHidden, HIDDEN_CLOSE_MS)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(closeIfStillHidden)
+        super.onDestroy()
     }
 
     private fun openApp() {
@@ -78,5 +90,7 @@ class AssistActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_WAKE = "wake"
+        // MiraSession.detach mikrofonu 1,5 sn sonra durdurur; panel bundan önce kapanmaya karar verir
+        private const val HIDDEN_CLOSE_MS = 1200L
     }
 }

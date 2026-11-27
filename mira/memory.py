@@ -8,6 +8,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+from mira import skills
+
+
+# Sohbet geçmişinde tutulan en fazla mesaj; modele yalnızca son ~20'si gider, gerisi dosyayı şişiriyordu
+MAX_MESSAGES = 2000
+
 
 class MemoryStore:
     """Taşınabilir tek-dosya SQLite hafıza deposu (notlar, hatırlatmalar, kişisel bilgiler, geçmiş)."""
@@ -60,7 +66,8 @@ class MemoryStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL UNIQUE,
                     prompt TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    triggers_json TEXT NOT NULL DEFAULT '[]'
                 );
                 CREATE TABLE IF NOT EXISTS work_profiles (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,6 +84,10 @@ class MemoryStore:
                 );
                 """
             )
+            # Eski veritabanı: rutinlere tetikleyici sözler sütunu eklenir
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(routines)")}
+            if "triggers_json" not in columns:
+                conn.execute("ALTER TABLE routines ADD COLUMN triggers_json TEXT NOT NULL DEFAULT '[]'")
             count = conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
             if count == 0:
                 now = self._now_iso()
@@ -198,6 +209,10 @@ class MemoryStore:
                 "INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)",
                 (role, content.strip(), self._now_iso()),
             )
+            conn.execute(
+                "DELETE FROM messages WHERE id <= (SELECT MAX(id) FROM messages) - ?",
+                (MAX_MESSAGES,),
+            )
 
     def get_recent_messages(self, limit: int = 24) -> list[dict[str, str]]:
         with self._lock, self._connect() as conn:
@@ -211,27 +226,62 @@ class MemoryStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM messages")
 
-    # ---- Özel Rutinler / Makrolar ----
-    def save_routine(self, name: str, prompt: str) -> dict[str, Any]:
+    # ---- Beceriler / Rutinler ----
+    def _find_routine_name(self, name: str) -> str | None:
+        """Büyük/küçük harf ve noktalama farkını yok sayarak kayıtlı adı bulur (SQLite lower() Türkçe bilmez)."""
+        wanted = skills.normalize(name)
+        return next((r["name"] for r in self.list_routines() if skills.normalize(r["name"]) == wanted), None)
+
+    def save_routine(self, name: str, prompt: str, triggers: Any = None) -> dict[str, Any]:
+        """triggers None ise var olan kaydın tetikleyicileri korunur."""
         now = self._now_iso()
-        clean_name = name.strip()
+        clean_name = self._find_routine_name(name) or name.strip()
         clean_prompt = prompt.strip()
+        if not clean_name or not clean_prompt:
+            raise ValueError("Beceri adı ve yapılacak adımlar gerekli.")
+        if triggers is None:
+            existing = next((r for r in self.list_routines() if r["name"] == clean_name), None)
+            clean = existing["triggers"] if existing else []
+        else:
+            clean = skills.clean_triggers(triggers)
         with self._lock, self._connect() as conn:
             conn.execute(
-                "INSERT INTO routines (name, prompt, created_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(name) DO UPDATE SET prompt = excluded.prompt, created_at = excluded.created_at",
-                (clean_name, clean_prompt, now),
+                "INSERT INTO routines (name, prompt, triggers_json, created_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET prompt = excluded.prompt, triggers_json = excluded.triggers_json, "
+                "created_at = excluded.created_at",
+                (clean_name, clean_prompt, json.dumps(clean, ensure_ascii=False), now),
             )
-        return {"name": clean_name, "prompt": clean_prompt, "created_at": now}
+        return {"name": clean_name, "prompt": clean_prompt, "triggers": clean, "created_at": now}
 
     def list_routines(self) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT id, name, prompt, created_at FROM routines ORDER BY id ASC").fetchall()
-            return [dict(r) for r in rows]
+            rows = conn.execute(
+                "SELECT id, name, prompt, triggers_json, created_at FROM routines ORDER BY id ASC"
+            ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "prompt": r["prompt"],
+                "triggers": json.loads(r["triggers_json"] or "[]"),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
 
     def delete_routine(self, name: str) -> bool:
+        """Adla ya da tetikleyici sözle siler."""
+        wanted = skills.normalize(name)
+        if not wanted:
+            return False
+        target = self._find_routine_name(name) or next(
+            (r["name"] for r in self.list_routines() if wanted in {skills.normalize(t) for t in r["triggers"]}),
+            None,
+        )
+        if target is None:
+            return False
         with self._lock, self._connect() as conn:
-            cur = conn.execute("DELETE FROM routines WHERE lower(name) = lower(?)", (name.strip(),))
+            cur = conn.execute("DELETE FROM routines WHERE name = ?", (target,))
             return cur.rowcount > 0
 
     # ---- Çalışma Profilleri (Uygulama & URL Grupları) ----
