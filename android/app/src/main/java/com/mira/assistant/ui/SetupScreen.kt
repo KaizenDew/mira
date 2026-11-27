@@ -85,6 +85,7 @@ fun SetupScreen(session: MiraSession, incoming: PairInfo?, onIncomingHandled: ()
                 is PairCheck.Ok -> {
                     session.prefs.savePairing(info.url, info.key, result.pin)
                     session.prefs.saveRemote(info.remote)
+                    if (result.viaRemote) session.prefs.useRemote = true
                     session.onPaired()
                     mode = Mode.Choose
                     key = ""

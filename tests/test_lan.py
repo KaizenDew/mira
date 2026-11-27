@@ -73,3 +73,11 @@ def test_remote_access_from_env_with_token(monkeypatch):
     monkeypatch.setenv("CF_ACCESS_CLIENT_SECRET", "s3cr3t")
     remote = lan.RemoteAccess.from_env()
     assert remote is not None and remote.has_token
+
+
+def test_lan_ips_skip_vpn_addresses_and_prefer_home_network(monkeypatch):
+    monkeypatch.setattr(lan, "_vpn_ips", lambda: {"172.16.0.2"})
+    monkeypatch.setattr(
+        lan.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (ip, 0)) for ip in ("172.16.0.2", "10.0.0.4", "192.168.1.7")]
+    )
+    assert lan.lan_ips()[:2] == ["192.168.1.7", "10.0.0.4"] and "172.16.0.2" not in lan.lan_ips()

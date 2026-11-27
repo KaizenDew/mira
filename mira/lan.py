@@ -37,6 +37,29 @@ _GIT_OPENSSL = (
 )
 
 
+def _vpn_ips() -> set[str]:
+    """VPN'lerin sanal adresleri (Cloudflare WARP 172.16.0.2/32, Tailscale 100.x/32 gibi).
+
+    Bunlar tek adreslik (/32) ağlardır: telefon Wi-Fi'dan bu adrese ulaşamaz.
+    """
+    try:
+        import psutil
+    except ImportError:
+        return set()
+    out: set[str] = set()
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            if a.family == socket.AF_INET and a.netmask == "255.255.255.255":
+                out.add(a.address)
+    return out
+
+
+def _lan_rank(ip: str) -> tuple[int, str]:
+    # Ev ağları çoğunlukla 192.168.x.x; QR koda ilk sıradaki adres yazılır
+    order = 0 if ip.startswith("192.168.") else 1 if ip.startswith("10.") else 2
+    return order, ip
+
+
 def lan_ips() -> list[str]:
     ips: set[str] = set()
     try:
@@ -51,7 +74,9 @@ def lan_ips() -> list[str]:
             ips.add(s.getsockname()[0])
     except OSError:
         pass
-    return sorted(ip for ip in ips if not ip.startswith(("127.", "169.254.", "0.")))
+    vpn = _vpn_ips()
+    usable = (ip for ip in ips if not ip.startswith(("127.", "169.254.", "0.")) and ip not in vpn)
+    return sorted(usable, key=_lan_rank)
 
 
 def _openssl() -> str:

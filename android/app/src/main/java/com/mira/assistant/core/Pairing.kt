@@ -19,7 +19,8 @@ data class RemoteInfo(val url: String, val clientId: String, val clientSecret: S
 data class PairInfo(val url: String, val key: String, val fingerprint: String?, val remote: RemoteInfo? = null)
 
 sealed interface PairCheck {
-    data class Ok(val pin: String) : PairCheck
+    /** viaRemote: ev ağına ulaşılamadı, eşleştirme uzak adresten doğrulandı. */
+    data class Ok(val pin: String, val viaRemote: Boolean = false) : PairCheck
     data class NeedsConfirm(val fingerprint: String) : PairCheck
     data class Failed(val message: String) : PairCheck
 }
@@ -51,7 +52,15 @@ object Pairing {
      */
     suspend fun check(info: PairInfo, confirmedFingerprint: String? = null): PairCheck = withContext(Dispatchers.IO) {
         val cert = CertPin.inspect(info.url)
-            ?: return@withContext PairCheck.Failed("Bilgisayara ulaşılamadı. Aynı Wi-Fi'da mısın ve Mira açık mı?")
+        if (cert == null) {
+            // Ev ağına ulaşılamadı (ör. telefon mobil veride): uzak adres varsa eşleştirmeyi oradan doğrula.
+            // Ev ağı sertifikası QR koddaki parmak iziyle sabitlenir; eve dönünce bağlantı yine ona göre doğrulanır.
+            val remote = info.remote
+            if (remote != null && info.fingerprint != null) {
+                return@withContext verify(remote.url, info.key, pin = "", remote = remote, okPin = info.fingerprint, viaRemote = true)
+            }
+            return@withContext PairCheck.Failed("Bilgisayara ulaşılamadı. Aynı Wi-Fi'da mısın ve Mira açık mı?")
+        }
         val pin = if (cert.systemTrusted) "" else cert.fingerprint
         if (!cert.systemTrusted) {
             if (info.fingerprint != null && info.fingerprint != cert.fingerprint) {
@@ -61,22 +70,34 @@ object Pairing {
                 return@withContext PairCheck.NeedsConfirm(cert.fingerprint)
             }
         }
-        val client = CertPin.apply(OkHttpClient.Builder(), pin).connectTimeout(6, TimeUnit.SECONDS).build()
+        verify(info.url, info.key, pin, remote = null, okPin = pin, viaRemote = false)
+    }
+
+    /** Anahtarı /api/config ile dener. Uzak adreste normal sertifika doğrulaması ve varsa Cloudflare jetonu. */
+    private fun verify(url: String, key: String, pin: String, remote: RemoteInfo?, okPin: String, viaRemote: Boolean): PairCheck {
+        val client = CertPin.apply(OkHttpClient.Builder(), pin).connectTimeout(10, TimeUnit.SECONDS).build()
         val request = Request.Builder()
-            .url(info.url + "/api/config")
-            .header("Authorization", "Bearer ${info.key}")
+            .url("$url/api/config")
+            .header("Authorization", "Bearer $key")
+            .apply {
+                if (remote != null && remote.clientId.isNotEmpty() && remote.clientSecret.isNotEmpty()) {
+                    header("CF-Access-Client-Id", remote.clientId)
+                    header("CF-Access-Client-Secret", remote.clientSecret)
+                }
+            }
             .build()
-        try {
+        return try {
             client.newCall(request).execute().use { response ->
                 when {
-                    response.isSuccessful -> PairCheck.Ok(pin)
+                    response.isSuccessful -> PairCheck.Ok(okPin, viaRemote)
                     response.code == 401 -> PairCheck.Failed("Erişim anahtarı kabul edilmedi.")
                     response.code == 403 -> PairCheck.Failed("Sunucu bu adresi tanımadı. Mira'yı bilgisayarda yeniden başlat.")
                     else -> PairCheck.Failed("Sunucu hata verdi (${response.code}).")
                 }
             }
         } catch (e: IOException) {
-            PairCheck.Failed("Bağlantı kurulamadı: ${e.message ?: e.javaClass.simpleName}")
+            val where = if (viaRemote) "Ev ağına da uzak adrese de ulaşılamadı" else "Bağlantı kurulamadı"
+            PairCheck.Failed("$where: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }
