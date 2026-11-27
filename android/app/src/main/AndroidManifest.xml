@@ -11,6 +11,8 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- "Son arayanı geri ara" -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- "Telefonu sessize al": tam sessiz için Rahatsız Etmeyin erişimi -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- "Hey Mira": arka planda telefonda dinleme, açılışta yeniden başlama, kilit ekranında panel -->

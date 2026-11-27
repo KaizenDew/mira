@@ -69,7 +69,7 @@ fun SettingsScreen(session: MiraSession, onBack: () -> Unit, onRepair: () -> Uni
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
     val phonePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
-    val contactsOk = remember(refresh) { context.granted(Manifest.permission.READ_CONTACTS) && context.granted(Manifest.permission.CALL_PHONE) }
+    val contactsOk = remember(refresh) { context.granted(Manifest.permission.READ_CONTACTS) && context.granted(Manifest.permission.CALL_PHONE) && context.granted(Manifest.permission.READ_CALL_LOG) }
     val assistantOk = remember(refresh) { context.isDefaultAssistant() }
 
     Column(Modifier.fillMaxSize().background(Palette.Bg).statusBarsPadding().navigationBarsPadding()) {
@@ -136,12 +136,13 @@ fun SettingsScreen(session: MiraSession, onBack: () -> Unit, onRepair: () -> Uni
                     "“feneri aç”, “telefonun şarjı kaç”",
                     "“telefonun sesini kıs”, “telefonu sessize al”",
                     "“telefonda WhatsApp'ı aç”, “Kadıköy'e yol tarifi”",
-                    "“annemi ara”",
+                    "“annemi ara”, “annemi hoparlörden ara”",
+                    "“0532 123 45 67'yi ara”, “son arayanı geri ara”",
                 ).forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium) }
                 StatusRow(
-                    "Kişiler ve arama", contactsOk, "İzin verildi", "Kişileri arayabilmem için gerekli",
+                    "Kişiler ve arama", contactsOk, "İzin verildi", "Kişileri ve son arayanı arayabilmem için gerekli",
                     "İzin ver",
-                ) { phonePermissions.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)) }
+                ) { phonePermissions.launch(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALL_LOG)) }
             }
 
             SectionTitle("Asistan")

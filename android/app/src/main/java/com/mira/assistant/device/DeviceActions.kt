@@ -13,7 +13,10 @@ import android.provider.Settings
 import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
+import android.os.Bundle
+import android.provider.CallLog
 import android.provider.ContactsContract
+import android.telecom.TelecomManager
 import java.util.Locale
 
 /** CommandParser'ın bulduğu komutu telefonda çalıştırır ve kısa bir cevap döner. */
@@ -30,7 +33,9 @@ class DeviceActions(private val context: Context) {
             Command.Battery -> battery()
             is Command.OpenApp -> openApp(command.name)
             is Command.Navigate -> navigate(command.place)
-            is Command.Call -> call(command.name)
+            is Command.Call -> call(command.name, command.speaker)
+            is Command.CallNumber -> dial(spaced(command.number), command.number, command.speaker)
+            is Command.CallBack -> callBack(command.speaker)
             is Command.Volume -> volume(command.step, command.percent)
             is Command.Ringer -> ringer(command.mode)
         }
@@ -142,33 +147,79 @@ class DeviceActions(private val context: Context) {
         return if (ok) "$title için yol tarifi açılıyor." else "Harita uygulaması bulunamadı."
     }
 
-    private fun call(name: String): String? {
+    private fun call(name: String, speaker: Boolean): String? {
         val shortPhrase = name.split(' ').size <= 2
-        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+        if (!granted(Manifest.permission.READ_CONTACTS)) {
             // "X'i ara" arama da olabilir: izin yokken yalnızca kısa cümleleri sahiplen
             return if (shortPhrase) "Kişilerini arayabilmem için Mira ayarlarından Kişiler iznini ver." else null
         }
         val contact = CommandParser.nameStems(name.lowercase(tr)).firstNotNullOfOrNull(::findContact) ?: return null
-        val number = Uri.parse("tel:" + Uri.encode(contact.second))
-        val canCall = context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-        val ok = launch(Intent(if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL, number))
-        return when {
-            !ok -> "Arama yapılamadı."
-            canCall -> "${contact.first} aranıyor."
-            else -> "${contact.first} için numara hazır, aramak için dokun."
-        }
+        return dial(contact.first, contact.second, speaker)
     }
 
+    private fun callBack(speaker: Boolean): String {
+        if (!granted(Manifest.permission.READ_CALL_LOG)) {
+            return "Son arayanı bulabilmem için Mira ayarlarından Arama kaydı iznini ver."
+        }
+        val last = runCatching {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME),
+                "${CallLog.Calls.TYPE} IN (?, ?, ?)",
+                arrayOf(CallLog.Calls.INCOMING_TYPE, CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE).map(Int::toString).toTypedArray(),
+                "${CallLog.Calls.DATE} DESC",
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) to c.getString(1) else null }
+        }.getOrNull()
+        val number = last?.first?.takeIf { it.isNotBlank() } ?: return "Geri aranacak bir arama bulamadım (numara gizli olabilir)."
+        return dial(last.second?.takeIf { it.isNotBlank() } ?: spaced(number), number, speaker)
+    }
+
+    /** CALL_PHONE izni varsa doğrudan arar, yoksa numarayı tuşlanmış olarak açar. */
+    private fun dial(label: String, number: String, speaker: Boolean): String {
+        val uri = Uri.fromParts("tel", number, null)
+        if (granted(Manifest.permission.CALL_PHONE)) {
+            val extras = Bundle()
+            if (speaker) extras.putBoolean(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true)
+            val placed = runCatching { context.getSystemService(TelecomManager::class.java).placeCall(uri, extras) }.isSuccess
+            if (placed) return if (speaker) "$label hoparlörden aranıyor." else "$label aranıyor."
+        }
+        return if (launch(Intent(Intent.ACTION_DIAL, uri))) "$label için numara hazır, aramak için dokun." else "Arama yapılamadı."
+    }
+
+    private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** 05321234567 -> 0532 123 45 67 (okunurken anlaşılsın) */
+    private fun spaced(n: String): String =
+        if (n.length == 11 && n.startsWith("0")) "${n.substring(0, 4)} ${n.substring(4, 7)} ${n.substring(7, 9)} ${n.substring(9)}" else n
+
+    /** Aynı ada birden çok numara varsa: tam ad eşleşmesi, varsayılan numara, cep telefonu öne. */
     private fun findContact(stem: String): Pair<String, String>? {
         if (stem.length < 2) return null
         val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(stem))
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
         )
         return runCatching {
             context.contentResolver.query(uri, projection, null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) to c.getString(1) else null
+                var best: Pair<String, String>? = null
+                var bestScore = -1
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    val number = c.getString(1) ?: continue
+                    val lower = name.lowercase(tr)
+                    var score = 0
+                    if (lower == stem || stem in lower.split(' ')) score += 4
+                    if (c.getInt(2) != 0) score += 2
+                    if (c.getInt(3) == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE) score += 1
+                    if (score > bestScore) {
+                        best = name to number
+                        bestScore = score
+                    }
+                }
+                best
             }
         }.getOrNull()
     }

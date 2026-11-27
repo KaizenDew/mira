@@ -10,7 +10,10 @@ sealed interface Command {
     data object Battery : Command
     data class OpenApp(val name: String) : Command
     data class Navigate(val place: String) : Command
-    data class Call(val name: String) : Command
+    data class Call(val name: String, val speaker: Boolean = false) : Command
+    data class CallNumber(val number: String, val speaker: Boolean = false) : Command
+    /** Son gelen (ya da cevapsız) aramayı geri ara. */
+    data class CallBack(val speaker: Boolean = false) : Command
     /** Medya sesi: +1 aç, -1 kıs, 0 kapat; percent doluysa o seviyeye ayarla. */
     data class Volume(val step: Int, val percent: Int? = null) : Command
     data class Ringer(val mode: RingerMode) : Command
@@ -150,12 +153,24 @@ object CommandParser {
 
     private val callBlock = listOf("spotify", "youtube", "google", "internet", "web", "dosya", "bilgisayar", "klasör", "şarkı", "video", "haber")
 
-    private fun call(t: String): Command? {
-        val m = Regex("^(.+?)\\s+(?:ara|arar mısın|aramanı istiyorum)$").find(t) ?: return null
-        val who = m.groupValues[1]
+    private val speakerWords = Regex("\\s*(?:hoparlörü açık|hoparlörden|hoparlörde|hoparlörle|hoparlör ile)\\s*")
+    private val callBackPattern = Regex("^(?:beni\\s+)?son\\s+arayan(?:ı)?\\s+(?:geri\\s+)?ara$|^geri ara$|^son aramayı (?:tekrarla|geri ara)$")
+    private val numberWords = listOf(" numarasını", " numarayı")
+
+    private fun call(raw: String): Command? {
+        val speaker = speakerWords.containsMatchIn(raw)
+        val t = raw.replace(speakerWords, " ").replace(Regex("\\s+"), " ").trim()
+        if (callBackPattern.matches(t)) return Command.CallBack(speaker)
+        val m = Regex("^(.+?)\\s+(?:geri\\s+)?(?:ara|arar mısın|aramanı istiyorum)$").find(t) ?: return null
+        var who = m.groupValues[1]
+        numberWords.forEach { who = who.removeSuffix(it) }
+        // "0532 123 45 67'yi ara", "112'yi ara"
+        val digitsOnly = who.substringBefore('\'').replace(Regex("[\\s()-]"), "")
+        if (Regex("^\\+?\\d{3,15}$").matches(digitsOnly)) return Command.CallNumber(digitsOnly, speaker)
         if (who.split(' ').size > 3 || callBlock.any { it in who }) return null
         if (Regex("'(?:da|de|ta|te)\\b").containsMatchIn(who)) return null // "Spotify'da ara" gibi
-        return Command.Call(who.substringBefore('\'').trim())
+        if (who.any { it.isDigit() }) return null
+        return Command.Call(who.substringBefore('\'').trim(), speaker)
     }
 
     /** Kişi adındaki ek: "annemi" -> annemi, annem; "ahmet'i" zaten ayrıldı. */

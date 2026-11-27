@@ -69,4 +69,17 @@ class CommandParserTest {
         assertNull(p("bilgisayarın sesini aç"))
         assertEquals(Command.Battery, p("telefonun şarjı kaç"))
     }
+
+    @Test fun callNumbersAndCallBack() {
+        assertEquals(Command.Call("annemi", speaker = true), p("annemi hoparlörden ara"))
+        assertEquals(Command.Call("ahmet"), p("Ahmet'i geri ara"))
+        assertEquals(Command.CallNumber("05321234567"), p("0532 123 45 67'yi ara"))
+        assertEquals(Command.CallNumber("05321234567"), p("05321234567 numarasını ara"))
+        assertEquals(Command.CallNumber("112"), p("112'yi ara"))
+        assertEquals(Command.CallBack(), p("son arayanı geri ara"))
+        assertEquals(Command.CallBack(), p("beni son arayanı ara"))
+        assertEquals(Command.CallBack(speaker = true), p("son arayanı hoparlörden ara"))
+        assertNull(p("spotify'da tarkan ara"))
+        assertNull(p("2024 haberlerini ara"))
+    }
 }
