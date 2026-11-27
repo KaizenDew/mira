@@ -68,6 +68,17 @@ if (Test-Path $venvPyw) {
     Start-Process -FilePath $venvPyw -ArgumentList "-m", "mira.desktop_hud" -WorkingDirectory $PSScriptRoot
 }
 
+# Tarayıcısız sesli Mira: arka planda "Hey Mira" ya da Ctrl+Alt+M (mira\desktop_voice.py).
+# .env'de DESKTOP_VOICE=off ise başlamaz. Eski kopyası yeni kodla değişsin diye önce kapatılır.
+$desktopVoice = $true
+foreach ($line in $envFile) { if ($line -match "^\s*DESKTOP_VOICE\s*=\s*(off|false|0|kapali|kapalı)\s*$") { $desktopVoice = $false } }
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match "mira\.desktop_voice" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+if ($desktopVoice -and (Test-Path $venvPyw)) {
+    Start-Process -FilePath $venvPyw -ArgumentList "-m", "mira.desktop_voice" -WorkingDirectory $PSScriptRoot
+    Write-Host "  Sesli Mira arka planda: 'Hey Mira' ya da Ctrl+Alt+M" -ForegroundColor Green
+}
+
 # Evin dışından erişim: Cloudflare Tunnel'ı da başlat. İki yol var:
 #  - .env'de CLOUDFLARE_TUNNEL_TOKEN (tünel Cloudflare panelinde oluşturulduysa)
 #  - data\cloudflared.yml (tünel bu bilgisayarda 'cloudflared tunnel create' ile oluşturulduysa)
