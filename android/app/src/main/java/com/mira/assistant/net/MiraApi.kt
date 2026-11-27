@@ -20,10 +20,11 @@ class MiraApi(private val prefs: Prefs) {
 
     @Synchronized
     fun client(): OkHttpClient {
-        val pin = prefs.certPin
+        // Uzak adres Cloudflare'in gerçek sertifikasını taşır: normal doğrulama. Ev ağında bilgisayarın kendi sertifikası.
+        val pin = if (prefs.useRemote) "" else prefs.certPin
         cache?.let { (cachedPin, client) -> if (cachedPin == pin) return client }
         val client = CertPin.apply(OkHttpClient.Builder(), pin)
-            .connectTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(if (prefs.useRemote) 10L else 6L, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .pingInterval(15, TimeUnit.SECONDS)
             .build()
@@ -31,9 +32,19 @@ class MiraApi(private val prefs: Prefs) {
         return client
     }
 
+    /** Şu an kullanılan adres: ev ağı ya da evin dışı. */
+    val baseUrl: String get() = if (prefs.useRemote) prefs.remoteUrl else prefs.serverUrl
+
     private fun request(path: String) = Request.Builder()
-        .url(prefs.serverUrl + path)
+        .url(baseUrl + path)
         .header("Authorization", "Bearer ${prefs.accessKey}")
+        .apply {
+            if (prefs.useRemote) {
+                // Cloudflare Access girişi; Mira ayrıca kendi erişim anahtarını da ister
+                header("CF-Access-Client-Id", prefs.accessClientId)
+                header("CF-Access-Client-Secret", prefs.accessClientSecret)
+            }
+        }
 
     private suspend fun call(request: Request): String = withContext(Dispatchers.IO) {
         client().newCall(request).execute().use { response ->

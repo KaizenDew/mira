@@ -52,6 +52,10 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private var historyLoaded = false
     private var seq = 0L
     private var lastError: String? = null
+    /** Son başarılı bağlantı uzaktan mıydı (null: henüz bağlanmadı); geçişte kullanıcıya not düşülür. */
+    private var connectedRemote: Boolean? = null
+    /** Şu anki adreste (ev ağı / uzak) üst üste başarısız deneme. */
+    private var modeFailures = 0
 
     private fun describe(t: Throwable): String = when (t) {
         is javax.net.ssl.SSLPeerUnverifiedException, is java.security.cert.CertificateException -> "sertifika eşleşmedi"
@@ -253,6 +257,8 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         }
         if (socket != null) return
         reconnectJob?.cancel()
+        // Mobil veride ev ağı yoktur: uzak erişim açıksa doğrudan oradan bağlan
+        if (prefs.hasRemote && !prefs.useRemote && !Discovery.onWifi(context)) prefs.useRemote = true
         mutate { it.copy(link = if (it.link == Link.Searching) Link.Searching else Link.Connecting) }
         val ws = try {
             api.openSocket(Listener())
@@ -305,8 +311,16 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private fun onConnected() {
         open = true
         failures = 0
+        modeFailures = 0
         lastError = null
         searchedThisOutage = false
+        if (connectedRemote != prefs.useRemote) {
+            if (connectedRemote != null || prefs.useRemote) {
+                val note = if (prefs.useRemote) "Evin dışındasın; Mira'ya internet üzerinden bağlandım." else "Ev ağındasın; Mira'ya doğrudan bağlandım."
+                add(NoteEntry(nextKey(), note, Tone.Info))
+            }
+            connectedRemote = prefs.useRemote
+        }
         mutate { it.copy(link = Link.Online, problem = null) }
         pendingText?.let {
             pendingText = null
@@ -324,7 +338,12 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         }
         if (code == 401 || code == 403) {
             pendingText = null
-            mutate { it.copy(link = Link.Offline, problem = "Bilgisayar bağlantıyı reddetti. Yeniden eşleştirmen gerekebilir.") }
+            val problem = if (prefs.useRemote) {
+                "Uzak giriş reddedildi (Cloudflare ya da Mira anahtarı). Bilgisayarda QR kodu yeniden okutman gerekebilir."
+            } else {
+                "Bilgisayar bağlantıyı reddetti. Yeniden eşleştirmen gerekebilir."
+            }
+            mutate { it.copy(link = Link.Offline, problem = problem) }
             return
         }
         // Birkaç denemeden sonra nedenini göster: "ulaşılamıyor" tek başına yardımcı olmuyor
@@ -335,12 +354,22 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private fun scheduleReconnect() {
         if (screens == 0 && pendingText == null) return
         failures++
+        modeFailures++
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             // İki denemede bağlanamazsa bilgisayarın adresi değişmiş olabilir: ağda aynı sertifikayı ara
-            if (failures >= 2 && !searchedThisOutage && prefs.certPin.isNotEmpty()) {
+            if (failures >= 2 && !searchedThisOutage && prefs.certPin.isNotEmpty() && !prefs.useRemote) {
                 searchedThisOutage = true
                 if (searchForMovedComputer()) return@launch
+            }
+            // Ev ağında bulunamadıysa evin dışındasın: uzak adrese geç. Uzakta da olmuyorsa ve Wi-Fi'daysan eve dön.
+            // Bekleme süresi (failures) sıfırlanmaz: bilgisayar kapalıysa iki adres arasında hızla dönüp pili bitirmesin.
+            if (modeFailures >= 2 && prefs.hasRemote) {
+                val toRemote = !prefs.useRemote
+                if (toRemote || Discovery.onWifi(context)) {
+                    prefs.useRemote = toRemote
+                    modeFailures = 0
+                }
             }
             delay((500L shl (failures - 1).coerceAtMost(5)).coerceAtMost(15_000))
             connect()

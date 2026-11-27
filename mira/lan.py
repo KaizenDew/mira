@@ -21,7 +21,7 @@ import ssl
 import subprocess
 from pathlib import Path
 
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import uvicorn
 from fastapi import Request
@@ -92,12 +92,47 @@ def short_fingerprint(fp: str) -> str:
     return " ".join(fp[i : i + 4] for i in range(0, 16, 4))
 
 
-def pair_link(url: str, key: str, fp: str) -> str:
-    """Telefon uygulamasının okuduğu eşleştirme bağlantısı (QR kodun içeriği)."""
-    return "mira://pair?" + urlencode({"u": url, "k": key, "f": fp})
+class RemoteAccess:
+    """Evin dışından erişim: Cloudflare Tunnel adresi ve önündeki Cloudflare Access girişinin hizmet jetonu."""
+
+    def __init__(self, url: str, client_id: str, client_secret: str) -> None:
+        self.url = url.strip().rstrip("/")
+        self.client_id = client_id.strip()
+        self.client_secret = client_secret.strip()
+
+    @property
+    def host(self) -> str:
+        return urlsplit(self.url).hostname or ""
+
+    @classmethod
+    def from_env(cls) -> "RemoteAccess | None":
+        """MIRA_PUBLIC_URL https ile başlamıyorsa ya da jeton eksikse uzak erişim kapalıdır."""
+        remote = cls(
+            os.getenv("MIRA_PUBLIC_URL", ""),
+            os.getenv("CF_ACCESS_CLIENT_ID", ""),
+            os.getenv("CF_ACCESS_CLIENT_SECRET", ""),
+        )
+        if not remote.url.startswith("https://") or not remote.host:
+            return None
+        if not remote.client_id or not remote.client_secret:
+            # Girişsiz bir adres herkese açık olurdu: jeton yoksa telefona uzak adres verme.
+            print("  Uyarı: MIRA_PUBLIC_URL var ama CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET eksik; uzak erişim kapalı.")
+            return None
+        return remote
 
 
-def _pair_page(link: str, url: str, short_fp: str) -> str:
+def pair_link(url: str, key: str, fp: str, remote: RemoteAccess | None = None) -> str:
+    """Telefon uygulamasının okuduğu eşleştirme bağlantısı (QR kodun içeriği).
+
+    Uzak erişim açıksa evin dışı için adres (r) ve Cloudflare Access hizmet jetonu (ci, cs) eklenir.
+    """
+    params = {"u": url, "k": key, "f": fp}
+    if remote:
+        params.update({"r": remote.url, "ci": remote.client_id, "cs": remote.client_secret})
+    return "mira://pair?" + urlencode(params)
+
+
+def _pair_page(link: str, url: str, short_fp: str, remote_url: str = "") -> str:
     import segno
 
     svg = segno.make(link, error="m").svg_inline(scale=8, dark="#0b101b", light="#ffffff", border=3)
@@ -110,7 +145,12 @@ def _pair_page(link: str, url: str, short_fp: str) -> str:
         "<p style='color:#8c96a8'>Mira uygulamasında <b>QR kodu tara</b>ya bas ya da telefon kamerasıyla okut.</p>"
         f"<div style='background:#fff;display:inline-block;border-radius:18px;padding:8px'>{svg}</div>"
         f"<p style='color:#8c96a8'>{url} &middot; parmak izi <b style='color:#e8a36a'>{short_fp}</b></p>"
-        "<p style='color:#f2b84b;font-size:14px'>Bu kod erişim anahtarını içerir; kimseyle paylaşma.</p>"
+        + (
+            f"<p style='color:#8c96a8'>Evin dışında: <b style='color:#e9eef6'>{remote_url}</b> (Cloudflare girişiyle)</p>"
+            if remote_url
+            else "<p style='color:#8c96a8'>Uzak erişim kapalı: telefon yalnızca aynı Wi-Fi'da bağlanır.</p>"
+        )
+        + "<p style='color:#f2b84b;font-size:14px'>Bu kod erişim anahtarını içerir; kimseyle paylaşma.</p>"
         "</main></body></html>"
     )
 
@@ -121,8 +161,10 @@ def main() -> None:
         raise SystemExit(f".env dosyasında en az {MIN_KEY_LENGTH} karakterlik MIRA_ACCESS_KEY olmalı.")
     port = int(os.getenv("LAN_HTTPS_PORT", str(DEFAULT_LAN_PORT)))
     ips = lan_ips()
-    # Telefonun gönderdiği Host başlığı (bilgisayarın IP'si) kabul edilsin; create_app'ten önce.
-    os.environ["ALLOWED_HOSTS"] = ",".join(h for h in [os.getenv("ALLOWED_HOSTS", ""), *ips] if h)
+    remote = RemoteAccess.from_env()
+    # Telefonun gönderdiği Host başlığı (bilgisayarın IP'si, tünel adresi) kabul edilsin; create_app'ten önce.
+    hosts = [os.getenv("ALLOWED_HOSTS", ""), *ips, remote.host if remote else ""]
+    os.environ["ALLOWED_HOSTS"] = ",".join(h for h in hosts if h)
     cert, key = ensure_cert(cfg.data_dir)
 
     from mira.server import create_app
@@ -130,7 +172,7 @@ def main() -> None:
     app = create_app(cfg)
     fp = fingerprint(cert)
     phone_url = f"https://{ips[0]}:{port}" if ips else ""
-    link = pair_link(phone_url, os.getenv("MIRA_ACCESS_KEY", "").strip(), fp) if phone_url else ""
+    link = pair_link(phone_url, os.getenv("MIRA_ACCESS_KEY", "").strip(), fp, remote) if phone_url else ""
 
     @app.get("/pair", include_in_schema=False)
     async def pair(request: Request):
@@ -158,6 +200,8 @@ def main() -> None:
     for ip in ips:
         print(f"    https://{ip}:{port}")
     print(f"  Sertifika parmak izi (telefonda aynısını görmelisin): {short_fingerprint(fp)}")
+    if remote:
+        print(f"  Evin dışından (Cloudflare Tunnel + Access): {remote.url}")
     print(f"  Eşleştirme QR kodu (tarayıcıda aç): http://127.0.0.1:{cfg.port}/pair\n", flush=True)
 
     async def run() -> None:

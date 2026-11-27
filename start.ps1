@@ -68,6 +68,35 @@ if (Test-Path $venvPyw) {
     Start-Process -FilePath $venvPyw -ArgumentList "-m", "mira.desktop_hud" -WorkingDirectory $PSScriptRoot
 }
 
+# Evin dışından erişim: .env'de CLOUDFLARE_TUNNEL_TOKEN varsa Cloudflare Tunnel'ı da başlat.
+# Tünel yalnızca http://localhost:$port adresine iletir; giriş Cloudflare Access ve Mira'nın anahtarıyla yapılır.
+$tunnelToken = ""
+foreach ($line in $envFile) { if ($line -match "^\s*CLOUDFLARE_TUNNEL_TOKEN\s*=\s*(\S+)") { $tunnelToken = $Matches[1] } }
+if ($tunnelToken) {
+    $cloudflared = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
+    foreach ($p in @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe")) {
+        if (-not $cloudflared -and (Test-Path $p)) { $cloudflared = $p }
+    }
+    if ($cloudflared) {
+        $pidFile = Join-Path $PSScriptRoot "data\cloudflared.pid"
+        if (Test-Path $pidFile) {
+            # Önceki başlatmanın tüneli (yalnızca Mira'nın başlattığı; başka cloudflared'lere dokunma)
+            $oldPid = [int](Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+            $old = Get-CimInstance Win32_Process -Filter "ProcessId=$oldPid" -ErrorAction SilentlyContinue
+            if ($old -and $old.Name -eq "cloudflared.exe") { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue }
+        }
+        New-Item -ItemType Directory -Force (Split-Path $pidFile) | Out-Null
+        # Jeton komut satırında görünmesin diye ortam değişkeniyle verilir
+        $env:TUNNEL_TOKEN = $tunnelToken
+        $tunnel = Start-Process -FilePath $cloudflared -ArgumentList "tunnel", "--no-autoupdate", "run" -WindowStyle Hidden -PassThru
+        Remove-Item Env:TUNNEL_TOKEN
+        Set-Content -Path $pidFile -Value $tunnel.Id
+        Write-Host "  Uzak erişim tüneli açıldı (cloudflared PID $($tunnel.Id))" -ForegroundColor Green
+    } else {
+        Write-Host "  Uyarı: CLOUDFLARE_TUNNEL_TOKEN var ama cloudflared kurulu değil (winget install Cloudflare.cloudflared)." -ForegroundColor Yellow
+    }
+}
+
 if ($lanMode) {
     # Telefon asistanı için ek HTTPS dinleyici (aynı Wi-Fi). Bu modda kod değişikliğinde otomatik yenileme yok.
     & $venvPy -m mira.lan

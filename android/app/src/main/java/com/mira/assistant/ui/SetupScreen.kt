@@ -84,6 +84,7 @@ fun SetupScreen(session: MiraSession, incoming: PairInfo?, onIncomingHandled: ()
             when (val result = Pairing.check(info, confirmed)) {
                 is PairCheck.Ok -> {
                     session.prefs.savePairing(info.url, info.key, result.pin)
+                    session.prefs.saveRemote(info.remote)
                     session.onPaired()
                     mode = Mode.Choose
                     key = ""
@@ -128,6 +129,10 @@ fun SetupScreen(session: MiraSession, incoming: PairInfo?, onIncomingHandled: ()
             if (paired && mode == Mode.Choose) {
                 Hint("Eşleşti · ${session.prefs.serverUrl.removePrefix("https://")}", Palette.Ok)
                 if (session.prefs.certPin.isNotEmpty()) Hint("Parmak izi ${CertPin.short(session.prefs.certPin)}")
+                Hint(
+                    if (session.prefs.hasRemote) "Evin dışında: ${session.prefs.remoteUrl.removePrefix("https://")}"
+                    else "Yalnızca aynı Wi-Fi'da çalışır (bilgisayarda uzak erişim kapalı).",
+                )
                 LinkButton("Başka bir bilgisayarla eşleştir", { mode = Mode.Manual; url = "https://"; key = "" }, Palette.Muted)
             } else when (mode) {
                 Mode.Choose -> {

@@ -47,8 +47,37 @@ class Prefs(context: Context) {
         store.edit().putString("server_url", normalize(url)).apply()
     }
 
+    // ---- Evin dışından erişim (Cloudflare Tunnel + Access) ----
+
+    /** Evin dışındaki adres (ör. https://mira.alanadin.com); boşsa yalnızca Wi-Fi. */
+    val remoteUrl: String get() = store.getString("remote_url", "").orEmpty()
+    /** Cloudflare Access hizmet jetonu: girişi telefon adına yapar. */
+    val accessClientId: String get() = store.getString("cf_client_id", "").orEmpty()
+    val accessClientSecret: String get() = store.getString("cf_client_secret", "").orEmpty()
+
+    val hasRemote: Boolean
+        get() = remoteUrl.startsWith("https://") && accessClientId.isNotEmpty() && accessClientSecret.isNotEmpty()
+
+    /** Şu an uzak adres mi kullanılıyor (ev ağında bilgisayara ulaşılamadığında). */
+    var useRemote: Boolean
+        get() = hasRemote && store.getBoolean("use_remote", false)
+        set(value) = store.edit().putBoolean("use_remote", value).apply()
+
+    fun saveRemote(remote: RemoteInfo?) {
+        val edit = store.edit().remove("use_remote")
+        if (remote == null) {
+            edit.remove("remote_url").remove("cf_client_id").remove("cf_client_secret")
+        } else {
+            edit.putString("remote_url", normalize(remote.url))
+                .putString("cf_client_id", remote.clientId.trim())
+                .putString("cf_client_secret", remote.clientSecret.trim())
+        }
+        edit.apply()
+    }
+
     fun forget() {
         store.edit().remove("server_url").remove("access_key").remove("cert_pin").apply()
+        saveRemote(null)
     }
 
     companion object {

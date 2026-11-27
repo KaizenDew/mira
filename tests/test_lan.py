@@ -31,3 +31,36 @@ def test_pair_link_round_trips_through_url_encoding():
 def test_pair_page_contains_qr_svg():
     page = lan._pair_page(lan.pair_link("https://x:1", "k", "F" * 64), "https://x:1", "FFFF FFFF FFFF FFFF")
     assert "<svg" in page and "FFFF FFFF" in page
+
+
+def test_pair_link_carries_remote_address_and_access_token():
+    from urllib.parse import parse_qs, urlsplit
+
+    remote = lan.RemoteAccess("https://mira.example.com/", "id.access", "s3cr3t")
+    query = parse_qs(urlsplit(lan.pair_link("https://192.168.1.5:8766", "k" * 24, "AB" * 32, remote)).query)
+    assert query["r"] == ["https://mira.example.com"]
+    assert (query["ci"], query["cs"]) == (["id.access"], ["s3cr3t"])
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"MIRA_PUBLIC_URL": "http://mira.example.com", "CF_ACCESS_CLIENT_ID": "a", "CF_ACCESS_CLIENT_SECRET": "b"},
+        {"MIRA_PUBLIC_URL": "https://mira.example.com", "CF_ACCESS_CLIENT_ID": "a"},  # girişsiz adres verilmez
+    ],
+)
+def test_remote_access_is_off_without_https_url_and_token(monkeypatch, env):
+    for name in ("MIRA_PUBLIC_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert lan.RemoteAccess.from_env() is None
+
+
+def test_remote_access_from_env(monkeypatch):
+    monkeypatch.setenv("MIRA_PUBLIC_URL", "https://mira.example.com")
+    monkeypatch.setenv("CF_ACCESS_CLIENT_ID", "id.access")
+    monkeypatch.setenv("CF_ACCESS_CLIENT_SECRET", "s3cr3t")
+    remote = lan.RemoteAccess.from_env()
+    assert remote is not None and remote.host == "mira.example.com"

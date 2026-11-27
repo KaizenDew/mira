@@ -9,8 +9,14 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Bilgisayardaki QR kodun içeriği: mira://pair?u=<adres>&k=<anahtar>&f=<parmak izi>. */
-data class PairInfo(val url: String, val key: String, val fingerprint: String?)
+/** Evin dışından erişim: Cloudflare Tunnel adresi ve Cloudflare Access hizmet jetonu. */
+data class RemoteInfo(val url: String, val clientId: String, val clientSecret: String)
+
+/**
+ * Bilgisayardaki QR kodun içeriği: mira://pair?u=<adres>&k=<anahtar>&f=<parmak izi>
+ * ve uzak erişim açıksa &r=<uzak adres>&ci=<jeton kimliği>&cs=<jeton sırrı>.
+ */
+data class PairInfo(val url: String, val key: String, val fingerprint: String?, val remote: RemoteInfo? = null)
 
 sealed interface PairCheck {
     data class Ok(val pin: String) : PairCheck
@@ -28,7 +34,14 @@ object Pairing {
         val key = uri.getQueryParameter("k").orEmpty().trim()
         val fp = uri.getQueryParameter("f").orEmpty().trim().uppercase()
         if (!url.startsWith("https://") || key.length < 24 || !hex64.matches(fp)) return null
-        return PairInfo(url, key, fp)
+        val remoteUrl = Prefs.normalize(uri.getQueryParameter("r").orEmpty())
+        val clientId = uri.getQueryParameter("ci").orEmpty().trim()
+        val clientSecret = uri.getQueryParameter("cs").orEmpty().trim()
+        // Girişsiz bir uzak adres kabul edilmez
+        val remote = if (remoteUrl.startsWith("https://") && clientId.isNotEmpty() && clientSecret.isNotEmpty()) {
+            RemoteInfo(remoteUrl, clientId, clientSecret)
+        } else null
+        return PairInfo(url, key, fp, remote)
     }
 
     /**

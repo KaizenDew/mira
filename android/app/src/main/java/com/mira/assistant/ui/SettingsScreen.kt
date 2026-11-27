@@ -85,7 +85,13 @@ fun SettingsScreen(session: MiraSession, onBack: () -> Unit, onRepair: () -> Uni
             Card {
                 LinkStatus(state)
                 if (state.link != Link.Online) state.problem?.let { Hint(it, Palette.Warn) }
-                Hint(prefs.serverUrl.removePrefix("https://"), Palette.Text)
+                Hint("Ev ağı: ${prefs.serverUrl.removePrefix("https://")}", if (prefs.useRemote) Palette.Muted else Palette.Text)
+                if (prefs.hasRemote) {
+                    Hint("Evin dışında: ${prefs.remoteUrl.removePrefix("https://")}", if (prefs.useRemote) Palette.Text else Palette.Muted)
+                    if (state.link == Link.Online) Hint(if (prefs.useRemote) "Şu an internet üzerinden bağlı" else "Şu an ev ağından bağlı")
+                } else {
+                    Hint("Uzak erişim kapalı: yalnızca aynı Wi-Fi'da çalışır.")
+                }
                 Hint(if (prefs.certPin.isNotEmpty()) "Sertifika parmak izi ${CertPin.short(prefs.certPin)}" else "Sertifika: sistem tarafından doğrulanıyor")
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (prefs.certPin.isNotEmpty()) LinkButton("Ağda yeniden bul", { session.rediscover() })

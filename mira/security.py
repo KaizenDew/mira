@@ -47,6 +47,12 @@ class OriginPolicy:
                 origins.add(f"http://{h}:{p}")
         if bind_host and bind_host not in {"0.0.0.0", "::"} | LOOPBACK_HOSTS:
             origins.add(f"http://{bind_host}:{port}")
+        # Evin dışından erişim adresi (Cloudflare Tunnel): arayüz bu adresten açılır.
+        # Girişi Cloudflare Access ve mira.remote_access yapar; burası yalnızca adı tanır.
+        public = urlsplit(os.getenv("MIRA_PUBLIC_URL", "").strip())
+        if public.scheme == "https" and public.hostname:
+            self.allowed_hosts.add(public.hostname.lower())
+            origins.add(f"https://{public.netloc.lower()}")
         self.allowed_origins = origins | _split_env("ALLOWED_ORIGINS")
 
     def host_ok(self, host_header: str | None) -> bool:
