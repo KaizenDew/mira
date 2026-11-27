@@ -39,8 +39,8 @@ class MiraApi(private val prefs: Prefs) {
         .url(baseUrl + path)
         .header("Authorization", "Bearer ${prefs.accessKey}")
         .apply {
-            if (prefs.useRemote) {
-                // Cloudflare Access girişi; Mira ayrıca kendi erişim anahtarını da ister
+            if (prefs.useRemote && prefs.hasAccessToken) {
+                // Bilgisayarda Cloudflare Access kuruluysa onun girişi; Mira ayrıca kendi erişim anahtarını da ister
                 header("CF-Access-Client-Id", prefs.accessClientId)
                 header("CF-Access-Client-Secret", prefs.accessClientSecret)
             }

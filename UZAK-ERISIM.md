@@ -1,87 +1,84 @@
-# Mira'ya evin dışından erişim (Cloudflare)
+# Mira'ya evin dışından erişim
 
-Mira, bilgisayarını kontrol edebildiği için internete **girişsiz açılmaz**. Kurulum iki kilitten oluşur:
+Mira, bilgisayarını kontrol edebildiği için internete **girişsiz açılmaz**. Bağlantı **Cloudflare Tunnel**
+ile kurulur: bilgisayar Cloudflare'e kendisi bağlanır, modemde port açmak gerekmez, ev IP adresin görünmez.
+İçeri girmek için:
 
-1. **Cloudflare Access**: `mira.alanadin.com` adresine gelen her istek önce Cloudflare'de durur.
-   Tarayıcıdan gelen kişi e-postasına gelen tek kullanımlık kodla giriş yapar; yalnızca izin verdiğin
-   e-postalar girebilir. Telefon uygulaması bunu bir **hizmet jetonuyla** kendisi yapar.
-2. **Mira'nın kendi denetimi**: İstek bilgisayara ulaştığında Mira ya erişim anahtarını (telefon) ya da
-   Cloudflare'in imzaladığı giriş jetonunu (tarayıcı) doğrular. Cloudflare'de bir ayar yanlış olsa bile
-   kimliksiz istek reddedilir.
-
-Bağlantı **Cloudflare Tunnel** ile kurulur: bilgisayar Cloudflare'e kendisi bağlanır, modemde port
-açmak gerekmez, ev IP adresin görünmez.
-
-| Nereden | Nasıl |
+| Nereden | Nasıl girilir |
 |---|---|
 | Evde, Android telefon | Wi-Fi üzerinden doğrudan bilgisayara (eskisi gibi) |
-| Dışarıda, Android telefon | Uygulama kendiliğinden `mira.alanadin.com` adresine geçer |
-| Başka bir telefon, tablet, bilgisayar (iPhone dahil) | Tarayıcıda `https://mira.alanadin.com` → e-posta koduyla giriş |
+| Dışarıda, Android telefon | Uygulama kendiliğinden `https://mira.alanadin.com` adresine geçer; Mira'nın **erişim anahtarıyla** girer (QR koddan gelir) |
+| Başka bir telefon, tablet, bilgisayar (iPhone dahil) | Tarayıcıda `https://mira.alanadin.com` → Mira'nın **şifresi** |
+
+Güvenlik:
+- Tünelden gelen her istek internetten gelmiş sayılır (Cloudflare'in eklediği başlıklardan anlaşılır);
+  anahtar ya da geçerli oturum yoksa reddedilir. Bilgisayardaki web arayüzü eskisi gibi şifresiz açılır.
+- Şifre düz metin olarak saklanmaz (`data/web_login.json` içinde scrypt özeti). Tarayıcı imzalı, 30 gün
+  geçerli bir oturum çerezi alır (HttpOnly, Secure, SameSite=Strict).
+- Aynı adresten 15 dakikada 5, toplamda saatte 20 hatalı şifreden sonra giriş bir süre kapanır.
+- Şifreyi değiştirince bütün tarayıcıların oturumu kapanır.
 
 Bilgisayar açık ve Mira çalışıyor olmalı.
 
-## Cloudflare'de yapılacaklar (bir kere)
+## Kurulum (bir kere, bu bilgisayarda)
 
-[one.dash.cloudflare.com](https://one.dash.cloudflare.com) adresinde Zero Trust panelini aç. İlk kez
-açıyorsan bir takım adı seçmen ve **Free** planı seçmen istenir (50 kişiye kadar ücretsiz).
+1. `cloudflared`'ı kur ve Cloudflare hesabına bağla (tarayıcıda alan adını seçip onaylarsın):
 
-### 1. Tünel
+   ```powershell
+   winget install --id Cloudflare.cloudflared -e
+   cloudflared tunnel login
+   ```
 
-**Networks → Tunnels → Create a tunnel → Cloudflared**, adı `mira`.
-Kurulum ekranındaki komutta `--token` ya da `service install` sonrasındaki uzun metin tünel jetonudur;
-kopyala. O komutu çalıştırmana gerek yok, Mira tüneli kendisi başlatır.
+2. Tüneli ve alt alan adını oluştur:
 
-**Public Hostname** adımında:
-- Subdomain: `mira`, Domain: alan adın
-- Service: **HTTP**, URL: `localhost:8765`
+   ```powershell
+   cloudflared tunnel create mira
+   cloudflared tunnel route dns mira mira.alanadin.com
+   ```
 
-### 2. Telefon için hizmet jetonu
+3. `data\cloudflared.yml` dosyasını yaz (`<ID>` yerine 2. adımda çıkan tünel kimliği):
 
-**Access → Service Auth → Service Tokens → Create Service Token**, adı `mira-telefon`.
-**Client ID** ve **Client Secret** değerlerini kopyala (sır yalnızca bir kez gösterilir).
+   ```yaml
+   tunnel: <ID>
+   credentials-file: C:\Users\<kullanıcı>\.cloudflared\<ID>.json
+   ingress:
+     - hostname: mira.alanadin.com
+       service: http://localhost:8765
+     - service: http_status:404
+   ```
 
-### 3. Giriş kuralı (Access uygulaması)
+4. `.env` dosyasına ekle:
 
-**Access → Applications → Add an application → Self-hosted**:
-- Application name: `Mira`, Domain: `mira` + alan adın
-- İki kural (policy) ekle:
-  - `Ben` → Action **Allow** → Include **Emails**: kendi e-postan (izin vereceğin başka kişiler de buraya)
-  - `Telefon uygulaması` → Action **Service Auth** → Include **Service Token**: `mira-telefon`
-- Giriş yöntemi olarak **One-time PIN** açık olsun.
+   ```env
+   MIRA_ACCESS_KEY=...       # telefon için, en az 24 karakter (android/README.md'deki komutla üret)
+   LAN_HTTPS_PORT=8766
+   MIRA_PUBLIC_URL=https://mira.alanadin.com
+   ```
 
-Kaydettikten sonra uygulamanın **Overview** sekmesindeki **Application Audience (AUD) Tag** değerini kopyala.
-Takım adresin **Settings → Custom Pages** ya da panelin adres çubuğunda `<takım>.cloudflareaccess.com` olarak görünür.
+5. Tarayıcı şifresini belirle (yazarken görünmez, en az 12 karakter):
 
-## Bilgisayarda
+   ```powershell
+   .\.venv\Scripts\python.exe -m mira.web_login
+   ```
 
-`.env` dosyasına ekle (değerleri kimseyle paylaşma):
+6. Mira'yı yeniden başlat (masaüstündeki **Mira** kısayolu). Tünel Mira ile birlikte açılır ve kapanır.
 
-```env
-MIRA_ACCESS_KEY=...            # telefon için, en az 24 karakter (README'deki komutla üret)
-LAN_HTTPS_PORT=8766
-MIRA_PUBLIC_URL=https://mira.alanadin.com
-CLOUDFLARE_TUNNEL_TOKEN=...    # 1. adım
-CF_ACCESS_CLIENT_ID=...        # 2. adım
-CF_ACCESS_CLIENT_SECRET=...    # 2. adım
-CF_ACCESS_TEAM_DOMAIN=takim.cloudflareaccess.com
-CF_ACCESS_AUD=...              # 3. adım
-```
-
-`cloudflared` kurulu olmalı:
-
-```powershell
-winget install --id Cloudflare.cloudflared -e
-```
-
-Mira'yı yeniden başlat (masaüstündeki **Mira** kısayolu). Tünel Mira ile birlikte açılır ve kapanır.
+Tünel Cloudflare panelinde oluşturulduysa 2. ve 3. adım yerine `.env`'ye `CLOUDFLARE_TUNNEL_TOKEN=...` yazmak da olur.
 
 ## Telefonda
 
-Bilgisayarda `http://127.0.0.1:8765/pair` adresindeki QR kodu **yeniden** okut. Kod artık uzak adresi ve
-hizmet jetonunu da taşır. Ayarlar ekranında "Evin dışında: mira.alanadin.com" yazıyorsa hazırdır.
+Bilgisayarda `http://127.0.0.1:8765/pair` adresindeki QR kodu okut. Kod uzak adresi de taşır.
+Ayarlar ekranında "Evin dışında: mira.alanadin.com" yazıyorsa hazırdır.
 
 ## Bir cihazın erişimini kaldırmak
 
-- Tarayıcı girişi: Access uygulamasındaki `Ben` kuralından e-postayı çıkar.
-- Telefon kaybolursa: Service Token'ı sil ve yenisini oluştur, `.env`'yi güncelle, Mira'yı yeniden başlat,
-  diğer telefonlarda QR'ı yeniden okut. `MIRA_ACCESS_KEY`'i de değiştir.
+- Tarayıcılar: şifreyi değiştir (5. adım); bütün oturumlar kapanır.
+- Telefon kaybolursa: `.env`'deki `MIRA_ACCESS_KEY`'i değiştir, Mira'yı yeniden başlat, kalan telefonlarda QR'ı yeniden okut.
+
+## İsteğe bağlı: Cloudflare Access ile ikinci kilit
+
+Cloudflare Zero Trust'ın ücretsiz planı (kart bilgisi ister) açılırsa istekler bilgisayara ulaşmadan
+Cloudflare'de de durdurulabilir. Mira bunu da destekler:
+- Access uygulaması (`mira.alanadin.com`) + izin verilen e-postalar + telefon için Service Token.
+- `.env`: `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` (telefona QR ile gider) ve tarayıcı jetonu
+  doğrulaması için `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD`.

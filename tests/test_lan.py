@@ -42,25 +42,34 @@ def test_pair_link_carries_remote_address_and_access_token():
     assert (query["ci"], query["cs"]) == (["id.access"], ["s3cr3t"])
 
 
-@pytest.mark.parametrize(
-    "env",
-    [
-        {},
-        {"MIRA_PUBLIC_URL": "http://mira.example.com", "CF_ACCESS_CLIENT_ID": "a", "CF_ACCESS_CLIENT_SECRET": "b"},
-        {"MIRA_PUBLIC_URL": "https://mira.example.com", "CF_ACCESS_CLIENT_ID": "a"},  # girişsiz adres verilmez
-    ],
-)
-def test_remote_access_is_off_without_https_url_and_token(monkeypatch, env):
+def _clear_remote_env(monkeypatch):
     for name in ("MIRA_PUBLIC_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"):
         monkeypatch.delenv(name, raising=False)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("url", ["", "http://mira.example.com", "https://"])
+def test_remote_access_is_off_without_https_url(monkeypatch, url):
+    _clear_remote_env(monkeypatch)
+    monkeypatch.setenv("MIRA_PUBLIC_URL", url)
     assert lan.RemoteAccess.from_env() is None
 
 
-def test_remote_access_from_env(monkeypatch):
+def test_remote_access_without_cloudflare_token_sends_only_the_address(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    _clear_remote_env(monkeypatch)
+    monkeypatch.setenv("MIRA_PUBLIC_URL", "https://mira.example.com")
+    monkeypatch.setenv("CF_ACCESS_CLIENT_ID", "yalniz-kimlik")  # sırrı yoksa jeton hiç kullanılmaz
+    remote = lan.RemoteAccess.from_env()
+    assert remote is not None and remote.host == "mira.example.com" and not remote.has_token
+    query = parse_qs(urlsplit(lan.pair_link("https://192.168.1.5:8766", "k" * 24, "AB" * 32, remote)).query)
+    assert query["r"] == ["https://mira.example.com"] and "ci" not in query and "cs" not in query
+
+
+def test_remote_access_from_env_with_token(monkeypatch):
+    _clear_remote_env(monkeypatch)
     monkeypatch.setenv("MIRA_PUBLIC_URL", "https://mira.example.com")
     monkeypatch.setenv("CF_ACCESS_CLIENT_ID", "id.access")
     monkeypatch.setenv("CF_ACCESS_CLIENT_SECRET", "s3cr3t")
     remote = lan.RemoteAccess.from_env()
-    assert remote is not None and remote.host == "mira.example.com"
+    assert remote is not None and remote.has_token

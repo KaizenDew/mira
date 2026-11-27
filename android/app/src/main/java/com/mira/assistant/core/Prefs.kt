@@ -47,16 +47,16 @@ class Prefs(context: Context) {
         store.edit().putString("server_url", normalize(url)).apply()
     }
 
-    // ---- Evin dışından erişim (Cloudflare Tunnel + Access) ----
+    // ---- Evin dışından erişim (Cloudflare Tunnel) ----
 
-    /** Evin dışındaki adres (ör. https://mira.alanadin.com); boşsa yalnızca Wi-Fi. */
+    /** Evin dışındaki adres (ör. https://mira.alanadin.com); boşsa yalnızca Wi-Fi. Orada da erişim anahtarı gerekir. */
     val remoteUrl: String get() = store.getString("remote_url", "").orEmpty()
-    /** Cloudflare Access hizmet jetonu: girişi telefon adına yapar. */
+    /** İsteğe bağlı Cloudflare Access hizmet jetonu (bilgisayarda Access kuruluysa). */
     val accessClientId: String get() = store.getString("cf_client_id", "").orEmpty()
     val accessClientSecret: String get() = store.getString("cf_client_secret", "").orEmpty()
 
-    val hasRemote: Boolean
-        get() = remoteUrl.startsWith("https://") && accessClientId.isNotEmpty() && accessClientSecret.isNotEmpty()
+    val hasRemote: Boolean get() = remoteUrl.startsWith("https://")
+    val hasAccessToken: Boolean get() = accessClientId.isNotEmpty() && accessClientSecret.isNotEmpty()
 
     /** Şu an uzak adres mi kullanılıyor (ev ağında bilgisayara ulaşılamadığında). */
     var useRemote: Boolean

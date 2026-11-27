@@ -8,6 +8,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,6 +32,7 @@ from mira.tools.spotify import (
     spotify_status,
 )
 from mira.tools.system import get_system_status, launch_work_profile
+from mira.web_login import COOKIE_NAME, SESSION_SECONDS, WebLogin, client_key
 from mira.voice import (
     ELEVENLABS_VOICES,
     GEMINI_VOICES,
@@ -42,6 +44,36 @@ from mira.voice import (
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 log = logging.getLogger("mira.server")
+
+
+def _login_html(error: str = "", disabled: bool = False) -> str:
+    """Evin dışından tarayıcı girişi. Dış kaynak yüklemez; tek dosya."""
+    if disabled:
+        form = (
+            "<p class='m'>Tarayıcıdan uzak giriş henüz açılmadı.</p>"
+            "<p class='m'>Bilgisayarda şifre belirle:<br><code>.venv\\Scripts\\python.exe -m mira.web_login</code></p>"
+        )
+    else:
+        err = f"<p class='e' role='alert'>{html.escape(error)}</p>" if error else ""
+        form = (
+            "<form method='post' action='/login'>"
+            "<label for='p'>Şifre</label>"
+            "<input id='p' name='password' type='password' autocomplete='current-password' required autofocus>"
+            f"{err}<button type='submit'>Giriş yap</button></form>"
+        )
+    return (
+        "<!doctype html><html lang='tr'><head><meta charset='utf-8'><title>Mira · Giriş</title>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex'>"
+        "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07090e;color:#e9eef6;"
+        "font:16px/1.5 'Segoe UI',system-ui,sans-serif}main{width:min(340px,88vw)}h1{font-weight:500;margin:0 0 4px}"
+        ".m{color:#8c96a8;margin:0 0 20px}label{display:block;font-size:14px;color:#8c96a8;margin-bottom:6px}"
+        "input{box-sizing:border-box;width:100%;padding:12px 14px;border-radius:12px;border:1px solid #273042;"
+        "background:#0f141e;color:inherit;font:inherit}input:focus{outline:2px solid #e8a36a;outline-offset:1px}"
+        "button{margin-top:16px;width:100%;padding:12px;border:0;border-radius:12px;background:#e8a36a;color:#1c1007;"
+        "font:inherit;font-weight:600;cursor:pointer}.e{color:#ff8a7a;margin:10px 0 0}code{color:#e8a36a}</style>"
+        "</head><body><main><h1>Mira</h1><p class='m'>Evin dışından giriş</p>"
+        f"{form}</main></body></html>"
+    )
 # Onay penceresi bu süre içinde yanıtlanmazsa işlem reddedilmiş sayılır
 APPROVAL_TIMEOUT_SECONDS = 60.0
 
@@ -160,9 +192,44 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     )
     policy = OriginPolicy(cfg.host, cfg.port)
 
-    # Yerel olmayan istekler erişim anahtarı gösterir. Aşağıdaki Host/Origin denetimi bunun
-    # dışında kalır: sonra eklenen ara katman önce çalışır.
-    app.add_middleware(RemoteAccessMiddleware)
+    # Yerel olmayan istekler erişim anahtarı (telefon) ya da tarayıcı oturumu gösterir. Aşağıdaki
+    # Host/Origin denetimi bunun dışında kalır: sonra eklenen ara katman önce çalışır.
+    web_login = WebLogin(cfg.data_dir)
+    app.state.web_login = web_login
+    app.add_middleware(RemoteAccessMiddleware, web_login=web_login)
+
+    @app.get("/login", include_in_schema=False)
+    async def login_page(request: Request):
+        if not web_login.enabled:
+            return HTMLResponse(_login_html(disabled=True), status_code=503, headers={"Cache-Control": "no-store"})
+        return HTMLResponse(_login_html(), headers={"Cache-Control": "no-store"})
+
+    @app.post("/login", include_in_schema=False)
+    async def login_submit(request: Request):
+        key = client_key(request.scope)
+        if not web_login.enabled:
+            return HTMLResponse(_login_html(disabled=True), status_code=503)
+        if not web_login.throttle.allowed(key):
+            return HTMLResponse(_login_html("Çok fazla hatalı deneme. Biraz sonra tekrar dene."), status_code=429)
+        body = (await request.body())[:4096].decode("utf-8", "replace")
+        password = parse_qs(body).get("password", [""])[0]
+        # scrypt bilerek yavaş: olay döngüsünü bekletme
+        if not await asyncio.to_thread(web_login.check_password, password):
+            web_login.throttle.failed(key)
+            log.warning("Mira tarayıcı girişi: hatalı şifre (%s)", key)
+            return HTMLResponse(_login_html("Şifre yanlış."), status_code=401)
+        web_login.throttle.succeeded(key)
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(
+            COOKIE_NAME, web_login.issue(), max_age=SESSION_SECONDS, httponly=True, secure=True, samesite="strict", path="/"
+        )
+        return response
+
+    @app.post("/logout", include_in_schema=False)
+    async def logout():
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+        return response
 
     @app.middleware("http")
     async def _origin_guard(request: Request, call_next):

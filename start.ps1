@@ -68,11 +68,14 @@ if (Test-Path $venvPyw) {
     Start-Process -FilePath $venvPyw -ArgumentList "-m", "mira.desktop_hud" -WorkingDirectory $PSScriptRoot
 }
 
-# Evin dışından erişim: .env'de CLOUDFLARE_TUNNEL_TOKEN varsa Cloudflare Tunnel'ı da başlat.
+# Evin dışından erişim: Cloudflare Tunnel'ı da başlat. İki yol var:
+#  - .env'de CLOUDFLARE_TUNNEL_TOKEN (tünel Cloudflare panelinde oluşturulduysa)
+#  - data\cloudflared.yml (tünel bu bilgisayarda 'cloudflared tunnel create' ile oluşturulduysa)
 # Tünel yalnızca http://localhost:$port adresine iletir; giriş Cloudflare Access ve Mira'nın anahtarıyla yapılır.
 $tunnelToken = ""
 foreach ($line in $envFile) { if ($line -match "^\s*CLOUDFLARE_TUNNEL_TOKEN\s*=\s*(\S+)") { $tunnelToken = $Matches[1] } }
-if ($tunnelToken) {
+$tunnelConfig = Join-Path $PSScriptRoot "data\cloudflared.yml"
+if ($tunnelToken -or (Test-Path $tunnelConfig)) {
     $cloudflared = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source
     foreach ($p in @("${env:ProgramFiles(x86)}\cloudflared\cloudflared.exe", "$env:ProgramFiles\cloudflared\cloudflared.exe")) {
         if (-not $cloudflared -and (Test-Path $p)) { $cloudflared = $p }
@@ -86,14 +89,18 @@ if ($tunnelToken) {
             if ($old -and $old.Name -eq "cloudflared.exe") { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue }
         }
         New-Item -ItemType Directory -Force (Split-Path $pidFile) | Out-Null
-        # Jeton komut satırında görünmesin diye ortam değişkeniyle verilir
-        $env:TUNNEL_TOKEN = $tunnelToken
-        $tunnel = Start-Process -FilePath $cloudflared -ArgumentList "tunnel", "--no-autoupdate", "run" -WindowStyle Hidden -PassThru
-        Remove-Item Env:TUNNEL_TOKEN
+        if ($tunnelToken) {
+            # Jeton komut satırında görünmesin diye ortam değişkeniyle verilir
+            $env:TUNNEL_TOKEN = $tunnelToken
+            $tunnel = Start-Process -FilePath $cloudflared -ArgumentList "tunnel", "--no-autoupdate", "run" -WindowStyle Hidden -PassThru
+            Remove-Item Env:TUNNEL_TOKEN
+        } else {
+            $tunnel = Start-Process -FilePath $cloudflared -ArgumentList "tunnel", "--no-autoupdate", "--config", "`"$tunnelConfig`"", "run" -WindowStyle Hidden -PassThru
+        }
         Set-Content -Path $pidFile -Value $tunnel.Id
         Write-Host "  Uzak erişim tüneli açıldı (cloudflared PID $($tunnel.Id))" -ForegroundColor Green
     } else {
-        Write-Host "  Uyarı: CLOUDFLARE_TUNNEL_TOKEN var ama cloudflared kurulu değil (winget install Cloudflare.cloudflared)." -ForegroundColor Yellow
+        Write-Host "  Uyarı: tünel ayarlı ama cloudflared kurulu değil (winget install Cloudflare.cloudflared)." -ForegroundColor Yellow
     }
 }
 

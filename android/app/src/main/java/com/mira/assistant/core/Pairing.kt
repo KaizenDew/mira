@@ -37,9 +37,10 @@ object Pairing {
         val remoteUrl = Prefs.normalize(uri.getQueryParameter("r").orEmpty())
         val clientId = uri.getQueryParameter("ci").orEmpty().trim()
         val clientSecret = uri.getQueryParameter("cs").orEmpty().trim()
-        // Girişsiz bir uzak adres kabul edilmez
-        val remote = if (remoteUrl.startsWith("https://") && clientId.isNotEmpty() && clientSecret.isNotEmpty()) {
-            RemoteInfo(remoteUrl, clientId, clientSecret)
+        // Uzak adreste de Mira erişim anahtarı ister; Cloudflare jetonu yalnızca ikisi birlikteyse alınır
+        val hasToken = clientId.isNotEmpty() && clientSecret.isNotEmpty()
+        val remote = if (remoteUrl.startsWith("https://")) {
+            RemoteInfo(remoteUrl, if (hasToken) clientId else "", if (hasToken) clientSecret else "")
         } else null
         return PairInfo(url, key, fp, remote)
     }

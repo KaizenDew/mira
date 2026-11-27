@@ -104,9 +104,19 @@ class AccessVerifier:
 class RemoteAccessMiddleware:
     """Saf ASGI ara katmanı: HTTP ile birlikte WebSocket bağlantılarını da denetler."""
 
-    def __init__(self, app: Any, access_key: str | None = None, verifier: AccessVerifier | None | bool = True) -> None:
+    # Oturumu olmayan tarayıcının da açabilmesi gereken tek yer: giriş sayfası
+    PUBLIC_PATHS = {"/login"}
+
+    def __init__(
+        self,
+        app: Any,
+        access_key: str | None = None,
+        verifier: AccessVerifier | None | bool = True,
+        web_login: Any = None,
+    ) -> None:
         self.app = app
         self.access_key = (os.getenv("MIRA_ACCESS_KEY", "") if access_key is None else access_key).strip()
+        self.web_login = web_login  # mira.web_login.WebLogin: tarayıcı oturum çerezi
         # True: ortamdan oku; None/False: Cloudflare Access girişi kapalı
         self.verifier = AccessVerifier.from_env() if verifier is True else (verifier or None)
 
@@ -124,12 +134,20 @@ class RemoteAccessMiddleware:
             scope["type"] not in {"http", "websocket"}
             or is_local_request(scope)
             or has_valid_key(scope, self.access_key)
+            or (self.web_login is not None and self.web_login.valid_request(scope))
+            or (scope["type"] == "http" and scope.get("path") in self.PUBLIC_PATHS)
             or await self._has_access_login(scope)
         ):
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
+            return
+        headers = dict(scope.get("headers") or [])
+        if scope.get("method") == "GET" and b"text/html" in headers.get(b"accept", b""):
+            # Tarayıcıdan açılan sayfa: JSON hatası yerine giriş sayfası
+            await send({"type": "http.response.start", "status": 303, "headers": [(b"location", b"/login"), (b"content-length", b"0")]})
+            await send({"type": "http.response.body", "body": b""})
             return
         body = '{"error": "Erişim anahtarı gerekli"}'.encode("utf-8")
         await send(
