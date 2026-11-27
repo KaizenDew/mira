@@ -26,17 +26,32 @@ $url = "http://127.0.0.1:$port"
 # Arkada kalmış eski bir Mira portları tutuyorsa yenisi başlayamaz ve eski kod çalışmaya devam eder: kapat
 $ports = @([int]$port)
 foreach ($line in $envFile) { if ($line -match "^\s*LAN_HTTPS_PORT\s*=\s*(\d+)") { $ports += [int]$Matches[1] } }
-$owners = Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
-foreach ($procId in $owners) {
-    $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine
-    if ($cmd -match "mira\.(lan|server)") {
-        Write-Host "  Eski Mira kapatılıyor (PID $procId)..." -ForegroundColor Yellow
-        Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
-    } elseif ($cmd) {
-        Write-Host "  Uyarı: port başka bir program tarafından kullanılıyor: $cmd" -ForegroundColor Red
+$owners = @(Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+$allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+# uvicorn --reload sunucuyu ayrı bir işçi süreçte (multiprocessing spawn) çalıştırır. İşçinin komut satırında
+# "mira" geçmez ve ebeveyni kapatılınca kendisi kapanmaz; portu devraldığı için eski (ör. anahtarsız) ayarlarla
+# istek almaya devam eder. Bu yüzden Mira sunucularının yanında işçilerini de kapat: ebeveyni bir Mira
+# sunucusu olan ya da ebeveyni ölmüş olup portu hâlâ o ölü süreç adına tutan işçiler.
+$miraPids = @($allProcs | Where-Object { $_.CommandLine -match "mira\.(lan|server)" } | ForEach-Object { [int]$_.ProcessId })
+$stalePids = @($miraPids)
+foreach ($p in $allProcs) {
+    if ($p.CommandLine -match "spawn_main\(parent_pid=(\d+)") {
+        $parentId = [int]$Matches[1]
+        if (($miraPids -contains $parentId) -or (($owners -contains $parentId) -and -not ($allProcs | Where-Object { $_.ProcessId -eq $parentId }))) {
+            $stalePids += [int]$p.ProcessId
+        }
     }
 }
-if ($owners) { Start-Sleep -Milliseconds 800 }
+foreach ($procId in $stalePids) {
+    Write-Host "  Eski Mira kapatılıyor (PID $procId)..." -ForegroundColor Yellow
+    Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+}
+foreach ($procId in $owners) {
+    if ($stalePids -contains [int]$procId) { continue }
+    $cmd = ($allProcs | Where-Object { $_.ProcessId -eq $procId }).CommandLine
+    if ($cmd) { Write-Host "  Uyarı: port başka bir program tarafından kullanılıyor: $cmd" -ForegroundColor Red }
+}
+if ($stalePids) { Start-Sleep -Milliseconds 800 }
 
 Write-Host "`n  MIRA başlatılıyor -> $url`n" -ForegroundColor Cyan
 
