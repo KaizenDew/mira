@@ -14,7 +14,9 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.provider.CallLog
+import android.content.ContentUris
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import java.util.Locale
@@ -127,12 +129,47 @@ class DeviceActions(private val context: Context) {
     /** Sunucu telefonda bir uygulama açılmasını istedi. null: açıldı; değilse kullanıcıya gösterilecek not. */
     fun openAppRequested(name: String): String? = openApp(name).takeUnless { it.endsWith("açılıyor.") }
 
+    /** Adlar sırayla denenir (ör. "Tasks", "Görevler"); biri açılınca durur. true: açıldı. */
+    fun openFirstApp(names: List<String>): Boolean = names.any { openAppRequested(it) == null }
+
+    /** Telefonun takvim uygulamasını (Google Takvim, MIUI Takvim...) o tarihte açar. "2026-11-23" */
+    fun openCalendar(isoDate: String): String? {
+        val day = runCatching { java.time.LocalDate.parse(isoDate.take(10)) }.getOrNull() ?: java.time.LocalDate.now()
+        val millis = day.atTime(8, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val uri = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").let { ContentUris.appendId(it, millis) }.build()
+        // "time/epoch" türü olmadan bu adresi Mesajlar, Notlar gibi ilgisiz uygulamalar da sahipleniyor
+        val intent = preferred(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "time/epoch"),
+            listOf("com.google.android.calendar", "com.xiaomi.calendar", "com.android.calendar"),
+        )
+        if (launch(intent)) return null
+        // Takvim uygulaması bu türü tanımıyorsa en azından uygulamayı aç
+        return if (openFirstApp(listOf("Takvim", "Calendar", "Google Takvim"))) null else "Telefonda takvim uygulaması bulunamadı."
+    }
+
     /** Sunucu telefonda bir adres açılmasını istedi (Spotify, YouTube, web). null: açıldı. */
     fun openUri(raw: String): String? {
         val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return "Adres açılamadı."
         if (uri.scheme !in setOf("http", "https", "spotify")) return "Bu adres telefonda açılamaz."
-        if (launch(Intent(Intent.ACTION_VIEW, uri))) return null
+        if (launch(preferred(Intent(Intent.ACTION_VIEW, uri), appFor(uri)))) return null
         return if (uri.scheme == "spotify") "Telefonda Spotify yüklü değil." else "Adresi açacak bir uygulama bulunamadı."
+    }
+
+    /** Adresi açabilecek birkaç uygulama varken "Şununla aç" sorusu çıkmasın: bilinen uygulamayı seç. */
+    private fun appFor(uri: Uri): List<String> = when {
+        uri.scheme == "spotify" || uri.host?.endsWith("spotify.com") == true -> listOf("com.spotify.music")
+        uri.host?.endsWith("youtube.com") == true || uri.host == "youtu.be" -> listOf("com.google.android.youtube")
+        uri.host == "mail.google.com" -> listOf("com.google.android.gm")
+        uri.host == "calendar.google.com" -> listOf("com.google.android.calendar")
+        uri.host == "drive.google.com" || uri.host == "docs.google.com" -> listOf("com.google.android.apps.docs")
+        else -> emptyList()
+    }
+
+    /** İlk yüklü ve bu adresi açabilen uygulamaya yönlendirir; hiçbiri yoksa sistem seçsin. */
+    private fun preferred(intent: Intent, packages: List<String>): Intent {
+        val pm = context.packageManager
+        val pkg = packages.firstOrNull { pkg -> Intent(intent).setPackage(pkg).resolveActivity(pm) != null }
+        return if (pkg != null) intent.setPackage(pkg) else intent
     }
 
     private fun openApp(name: String): String {

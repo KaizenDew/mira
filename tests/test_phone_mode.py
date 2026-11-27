@@ -59,13 +59,14 @@ def test_pc_mentions_are_detected():
         assert not phone_mode.wants_pc(text), text
 
 
-def test_calendar_from_phone_does_not_open_on_pc(tmp_path, monkeypatch):
+def test_calendar_from_phone_opens_on_phone(tmp_path, monkeypatch):
     executed, opened, events, results = _run(
         tmp_path, monkeypatch, "Bu hafta takvimimde ne var", [_call("calendar_list_events", "{}", "a"), DONE]
     )
-    assert executed == ["calendar_list_events"]  # bilgi okunur
-    assert opened == [] and events == []  # hiçbir yerde açılmaz
-    assert results["calendar_list_events"]["shown"] == "voice_only"
+    assert executed == ["calendar_list_events"]
+    assert opened == []  # bilgisayarda açılmaz
+    assert events == [{"type": "phone_open_calendar", "date": "2026-11-23", "days": 7}]
+    assert results["calendar_list_events"]["shown"] == "phone"
 
 
 def test_calendar_from_desktop_still_opens(tmp_path, monkeypatch):
@@ -152,3 +153,33 @@ def test_spotify_phone_device_is_preferred(monkeypatch, tmp_path):
         spotify.PHONE_TARGET.reset(token)
     assert opened == []
     assert asyncio.run(api._ensure_device()) == "pc"  # bilgisayardan istenince eskisi gibi
+
+
+def test_info_questions_open_the_app_on_phone(tmp_path, monkeypatch):
+    rounds = [
+        _call("gmail_search", '{"query": "is:unread"}', "a"),
+        _call("gmail_read", '{"message_id": "x"}', "b"),
+        _call("youtube_new_videos", "{}", "c"),
+        _call("google_tasks_list", "{}", "d"),
+        DONE,
+    ]
+    _, opened, events, _ = _run(tmp_path, monkeypatch, "Okunmamış maillerim ve görevlerim neler", rounds)
+    assert opened == []
+    assert [e.get("url") or e.get("names")[0] for e in events] == [
+        "https://mail.google.com/mail/",  # iki mail aracı: Gmail bir kere açılır
+        "https://www.youtube.com/feed/subscriptions",
+        "Tasks",
+    ]
+    assert all(e["quiet"] for e in events)
+
+
+def test_info_questions_from_desktop_open_nothing(tmp_path, monkeypatch):
+    _, opened, events, _ = _run(tmp_path, monkeypatch, "Maillerim", [_call("gmail_search", "{}", "a"), DONE], client="")
+    assert opened == [] and events == []
+
+
+def test_failed_tool_opens_nothing(tmp_path, monkeypatch):
+    _, _, events, _ = _run(
+        tmp_path, monkeypatch, "Maillerim", [_call("gmail_search", "{}", "a"), DONE], tool_result='{"ok": false, "error": "bağlı değil"}'
+    )
+    assert events == []

@@ -210,17 +210,18 @@ async def open_google_calendar(result_str: str) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def _phone_calendar_note(result_str: str) -> str:
-    """Telefondan sorulan takvim: bilgisayarda açılmaz, yalnızca anlatılır."""
+async def open_calendar_on_phone(result_str: str, on_event: EventCallback) -> str:
+    """Telefondan sorulan takvim: bilgisayarda değil, telefonun takvim uygulamasında o tarihte açılır."""
     try:
         result = json.loads(result_str)
     except ValueError:
         return result_str
-    if isinstance(result, dict) and result.get("ok"):
-        result["shown"] = "voice_only"
-        result["note"] = "Telefondan soruldu: takvim hiçbir yerde açılmadı, yalnızca anlat. 'Açamadım' deme."
-        return json.dumps(result, ensure_ascii=False)
-    return result_str
+    if not (isinstance(result, dict) and result.get("ok") and result.get("from")):
+        return result_str
+    await on_event({"type": "phone_open_calendar", "date": str(result["from"]), "days": int(result.get("days") or 1)})
+    result["shown"] = "phone"
+    result["note"] = "Takvim telefonda açıldı (bilgisayarda değil). Yine de gün gün anlat."
+    return json.dumps(result, ensure_ascii=False)
 
 
 def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
@@ -395,6 +396,7 @@ class MiraBrain:
         calendar_opened = False
         # Telefondan geldi ve kullanıcı bilgisayarı söylemedi: bilgisayarda hiçbir şey açılmaz
         stay_on_phone = phone and not phone_mode.wants_pc(user_text)
+        opened_on_phone: set[str] = set()  # bu istekte telefonda açılan uygulamalar (her biri bir kere)
 
         for _ in range(self.settings.max_tool_rounds):
             tool_choice_mode = "required" if forced_retry else "auto"
@@ -581,11 +583,16 @@ class MiraBrain:
 
                 if show_calendar and not calendar_opened and tc["name"] == "calendar_list_events":
                     if stay_on_phone:
-                        result_str = _phone_calendar_note(result_str)
+                        result_str = await open_calendar_on_phone(result_str, on_event)
                         calendar_opened = True
                     else:
                         result_str = await open_google_calendar(result_str)
                         calendar_opened = '"google_calendar_opened": true' in result_str
+
+                if stay_on_phone and (spec := phone_mode.AUTO_OPEN.get(tc["name"])) and spec["key"] not in opened_on_phone:
+                    if (open_event := phone_mode.auto_open_event(tc["name"], result_str)) is not None:
+                        opened_on_phone.add(spec["key"])
+                        await on_event(open_event)
 
                 if tc["name"] == data_tool:
                     data_tool = None

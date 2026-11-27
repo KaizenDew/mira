@@ -3,6 +3,8 @@
 Kural: kullanıcı açıkça bilgisayarı söylemedikçe ("bilgisayarda aç", "PC'de çal") bilgisayarda
 hiçbir şey açılmaz, çalınmaz ya da gösterilmez.
 - Şarkı, video ve linkler telefonda açılır (sunucu telefona `phone_open` olayı gönderir).
+- Takvim sorusunda telefonun takvim uygulaması o tarihte açılır (`phone_open_calendar`); mail, görev,
+  YouTube ve sağlık sorularında da ilgili uygulama telefonda açılır (`AUTO_OPEN`).
 - Uygulama açma isteği telefona gider (`phone_open_app`).
 - Bilgisayarda fiziksel iş yapan araçlar (pencere, klavye, ses, güç...) çalıştırılmaz; model kullanıcıya sorar.
 - Bilgi okuyan araçlar (takvim, mail, hava, sağlık, dosya arama...) normal çalışır; yalnızca anlatılır.
@@ -51,6 +53,32 @@ SPOTIFY_PLAY_TOOLS = frozenset(
 )
 
 
+# Telefondan bilgi sorulunca ilgili uygulama telefonda da açılır (takvim ayrıca, tarihiyle açılır).
+# "url": telefonda o adresi açan uygulama (YouTube, Gmail...) açılır; "apps": sırayla denenen uygulama adları.
+AUTO_OPEN: dict[str, dict[str, Any]] = {
+    "gmail_search": {"key": "gmail", "url": "https://mail.google.com/mail/", "apps": ["Gmail"]},
+    "gmail_read": {"key": "gmail", "url": "https://mail.google.com/mail/", "apps": ["Gmail"]},
+    "google_tasks_list": {"key": "tasks", "apps": ["Tasks", "Görevler", "Google Tasks"]},
+    "youtube_new_videos": {"key": "youtube", "url": "https://www.youtube.com/feed/subscriptions"},
+    "youtube_liked": {"key": "youtube", "url": "https://www.youtube.com/playlist?list=LL"},
+    "youtube_my_playlists": {"key": "youtube", "url": "https://www.youtube.com/feed/playlists"},
+    "health_activity": {"key": "health", "apps": ["Fit", "Google Fit", "Health Connect", "Mi Fitness", "Zepp Life"]},
+    "health_heart": {"key": "health", "apps": ["Fit", "Google Fit", "Health Connect", "Mi Fitness", "Zepp Life"]},
+    "health_sleep": {"key": "health", "apps": ["Fit", "Google Fit", "Health Connect", "Mi Fitness", "Zepp Life"]},
+    "health_weight": {"key": "health", "apps": ["Fit", "Google Fit", "Health Connect", "Mi Fitness", "Zepp Life"]},
+}
+
+
+def auto_open_event(tool: str, result_str: str) -> dict[str, Any] | None:
+    """Başarılı bilgi aracından sonra telefona gidecek açma olayı (yoksa None)."""
+    spec = AUTO_OPEN.get(tool)
+    if spec is None or '"ok": true' not in result_str[:60].lower():
+        return None
+    if "url" in spec:
+        return {"type": "phone_open", "url": spec["url"], "quiet": True}
+    return {"type": "phone_open_app", "names": spec["apps"], "quiet": True}
+
+
 def _turkish_lower(text: str) -> str:
     return text.replace("I", "ı").replace("İ", "i").lower()
 
@@ -86,6 +114,9 @@ PROMPT = (
     "demedikçe bilgisayarda hiçbir şey açma, çalma ya da gösterme.\n"
     "- Şarkı, video, link ve uygulama isteklerinde her zamanki araçları çağır (spotify_play, play_music, open_url, open_app); "
     "sistem bunları kendiliğinden TELEFONDA açar. Cevabında 'telefonunda açtım' de, 'bilgisayarda' deme.\n"
-    "- Takvim, mail, görev, hava, sağlık ve benzeri bilgileri yalnızca sesli anlat; bilgisayarda sekme açma.\n"
+    "- Takvim sorulunca `calendar_list_events` çağır: takvim TELEFONDA kendiliğinden açılır, sen yine gün gün anlat. "
+    "Mail, görev, YouTube ve sağlık sorularında da ilgili uygulama telefonda kendiliğinden açılır; sen yine anlat. "
+    "Drive'dan ya da bir listeden belirli bir şeyi göstermen gerekirse dönen url ile `open_url` çağır; o da telefonda açılır. "
+    "Bilgisayarda sekme açma.\n"
     "- Bir araç `reason: phone_request` dönerse o işi bilgisayarda yapmadın demektir: kullanıcıya bilgisayarda yapmamı ister misin diye sor.\n"
 )

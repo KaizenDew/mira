@@ -439,8 +439,17 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                 })
             }
             "audio", "audio_chunk" -> if (prefs.speak) speaker.enqueue(event.optString("audio_b64"), event.optString("audio_mime", "audio/mpeg"))
-            "phone_open" -> device.openUri(event.optString("url"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
-            "phone_open_app" -> device.openAppRequested(event.optString("name"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
+            // "quiet": bilgi sorusuna eşlik eden kendiliğinden açma; açılamazsa sessizce geçilir
+            "phone_open" -> device.openUri(event.optString("url"))?.let { if (!event.optBoolean("quiet")) add(NoteEntry(nextKey(), it, Tone.Error)) }
+            "phone_open_app" -> {
+                val names = event.optJSONArray("names")?.let { a -> (0 until a.length()).map { a.optString(it) } }
+                if (names != null) {
+                    device.openFirstApp(names)
+                } else {
+                    device.openAppRequested(event.optString("name"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
+                }
+            }
+            "phone_open_calendar" -> device.openCalendar(event.optString("date"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
             "done" -> finishTurn()
             "cancelled" -> {
                 finishTurn()
