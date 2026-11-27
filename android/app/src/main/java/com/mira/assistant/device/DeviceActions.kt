@@ -151,6 +151,10 @@ class DeviceActions(private val context: Context) {
     fun openUri(raw: String): String? {
         val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return "Adres açılamadı."
         if (uri.scheme !in setOf("http", "https", "spotify")) return "Bu adres telefonda açılamaz."
+        // Gmail bağlantıyla açılınca bazı sürümlerde çöküyor: uygulamayı simgesinden açar gibi aç
+        if (uri.host == "mail.google.com") {
+            context.packageManager.getLaunchIntentForPackage("com.google.android.gm")?.let { if (launch(it)) return null }
+        }
         if (launch(preferred(Intent(Intent.ACTION_VIEW, uri), appFor(uri)))) return null
         return if (uri.scheme == "spotify") "Telefonda Spotify yüklü değil." else "Adresi açacak bir uygulama bulunamadı."
     }
@@ -159,7 +163,6 @@ class DeviceActions(private val context: Context) {
     private fun appFor(uri: Uri): List<String> = when {
         uri.scheme == "spotify" || uri.host?.endsWith("spotify.com") == true -> listOf("com.spotify.music")
         uri.host?.endsWith("youtube.com") == true || uri.host == "youtu.be" -> listOf("com.google.android.youtube")
-        uri.host == "mail.google.com" -> listOf("com.google.android.gm")
         uri.host == "calendar.google.com" -> listOf("com.google.android.calendar")
         uri.host == "drive.google.com" || uri.host == "docs.google.com" -> listOf("com.google.android.apps.docs")
         else -> emptyList()

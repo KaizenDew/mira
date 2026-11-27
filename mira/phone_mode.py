@@ -56,8 +56,9 @@ SPOTIFY_PLAY_TOOLS = frozenset(
 # Telefondan bilgi sorulunca ilgili uygulama telefonda da açılır (takvim ayrıca, tarihiyle açılır).
 # "url": telefonda o adresi açan uygulama (YouTube, Gmail...) açılır; "apps": sırayla denenen uygulama adları.
 AUTO_OPEN: dict[str, dict[str, Any]] = {
-    "gmail_search": {"key": "gmail", "url": "https://mail.google.com/mail/", "apps": ["Gmail"]},
-    "gmail_read": {"key": "gmail", "url": "https://mail.google.com/mail/", "apps": ["Gmail"]},
+    # Gmail bağlantıyla açılınca bazı sürümlerde çöküyor (Mi 10'da görüldü): simgesine dokunur gibi aç
+    "gmail_search": {"key": "gmail", "apps": ["Gmail"]},
+    "gmail_read": {"key": "gmail", "apps": ["Gmail"]},
     "google_tasks_list": {"key": "tasks", "apps": ["Tasks", "Görevler", "Google Tasks"]},
     "youtube_new_videos": {"key": "youtube", "url": "https://www.youtube.com/feed/subscriptions"},
     "youtube_liked": {"key": "youtube", "url": "https://www.youtube.com/playlist?list=LL"},

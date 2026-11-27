@@ -166,7 +166,7 @@ def test_info_questions_open_the_app_on_phone(tmp_path, monkeypatch):
     _, opened, events, _ = _run(tmp_path, monkeypatch, "Okunmamış maillerim ve görevlerim neler", rounds)
     assert opened == []
     assert [e.get("url") or e.get("names")[0] for e in events] == [
-        "https://mail.google.com/mail/",  # iki mail aracı: Gmail bir kere açılır
+        "Gmail",  # iki mail aracı: Gmail bir kere açılır
         "https://www.youtube.com/feed/subscriptions",
         "Tasks",
     ]
