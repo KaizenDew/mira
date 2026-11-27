@@ -141,10 +141,14 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         scheduler.start()
+        # Gemini Live istemcisini arka planda hazırla: ilk "Hey Mira" 2-3 sn beklemesin
+        warm = asyncio.create_task(asyncio.to_thread(live.warm_up, runtime_tts["gemini_api_key"])) if app.state.live_connect is None else None
         try:
             yield
         finally:
             scheduler.shutdown()
+            if warm and not warm.done():
+                warm.cancel()
 
     app = FastAPI(title=f"{cfg.assistant_name} — Kişisel AI Asistan", lifespan=lifespan)
     app.add_middleware(
@@ -172,6 +176,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     app.state.memory = memory
     app.state.brain = brain
     app.state.live_connect = None  # testler sahte Gemini Live bağlantısı verir
+    app.state.screen_watcher = None  # testler sahte ekran yakalayıcı verir
     runtime_tts = {
         "gemini_api_key": cfg.gemini_api_key,
         "elevenlabs_api_key": cfg.elevenlabs_api_key,
@@ -244,6 +249,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             if value is None:
                 continue  # gönderilmeyen alan kayıtlı değeri silmez
             runtime_tts[field] = value.strip()
+            if field == "gemini_api_key" and runtime_tts[field]:
+                asyncio.create_task(asyncio.to_thread(live.warm_up, runtime_tts[field]))
             try:
                 _upsert_env_var(env_key, runtime_tts[field])
             except OSError:
@@ -350,7 +357,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     # ---------- Masaüstü mini HUD ----------
     # Dinleme ve konuşma tarayıcıda olur; tarayıcı durumunu buraya bildirir,
     # masaüstündeki küçük HUD penceresi (mira.desktop_hud) bunu okur.
-    hud_state: dict[str, Any] = {"phase": "idle", "text": "", "level": 0.0, "wake": False, "ts": 0.0}
+    hud_state: dict[str, Any] = {"phase": "idle", "text": "", "level": 0.0, "wake": False, "screen": False, "screen_rect": None, "ts": 0.0}
     hud_phases = {"idle", "listening", "thinking", "writing", "working", "speaking"}
 
     @app.get("/api/hud")
@@ -474,6 +481,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                 voice=voice,
                 api_key=runtime_tts["gemini_api_key"],
                 connect=app.state.live_connect,
+                on_screen=lambda on, rect=None: hud_state.update(screen=on, screen_rect=list(rect) if rect else None),
+                **({"screen_watcher": app.state.screen_watcher()} if app.state.screen_watcher else {}),
             )
             try:
                 await bridge.start()
@@ -597,6 +606,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     )
                 elif msg_type == "live_stop":
                     await stop_live("stopped")
+                elif msg_type == "live_screen":
+                    if live_bridge and live_bridge.active:
+                        await live_bridge.set_screen(bool(data.get("on")), data.get("monitor"))
         except WebSocketDisconnect:
             pass
         finally:

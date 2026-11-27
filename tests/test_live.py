@@ -171,7 +171,9 @@ def fake_tools(monkeypatch):
 # ---------------- araç tanımları ve ses ----------------
 def test_all_tools_are_declared_for_gemini():
     decls = live.function_declarations()
-    assert [d["name"] for d in decls] == [t["function"]["name"] for t in TOOL_SCHEMAS]
+    expected = [t["function"]["name"] for t in TOOL_SCHEMAS if t["function"]["name"] != "analyze_screen"]
+    # Yalnızca canlı sohbette: tek kare yerine canlı ekran, ve modelin sohbeti kendisinin kapatması
+    assert [d["name"] for d in decls] == expected + ["watch_screen", "end_conversation"]
     with_params = next(d for d in decls if d["name"] == "send_hotkey")
     assert with_params["parameters_json_schema"]["properties"]["keys"]["type"] == "string"
     assert "parameters_json_schema" not in next(d for d in decls if d["name"] == "list_windows")
@@ -179,7 +181,7 @@ def test_all_tools_are_declared_for_gemini():
 
 def test_real_sdk_config_accepts_every_tool():
     config = live.build_config("sistem", "Kore", None)
-    assert len(config.tools[0].function_declarations) == len(TOOL_SCHEMAS)
+    assert len(config.tools[0].function_declarations) == len(live.function_declarations())
     assert config.response_modalities == ["AUDIO"]
 
 
@@ -288,6 +290,50 @@ def test_risky_tool_asks_first(tmp_path, fake_tools, approve):
         await h.bridge.stop()
 
     asyncio.run(run())
+
+
+def test_model_can_end_the_conversation(tmp_path, fake_tools):
+    """Gerçek kullanımda 'tamamdır', 'hayır' gibi vedalar kelime listesine uymuyordu; model kendisi kapatır."""
+    ran, _ = fake_tools
+
+    async def run():
+        h = Harness(tmp_path)
+        await h.bridge.start()
+        h.session.script([call("end_conversation", {}, "e1")])
+        await asyncio.wait_for(h.session.responded.wait(), 2)
+        assert {"type": "live_end_requested"} in h.events
+        assert h.session.tool_responses[0][2]["ok"] is True
+        assert ran == [] and h.asked == []  # onay istemez, Mira'nın araçlarına gitmez
+        await h.bridge.stop()
+
+    asyncio.run(run())
+
+
+def test_config_ignores_background_audio():
+    config = live.build_config("x", "Kore", None)
+    assert config.proactivity.proactive_audio is True
+    vad = config.realtime_input_config.automatic_activity_detection
+    assert vad.start_of_speech_sensitivity.name == "START_SENSITIVITY_LOW"
+
+
+def test_sdk_client_is_created_once(monkeypatch):
+    """İstemci kurulumu her bağlantıda ~2.6 sn sürüyordu."""
+    from google import genai
+
+    made: list[str] = []
+
+    class FakeClient:
+        def __init__(self, api_key, http_options):
+            made.append(api_key)
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    monkeypatch.setattr(live, "_clients", {})
+    first = live.get_client("k1")
+    assert live.get_client("k1") is first and made == ["k1"]
+    live.get_client("k2")  # anahtar değişti: yenisi kurulur, eskisi bırakılır
+    assert made == ["k1", "k2"] and list(live._clients) == ["k2"]
+    live.warm_up("")  # anahtar yoksa hiçbir şey yapmaz
+    assert made == ["k1", "k2"]
 
 
 def test_rejected_action_is_not_asked_twice_in_one_request(tmp_path, fake_tools):

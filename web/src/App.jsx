@@ -102,6 +102,7 @@ export default function App() {
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} mira={mira} onOpenSettings={openSettings} onToggleTheme={toggleTheme} />
       <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} mira={mira} />
+      {mira.screenOn && <div className="screen-glow" aria-hidden="true" />}
     </div>
   );
 }

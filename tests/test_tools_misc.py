@@ -245,6 +245,25 @@ def test_send_hotkey_requires_keys():
 
 # ---------------- masaüstü HUD ----------------
 @pytest.mark.skipif(sys.platform != "win32", reason="HUD yalnızca Windows'ta çalışır")
+def test_screen_glow_is_only_at_the_edges():
+    """Ekran izlenirken kenarlarda ışıma: ortası tamamen saydam kalmalı (ekrandaki işe engel olmasın)."""
+    from mira import desktop_hud as hud
+
+    mask = hud.glow_mask(800, 480)
+    assert mask.size == (800, 480)
+    assert mask.getpixel((3, 240)) > 180 and mask.getpixel((400, 3)) > 180  # kenarlar parlak
+    assert mask.getpixel((30, 240)) < mask.getpixel((6, 240))  # içeri doğru yumuşakça söner
+    assert mask.getpixel((400, 240)) == 0 and mask.getpixel((120, 120)) == 0  # orta saydam
+    assert mask.getpixel((0, 0)) < mask.getpixel((3, 240))  # köşeler yuvarlak
+
+    line = hud.perimeter_strip(600)
+    assert line.size == (1200, 1)
+    assert line.getpixel((10, 0)) == line.getpixel((610, 0))  # ikinci tur aynısı: kaydırınca dikiş yok
+    colors = {line.getpixel((x, 0)) for x in range(0, 600, 50)}
+    assert len(colors) > 5  # renkler kenar boyunca akıyor
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="HUD yalnızca Windows'ta çalışır")
 def test_desktop_hud_text_and_math_helpers():
     from mira import desktop_hud as hud
 
@@ -253,3 +272,14 @@ def test_desktop_hud_text_and_math_helpers():
     assert hud._lerp(0, 10, 0.25) == 2.5
     assert hud._soft(0) == 255 and hud._soft(179) == 0 and hud._soft(500) == 0
     assert set(hud.PHASE_LABEL) == set(hud.PHASE_COLOR) == set(hud.PHASE_ENERGY)
+
+
+def test_desktop_hud_keeps_its_place_on_any_monitor():
+    """Sol/üst ekrandaki (eksi koordinatlı) konum korunur; çıkarılmış ekrandaki konum geçersiz sayılır."""
+    from types import SimpleNamespace
+
+    from mira import desktop_hud as hud
+
+    fake = SimpleNamespace(p=SimpleNamespace(w=300, h=80))
+    assert hud.DesktopHud._on_a_monitor(fake, 100, 10) is True  # ana ekran
+    assert hud.DesktopHud._on_a_monitor(fake, -99999, 10) is False  # artık bağlı olmayan ekran

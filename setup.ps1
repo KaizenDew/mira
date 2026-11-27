@@ -34,7 +34,9 @@ if (-not $py) {
     Write-Host "[!] Python 3.10+ bulunamadı." -ForegroundColor Yellow
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "[*] winget ile Python 3.12 kuruluyor..." -ForegroundColor Cyan
-        winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements
+        winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements --silent
+        # winget yeni programı bu pencerenin PATH'ine eklemez
+        $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
         $py = Find-Python
     }
     if (-not $py) {
@@ -54,13 +56,20 @@ $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 Write-Host "[*] Python bağımlılıkları kuruluyor (requirements.txt)..." -ForegroundColor Cyan
 & $venvPy -m pip install --upgrade pip -q
 & $venvPy -m pip install -r requirements.txt
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[X] Python paketleri kurulamadı (internet bağlantısını kontrol edip tekrar çalıştır)." -ForegroundColor Red
+    exit 1
+}
 
 if (Get-Command npm -ErrorAction SilentlyContinue) {
     Write-Host "[*] React Web HUD kuruluyor ve derleniyor (web/)..." -ForegroundColor Cyan
     Push-Location (Join-Path $PSScriptRoot "web")
-    npm install
+    # package-lock.json varken 'npm ci' her bilgisayarda birebir aynı sürümleri kurar
+    if (Test-Path "package-lock.json") { npm ci } else { npm install }
     npm run build
+    $webOk = $LASTEXITCODE -eq 0
     Pop-Location
+    if (-not $webOk) { Write-Host "[!] Web arayüzü derlenemedi; yukarıdaki hataya bak." -ForegroundColor Yellow }
 } else {
     Write-Host "[!] Node.js/npm bulunamadı. React HUD'u derlemek için Node.js 20+ kurup 'cd web; npm install; npm run build' çalıştırın." -ForegroundColor Yellow
 }

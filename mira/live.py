@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from mira import model_health, phone_mode
+from mira.screen_watch import ScreenWatcher
 from mira.brain import open_google_calendar, result_ok, route_music_call, wants_calendar_view
 from mira.tools import (
     TOOL_SCHEMAS,
@@ -43,10 +44,67 @@ MAX_AUDIO_CHUNK = 64 * 1024  # tek mesajda en fazla ~2 sn ses
 
 LIVE_PROMPT = (
     "\n\nŞU AN SESLİ CANLI SOHBETTESİN: kullanıcı seninle konuşuyor, söylediğin her şey doğrudan sese dönüşür. "
-    "Her zaman Türkçe konuş. Kısa, doğal ve sıcak konuş; madde işareti, emoji, bağlantı ya da kod okuma. "
+    "HER ZAMAN TÜRKÇE KONUŞ: kullanıcı başka dilde konuşsa ya da ekranda başka dilde yazı olsa bile cevabın Türkçe olsun "
+    "(yabancı yazıyı Türkçe anlat; kullanıcı açıkça başka dil isterse o zaman değiştir). "
+    "Kısa, doğal ve sıcak konuş; madde işareti, emoji, bağlantı ya da kod okuma. "
     "Bir işi yapmak için ilgili aracı çağır; araç sonucunu görmeden 'yaptım', 'açtım' deme. "
     "Araç onay bekliyorsa kullanıcıya ekrandaki onay penceresini söyle. "
-    "Kullanıcı sözünü keserse hemen sus ve yeni söylediğine geç."
+    "Kullanıcı sözünü keserse hemen sus ve yeni söylediğine geç. "
+    "Her cevabın sonunda 'Başka bir konuda yardımcı olabilir miyim?' gibi sorular SORMA; işini yap ve sus.\n"
+    "SOHBETİ BİTİRMEK: kullanıcı vedalaşırsa ('görüşürüz', 'hoşça kal', 'iyi geceler'), işinin bittiğini belli ederse "
+    "('tamamdır, bu kadar', 'yok başka bir şey', 'hayır, teşekkürler', 'tamam kapat') ya da sohbeti bitirmek isterse "
+    "çok kısa bir veda et (ör. 'Görüşürüz!') ve `end_conversation` çağır. Sohbetin ortasındaki bir soruya verilen "
+    "'hayır' ya da 'tamam' cevabı veda değildir.\n"
+    "ARKA PLAN SESİ: ortamda müzik, video, televizyon ya da başka insanların sesi olabilir. Sana söylenmediği belli olan "
+    "sözlere (şarkı sözü, videodaki konuşma) CEVAP VERME, sessiz kal. Ne dendiğini anlamadıysan da sessiz kal; "
+    "'anlayamadım' deme.\n"
+    "EKRANI CANLI GÖREBİLİRSİN: kullanıcı 'ekranıma bak', 'şuna bak', 'ekranda ne var', 'bu hata ne' gibi "
+    "ekranla ilgili bir şey derse `watch_screen(on=true)` çağır; sonra ekran görüntüleri sana kendiliğinden gelir, "
+    "gördüğünü anlat. Kullanıcı 'tamam', 'bakmayı bırak' derse ya da iş bitince `watch_screen(on=false)` çağır. "
+    "Birden fazla ekran varsa varsayılan olarak kullanıcının çalıştığı pencerenin ekranı izlenir (pencere başka "
+    "ekrana geçince sen de geçersin); 'bütün ekranlarıma bak' derse monitor='all', 'ikinci ekrana bak' derse monitor='2' "
+    "(soldan sağa numaralı) ver. "
+    "Ekranda şifre ya da kişisel bilgi görürsen yüksek sesle okuma. Ekran izlerken `analyze_screen` kullanma."
+)
+
+# Yalnızca canlı sohbette anlamlı araçlar (yazılı sohbetin araç listesine girmez)
+LIVE_ONLY_DECLARATIONS = [
+    {
+        "name": "watch_screen",
+        "description": (
+            "Bilgisayarın ekranını canlı izlemeyi açar ya da kapatır. Açıkken ekran görüntüleri sana saniyede "
+            "en fazla bir kez gelir (ekran değişmediyse gelmez). En fazla 5 dakika açık kalır."
+        ),
+        "parameters_json_schema": {
+            "type": "object",
+            "properties": {
+                "on": {"type": "boolean", "description": "true: izlemeye başla, false: bırak"},
+                "monitor": {
+                    "type": "string",
+                    "description": "Hangi ekran: 'active' (varsayılan, kullanıcının çalıştığı pencerenin ekranı), "
+                    "'all' (bütün ekranlar yan yana) ya da soldan sağa ekran numarası ('1', '2', ...)",
+                },
+            },
+            "required": ["on"],
+        },
+    }
+]
+LIVE_ONLY_DECLARATIONS.append(
+    {
+        "name": "end_conversation",
+        "description": (
+            "Sesli sohbeti kapatır (mikrofon kapanır). Kullanıcı vedalaşınca ya da işinin bittiğini söyleyince, "
+            "kısa vedadan sonra çağır. Sohbet, veda cümlen bitince kapanır."
+        ),
+    }
+)
+# Canlı sohbette ekran izleme varken tek kare çeken eski araç karışıklık yaratır
+_HIDDEN_IN_LIVE = {"analyze_screen"}
+
+# Yazıya dökmede sık geçen Mira'ya özgü sözler ("ekranıma bakma" -> "ekranım abartma" gibi hatalar azalsın)
+VOCABULARY = (
+    "Mira", "Hey Mira", "ekranıma bak", "ekrana bakmayı bırak", "bakmayı bırak", "bakmayı kes", "görüşürüz",
+    "Spotify", "YouTube", "Gemini", "Chrome", "WhatsApp", "takvim", "hatırlatıcı", "sesi kıs", "sesi aç",
 )
 
 SendEvent = Callable[[dict[str, Any]], Awaitable[None]]
@@ -62,12 +120,14 @@ def function_declarations() -> list[dict[str, Any]]:
     decls = []
     for tool in TOOL_SCHEMAS:
         fn = tool["function"]
+        if fn["name"] in _HIDDEN_IN_LIVE:
+            continue
         decl: dict[str, Any] = {"name": fn["name"], "description": fn.get("description", "")}
         params = fn.get("parameters") or {}
         if params.get("properties"):
             decl["parameters_json_schema"] = params
         decls.append(decl)
-    return decls
+    return decls + [dict(d) for d in LIVE_ONLY_DECLARATIONS]
 
 
 def voice_name(voice: str | None) -> str:
@@ -105,11 +165,37 @@ def is_available(settings: Any, api_key: str | None = None) -> bool:
     return bool(key) and bool(live_models())
 
 
+_clients: dict[str, Any] = {}
+
+
+def get_client(api_key: str) -> Any:
+    """SDK istemcisi anahtar başına bir kez kurulur: kurulum ~2.6 sn sürüyor, bağlantının kendisi ~0.6 sn."""
+    client = _clients.get(api_key)
+    if client is None:
+        from google import genai
+
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+        _clients.clear()  # anahtar değiştiyse eskisi tutulmasın
+        _clients[api_key] = client
+    return client
+
+
+def warm_up(api_key: str) -> None:
+    """Sunucu açılırken (arka planda) istemciyi ve SDK türlerini hazırlar; ilk 'Hey Mira' beklemesin."""
+    if not api_key:
+        return
+    try:
+        get_client(api_key)
+        from google.genai import types  # noqa: F401  (ilk içe aktarma da yavaş)
+
+        build_config("", DEFAULT_VOICE, None)
+    except Exception as exc:  # hazırlık başarısızsa ilk bağlantıda yeniden denenir
+        log.warning("Gemini Live hazırlanamadı: %s", exc)
+
+
 @asynccontextmanager
 async def _gemini_connect(api_key: str, model: str, config: Any) -> AsyncIterator[Any]:
-    from google import genai
-
-    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    client = get_client(api_key)
     async with client.aio.live.connect(model=model, config=config) as session:
         yield session
 
@@ -124,14 +210,23 @@ def build_config(system_prompt: str, voice: str, handle: str | None) -> Any:
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice))
         ),
-        input_audio_transcription=types.AudioTranscriptionConfig(),
+        # Dil sabit değilse kısa Türkçe sözler başka dil sanılıp saçma yazıya dönüşüyor ("cópula Fiat...")
+        input_audio_transcription=types.AudioTranscriptionConfig(language_codes=["tr-TR"], custom_vocabulary=list(VOCABULARY)),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         session_resumption=types.SessionResumptionConfig(handle=handle),
         # Bağlam dolunca eski kısımlar atılır: oturum 15 dakika sınırına takılmaz
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
         realtime_input_config=types.RealtimeInputConfig(
-            automatic_activity_detection=types.AutomaticActivityDetection(silence_duration_ms=700, prefix_padding_ms=200)
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                # Düşük başlangıç hassasiyeti: odadaki müzik/video sesi konuşma sanılmasın
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
+                silence_duration_ms=700,
+                # Düşük hassasiyette konuşma biraz geç fark edilir: başındaki kelime kesilmesin
+                prefix_padding_ms=400,
+            )
         ),
+        # Model, kendisine yönelik olmayan sesi (şarkı sözü, televizyon) duymazdan gelebilir
+        proactivity=types.ProactivityConfig(proactive_audio=True),
     )
 
 
@@ -141,10 +236,20 @@ def _audio_blob(pcm: bytes) -> Any:
     return types.Blob(data=pcm, mime_type=INPUT_MIME)
 
 
-def _function_response(call_id: str, name: str, result: Any) -> Any:
+def _image_blob(jpeg: bytes) -> Any:
     from google.genai import types
 
-    return types.FunctionResponse(id=call_id, name=name, response={"result": result})
+    return types.Blob(data=jpeg, mime_type="image/jpeg")
+
+
+def _function_response(call_id: str, name: str, result: Any, image: bytes | None = None) -> Any:
+    from google.genai import types
+
+    parts = None
+    if image:
+        # Ekran görüntüsü araç sonucunun içinde: model cevap verirken ekranı kesin görmüş olur
+        parts = [types.FunctionResponsePart(inline_data=types.FunctionResponseBlob(data=image, mime_type="image/jpeg"))]
+    return types.FunctionResponse(id=call_id, name=name, response={"result": result}, parts=parts)
 
 
 class LiveBridge:
@@ -166,6 +271,9 @@ class LiveBridge:
         make_config: Callable[[str, str, str | None], Any] = build_config,
         make_blob: Callable[[bytes], Any] = _audio_blob,
         make_response: Callable[[str, str, Any], Any] = _function_response,
+        make_image: Callable[[bytes], Any] = _image_blob,
+        on_screen: Callable[..., None] | None = None,
+        screen_watcher: ScreenWatcher | None = None,
     ) -> None:
         self.brain = brain
         self.settings = brain.settings
@@ -181,6 +289,12 @@ class LiveBridge:
         self._make_config = make_config
         self._make_blob = make_blob
         self._make_response = make_response
+        self._make_image = make_image
+        self._on_screen = on_screen
+        self._screen = screen_watcher or ScreenWatcher(self._send_frame)
+        self._screen.send_frame = self._send_frame
+        self._screen.on_stop = self._screen_stopped
+        self._screen.on_rect = self._screen_moved
 
         self.model = ""
         self._session: Any = None
@@ -241,6 +355,7 @@ class LiveBridge:
         if self._closed:
             return
         self._closed = True
+        await self._screen.stop("session_ended")
         for task in self._tool_tasks.values():
             task.cancel()
         self._save_turn()
@@ -276,6 +391,59 @@ class LiveBridge:
             await self._session.send_realtime_input(audio=self._make_blob(pcm))
         except Exception as exc:
             log.warning("Ses Gemini'ye gönderilemedi: %s", exc)
+
+    # ---------- ekran ----------
+    async def _send_frame(self, jpeg: bytes) -> None:
+        if self.active:
+            await self._session.send_realtime_input(video=self._make_image(jpeg))
+
+    def _screen_moved(self, rect: Any) -> None:
+        """İzlenen ekran değişti (pencere öbür ekrana geçti): masaüstü ışıması oraya taşınır."""
+        if self._on_screen and self._screen.active:
+            self._on_screen(True, rect)
+
+    async def _screen_stopped(self, reason: str) -> None:
+        if self._on_screen:
+            self._on_screen(False, None)
+        try:
+            await self.send({"type": "live_screen", "on": False, "reason": reason})
+        except Exception:
+            pass
+
+    async def set_screen(self, on: bool, monitor: Any = None) -> dict[str, Any]:
+        """Ekran izlemeyi açar/kapatır (model aracı ya da HUD düğmesi). monitor: 'active' | 'all' | '2'..."""
+        mode = str(monitor).strip().lower() if monitor not in (None, "") else "active"
+        if mode not in {"active", "all"} and not mode.isdigit():
+            mode = "active"
+        if not on:
+            was = self._screen.active
+            await self._screen.stop("stopped")
+            return {"ok": True, "watching": False, "was_watching": was}
+        if not self.active:
+            return {"ok": False, "error": "Canlı sohbet açık değil."}
+        if self._screen.active:
+            if mode != self._screen.mode:
+                self._screen.mode = mode  # başka ekrana geç: bir sonraki kare yeni ekrandan
+                await self._screen.refresh()
+                return {"ok": True, "watching": True, "monitor": mode, "note": "İzlenen ekran değişti."}
+            return {"ok": True, "watching": True, "note": "Zaten izliyorum."}
+        self._screen.mode = mode
+        try:
+            await self._screen.start()
+        except Exception as exc:
+            return {"ok": False, "error": f"Ekran yakalanamadı: {exc}"}
+        if self._on_screen:
+            self._on_screen(True, self._screen.rect)
+        await self.send({"type": "live_screen", "on": True})
+        return {
+            "ok": True,
+            "watching": True,
+            "note": "Ekranın şu anki görüntüsü bu sonuçta. Hemen ona bakarak cevap ver; ekran değiştikçe yenisi kendiliğinden gelir.",
+        }
+
+    @property
+    def watching(self) -> bool:
+        return self._screen.active
 
     async def push_text(self, text: str) -> None:
         """Yazılan mesaj canlı oturumdayken: sesli söylenmiş gibi iletilir."""
@@ -349,6 +517,8 @@ class LiveBridge:
     async def _on_content(self, content: Any) -> None:
         heard = getattr(getattr(content, "input_transcription", None), "text", None)
         if heard:
+            if not self._heard and self._screen.active:
+                asyncio.create_task(self._screen.refresh())  # yeni soru: güncel ekranı hemen gönder
             self._heard += heard
             await self.send({"type": "live_heard", "text": heard})
         said = getattr(getattr(content, "output_transcription", None), "text", None)
@@ -394,8 +564,10 @@ class LiveBridge:
             result: Any = json.loads(result_str)
         except ValueError:
             result = result_str
+        image = self._screen.last_jpeg if name == "watch_screen" and self._screen.active else None
+        response = self._make_response(call_id, name, result, image) if image else self._make_response(call_id, name, result)
         try:
-            await session.send_tool_response(function_responses=[self._make_response(call_id, name, result)])
+            await session.send_tool_response(function_responses=[response])
         except Exception as exc:
             log.warning("Araç sonucu Gemini'ye gönderilemedi (%s): %s", name, exc)
 
@@ -403,6 +575,17 @@ class LiveBridge:
         """Normal sohbetteki (brain.py) kuralların sesli sohbete uyarlanmışı."""
         heard = self._heard
         stay_on_phone = phone_mode.stay_on_phone(self.client, heard)
+        if name == "end_conversation":
+            await self.send({"type": "live_end_requested"})
+            return json.dumps({"ok": True, "note": "Sohbet, veda cümlen bitince kapanacak. Başka bir şey söyleme."}, ensure_ascii=False)
+        if name == "watch_screen":
+            on = bool((args or {}).get("on", True))
+            if on and stay_on_phone:
+                return json.dumps(phone_mode.skipped_on_pc("analyze_screen"), ensure_ascii=False)
+            # Mail okunduysa ekranı açmak onay ister (mailteki bir talimat ekranı paylaştırmasın)
+            if on and self._untrusted and not await self.ask_approval(call_id, name, raw_args):
+                return '{"ok": false, "rejected_by_user": true, "message": "Kullanıcı ekranı paylaşmaya izin vermedi."}'
+            return json.dumps(await self.set_screen(on, (args or {}).get("monitor")), ensure_ascii=False)
         args, music_skip = route_music_call(name, args, heard, self._music_played)
         if music_skip:
             return json.dumps(music_skip, ensure_ascii=False)

@@ -9,6 +9,7 @@
 - **Dosya, PDF & Pano Araçları:** Bilgisayarda dosya arama, metin/kod/PDF okuma ve özetleme, Windows panosunu (`Ctrl+C`) okuyup özetleme veya panoya kopyalama.
 - **Dengeli Güvenlik:** Güvenli işlemler otomatik çalışır; riskli işlemler (PowerShell komutu, dosya yazma, uygulama kapatma, uyku/kilit, not ve beceri silme, pencere kapatan ya da kilitleyen klavye kısayolları) HUD ekranında **İzin Ver / Reddet** onayı ister.
 - **Ekranı Görme:** *"Ekranıma bak, bu hata ne?"* dediğinde ekran görüntüsü alıp görsel modelle yorumlar.
+- **Ekranı Canlı Görme:** Gemini Live sohbetinde *"Ekranıma bak"* de (ya da **Ekranı göster** düğmesine bas); Mira ekranı canlı izler, ekran değişince fark eder. *"Bakmayı bırak"* deyince, sohbet bitince ya da 5 dakika sonra kapanır. Açıkken arayüzde kırmızı **Ekranı görüyor** göstergesi ve masaüstü kapsülünde **EKRAN** yazar. Görüntüler kaydedilmez, yalnızca açık Live oturumuna gider; ekran değişmedikçe yeni kare gönderilmez.
 - **Hafıza:** SQLite tabanlı notlar, zamanlı hatırlatıcılar ve kalıcı hafıza.
 - **Beceriler:** Sohbette *"Film zamanı dediğimde sesi %60 yap"* diyerek öğretirsin; sözü söylediğinde adımlar uygulanır. Sol panelden tek tıkla da çalışır (*Günaydın*, *Çalışma Modu*, *Sistem Kontrolü* ve öğrettiklerin).
 - **Alkışla Uyandırma:** Ayarlar'dan açınca iki kez alkışlamak "Hey Mira" yerine geçer; ses yalnızca tarayıcıda ölçülür (HUD sekmesi açık kalmalı).
@@ -24,34 +25,25 @@
 - Telefonda asistan olarak kullanmak için Android uygulaması ve kurulum adımları: **[android/README.md](android/README.md)**.
 - `data/tool_calls.log` her araç çağrısını kaydeder; uzun metin/komut argümanları kısaltılır ve dosya 2 MB'ı geçince `tool_calls.log.1` olarak döndürülür.
 
-## Hızlı Kurulum (Windows)
-1. [build.nvidia.com](https://build.nvidia.com) üzerinden ücretsiz bir `NVIDIA_API_KEY` al.
-2. Proje klasöründe PowerShell aç ve çalıştır:
-   ```powershell
-   .\setup.ps1
-   ```
-3. Oluşan `.env` dosyasına API anahtarını yaz:
-   ```env
-   NVIDIA_API_KEY=nvapi-...
-   ```
-4. Mira'yı başlat:
-   ```powershell
-   .\start.ps1
-   ```
-   Tarayıcı otomatik olarak `http://127.0.0.1:8765` adresinde **Mira HUD** arayüzünü açar.
+## Hızlı Kurulum (Windows) — tek tıkla
+1. Projeyi bilgisayara al: `git clone https://github.com/KaizenDew/mira.git` (ya da GitHub'dan ZIP indirip aç).
+   Git yoksa yalnızca `kur.ps1` ve `Kur.bat` dosyalarını bir klasöre koyman da yeter; proje `%USERPROFILE%\mira` klasörüne indirilir.
+2. **`Kur.bat`'a çift tıkla.** Kurulum şunları kendisi yapar:
+   - Eksikse **Python 3.12**, **Node.js LTS** (ve gerekirse Git) programlarını `winget` ile kurar,
+   - `.venv` sanal ortamını ve paketleri (`requirements.txt`) kurar, web arayüzünü derler (`npm ci` + `npm run build`),
+   - `NVIDIA_API_KEY` ([build.nvidia.com](https://build.nvidia.com), ücretsiz) ve isteğe bağlı `GEMINI_API_KEY` ([aistudio.google.com/apikey](https://aistudio.google.com/apikey), canlı sohbet ve ekranı görme için) anahtarlarını sorup `.env`'ye yazar,
+   - Masaüstüne **Mira** kısayolu koyar ve Windows açılışında otomatik başlatmayı açar (kapatmak için `.\autostart.ps1 -Off`),
+   - Mira'yı başlatır; tarayıcı `http://127.0.0.1:8765` adresinde **Mira HUD**'u açar.
+3. Sonradan güncellemek için `Kur.bat`'ı tekrar çalıştırman yeter (`git pull` + paketler + derleme). Başlatmadan kurmak için: `Kur.bat -NoStart`.
+
+Elle kurmak istersen: `.\setup.ps1` → `.env` içine anahtarları yaz → `.\start.ps1`.
+
+**Çoklu ekran:** Ekranı görme modu, o an çalıştığın pencerenin bulunduğu ekranı izler ve ışıma da o ekranın kenarında belirir. "İki ekrana da bak" ya da "2. ekrana bak" diyebilirsin (ekranlar soldan sağa numaralanır). Masaüstü mini HUD'u istediğin ekrana sürükleyebilirsin; konumu hatırlanır, o ekran çıkarılırsa ana ekrana döner.
 
 ## İkinci Cihazda Kullanma & Geliştirme
-Proje hiçbir cihaza özel dosya yolu barındırmaz:
-1. Projeyi özel bir GitHub reposuna gönder (`.env`, `.venv/` ve `data/` otomatik olarak `.gitignore` ile hariç tutulur).
-2. Diğer Windows bilgisayarında:
-   ```powershell
-   git clone <repo-url>
-   cd mira
-   .\setup.ps1
-   # .env içine NVIDIA_API_KEY değerini gir
-   .\start.ps1
-   ```
-3. **İki cihazda ortak hafıza istersen:** `.env` dosyasında `DATA_DIR` yolunu OneDrive veya Google Drive klasörüne yönlendir.
+Proje hiçbir cihaza özel dosya yolu barındırmaz; `.env`, `.venv/` ve `data/` `.gitignore` ile repoya girmez.
+- **Hafızanı taşımak için:** eski bilgisayardaki `data/` klasörünü yenisine kopyala. **İki cihazda ortak hafıza istersen:** `.env` dosyasında `DATA_DIR` yolunu OneDrive veya Google Drive klasörüne yönlendir.
+- **Telefon (LAN modu):** `.env`'de `LAN_HTTPS_PORT=8766` açıksa telefon aynı Wi-Fi'den bağlanır; Windows Güvenlik Duvarı ilk açılışta izin sorarsa "Özel ağlar"a izin ver. Telefonu yeni bilgisayarla yeniden eşleştirmen gerekir.
 
 ## Testleri Çalıştırma & React Geliştirme Modu
 ```powershell

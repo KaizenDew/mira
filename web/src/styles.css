@@ -153,6 +153,41 @@ kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); borde
 .pill:hover { border-color: var(--accent); color: var(--text); }
 .pill-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .pill-on:hover { color: var(--accent-ink); }
+/* Ekran paylaşılırken: dikkat çeken kırmızı gösterge */
+.pill-alert { border-color: #e5484d; color: #e5484d; }
+.pill-alert:hover { background: #e5484d; color: #fff; border-color: #e5484d; }
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; animation: rec-pulse 1.4s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
+
+/* Gemini Live açıkken kürenin çevresinde dönen ince renk halkası */
+@property --halo-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+.orb-halo { position: relative; display: grid; place-items: center; border-radius: 50%; }
+.orb-halo::before {
+  content: ""; position: absolute; inset: 14%; border-radius: 50%; padding: 1.5px;
+  background: conic-gradient(from var(--halo-angle), #6096ff, #966eff, #e16edc, #ff8c78, #ffbe6e, #6ecdff, #6096ff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0; transform: scale(0.92); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+  animation: halo-spin 8s linear infinite; pointer-events: none;
+}
+.live-on .orb-halo::before { opacity: 0.75; transform: scale(1); }
+@keyframes halo-spin { to { --halo-angle: 360deg; } }
+
+/* Mira ekranı görürken sayfanın kenarında masaüstündekiyle aynı akan ışıma */
+@property --glow-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+.screen-glow, .screen-glow::after {
+  position: fixed; inset: 0; pointer-events: none; z-index: 60; padding: 3px;
+  background: conic-gradient(from var(--glow-angle), #6096ff, #966eff, #e16edc, #ff8c78, #ffbe6e, #6ecdff, #6096ff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: glow-spin 14s linear infinite, glow-in 0.6s var(--ease) both;
+}
+.screen-glow { filter: blur(10px); padding: 6px; opacity: 0.9; }
+.screen-glow::after { content: ""; filter: none; opacity: 0.8; animation: glow-spin 14s linear infinite, glow-breathe 3.2s ease-in-out infinite; }
+@keyframes glow-spin { to { --glow-angle: 360deg; } }
+@keyframes glow-breathe { 50% { opacity: 0.45; } }
+@keyframes glow-in { from { opacity: 0; } }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line-strong); font-weight: 600; font-size: 14px; background: transparent; }
 .btn.sm { height: 30px; padding: 0 12px; font-size: 13px; }

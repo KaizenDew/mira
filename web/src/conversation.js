@@ -8,6 +8,8 @@ const END_PHRASES = [
   "bu kadar", "şimdilik bu kadar", "tamam bu kadar", "bu kadar yeter", "yeter", "tamam yeter",
   "sohbeti bitir", "sohbeti kapat", "konuşmayı bitir", "dinlemeyi bırak", "beni dinleme", "sus artık",
   "teşekkürler bu kadar", "sağ ol bu kadar", "sağol bu kadar", "iyi geceler",
+  "kapat", "kapatabilirsin", "sohbeti kapatabilirsin", "bay", "hadi bay", "kendine iyi bak",
+  "yok başka bir şey", "başka bir şey yok", "yok bu kadar", "hayır bu kadar",
 ];
 
 const normalize = (text) =>
@@ -24,7 +26,8 @@ export function isEndPhrase(text, name = "Mira") {
   let said = normalize(text);
   const n = normalize(name);
   // Baştaki/sondaki hitap ve dolgu sözleri atılır
-  const filler = new Set(["tamam", "peki", "hadi", "o zaman", "şimdilik", "artık", "teşekkürler", "teşekkür ederim", "sağ ol", "sağol", "hey", n]);
+  // "tamamdır" ve "eyvallah" tek başına veda değildir (onay olabilir); başka bir vedayla birlikteyse atılır
+  const filler = new Set(["tamam", "tamamdır", "eyvallah", "peki", "hadi", "o zaman", "şimdilik", "artık", "teşekkürler", "teşekkür ederim", "sağ ol", "sağol", "hey", n]);
   let changed = true;
   while (changed && said) {
     changed = false;

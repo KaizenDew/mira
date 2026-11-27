@@ -186,6 +186,15 @@ user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctyp
 for _fn in ("ShowWindow", "DestroyWindow", "SetForegroundWindow"):
     getattr(user32, _fn).argtypes = [wintypes.HWND] + ([ctypes.c_int] if _fn == "ShowWindow" else [])
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+try:
+    user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+except AttributeError:  # çok eski Windows
+    pass
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HANDLE
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
 gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 gdi32.CreateCompatibleDC.restype = wintypes.HDC
 gdi32.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.c_void_p, wintypes.UINT,
@@ -196,6 +205,8 @@ kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 WS_POPUP = 0x80000000
 WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x8, 0x80, 0x08000000
+WS_EX_TRANSPARENT = 0x20  # fare tıklamaları alttaki pencereye geçer
+WDA_EXCLUDEFROMCAPTURE = 0x11  # Windows 10 2004+: pencere ekran görüntülerinde görünmez
 WM_DESTROY, WM_TIMER, WM_NCHITTEST, WM_LBUTTONUP, WM_MOUSEACTIVATE = 0x0002, 0x0113, 0x0084, 0x0202, 0x0021
 WM_NCRBUTTONUP, WM_NCLBUTTONDBLCLK, WM_EXITSIZEMOVE, WM_SETCURSOR, WM_RBUTTONUP = 0x00A5, 0x00A3, 0x0232, 0x0020, 0x0205
 HTCLIENT, HTCAPTION, HTTRANSPARENT = 1, 2, -1
@@ -531,6 +542,212 @@ class Painter:
         return hit
 
 
+# ================================================================ ekran ışıması
+GLOW_PALETTE = (  # kenar boyunca akan renkler (Mira'nın sıcak tonları + soğuk vurgu)
+    (96, 150, 255),
+    (150, 110, 255),
+    (225, 110, 220),
+    (255, 140, 120),
+    (255, 190, 110),
+    (110, 205, 255),
+)
+GLOW_THICKNESS = 64  # mantıksal px: ışımanın kenardan içeri uzandığı en fazla mesafe
+GLOW_FPS_MS = 100  # 10 kare/sn: yavaş akan renk için yeterli, işlemciyi yormaz
+GLOW_FLOW_SECONDS = 14.0  # renklerin ekranı bir kez dolaşma süresi
+GLOW_RECOLOR_SECONDS = 0.25  # renkler 4 kez/sn yeniden çizilir; arada yalnızca parlaklık değişir (neredeyse bedava)
+
+
+def glow_mask(width: int, height: int, scale: float = 1.0) -> Image.Image:
+    """Kenarlarda yumuşak, köşeleri yuvarlak ışıma; ortası tamamen saydam (bir kez çizilir)."""
+    s = max(0.75, scale)
+    radius = int(22 * s)
+    halo = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(halo).rounded_rectangle((0, 0, width - 1, height - 1), radius=radius, outline=255, width=int(14 * s))
+    halo = halo.filter(ImageFilter.GaussianBlur(14 * s))
+    halo = halo.point(lambda v: min(255, int(v * 1.9)))
+    core = Image.new("L", (width, height), 0)
+    inset = int(2 * s)
+    ImageDraw.Draw(core).rounded_rectangle(
+        (inset, inset, width - 1 - inset, height - 1 - inset), radius=max(1, radius - inset), outline=230, width=max(2, int(2.5 * s))
+    )
+    core = core.filter(ImageFilter.GaussianBlur(1.2 * s))
+    return ImageChops.lighter(halo, core)
+
+
+def perimeter_strip(length: int) -> Image.Image:
+    """Paletin yumuşak geçişli, kendini tekrarlayan 1 piksel yüksekliğinde şeridi (iki tur, kaydırmak için)."""
+    n = len(GLOW_PALETTE)
+    line = Image.new("RGB", (length * 2, 1))
+    px = line.load()
+    for x in range(length * 2):
+        f = (x % length) / length * n
+        i = int(f) % n
+        t = f - int(f)
+        t = t * t * (3 - 2 * t)  # yumuşak geçiş
+        a, b = GLOW_PALETTE[i], GLOW_PALETTE[(i + 1) % n]
+        r, g, bl = (int(a[k] + (b[k] - a[k]) * t) for k in range(3))
+        px[x, 0] = (bl, g, r)  # Windows BGRA bekler: kanallar baştan ters saklanır, her karede çevrilmez
+    return line
+
+
+class _Strip:
+    """Ekran kenarındaki tek bir ince, tıklanamayan, ekran görüntüsüne girmeyen katmanlı pencere."""
+
+    def __init__(self, hinst, x: int, y: int, w: int, h: int, mask: Image.Image) -> None:
+        self.x, self.y, self.w, self.h = x, y, w, h
+        self.mask = mask
+        self.hwnd = user32.CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            "MiraScreenGlow", "Mira ekranı görüyor", WS_POPUP, x, y, w, h, None, None, hinst, None,
+        )
+        try:
+            user32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
+        except Exception:
+            pass
+        self.screen_dc = user32.GetDC(None)
+        self.mem_dc = gdi32.CreateCompatibleDC(self.screen_dc)
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth, bmi.biHeight = w, -h
+        bmi.biPlanes, bmi.biBitCount = 1, 32
+        self.bits = ctypes.c_void_p()
+        self.dib = gdi32.CreateDIBSection(self.mem_dc, ctypes.byref(bmi), 0, ctypes.byref(self.bits), None, 0)
+        gdi32.SelectObject(self.mem_dc, self.dib)
+
+    def destroy(self) -> None:
+        user32.DestroyWindow(self.hwnd)
+        gdi32.DeleteDC(self.mem_dc)
+        gdi32.DeleteObject(self.dib)
+        user32.ReleaseDC(None, self.screen_dc)
+
+    def paint(self, color: Image.Image, alpha: int) -> None:
+        layer = color.convert("RGBA")  # renkler zaten BGR sırasında (bkz. perimeter_strip)
+        layer.putalpha(self.mask)
+        data = layer.convert("RGBa").tobytes()  # önceden çarpılmış alfa
+        ctypes.memmove(self.bits, data, len(data))
+        size = wintypes.SIZE(self.w, self.h)
+        src = wintypes.POINT(0, 0)
+        blend = BLENDFUNCTION(0, 0, max(0, min(255, alpha)), 1)
+        user32.UpdateLayeredWindow(self.hwnd, self.screen_dc, None, ctypes.byref(size), self.mem_dc, ctypes.byref(src), 0, ctypes.byref(blend), 2)
+
+    def set_alpha(self, alpha: int) -> None:
+        """Görüntü aynı, yalnızca genel saydamlık: kaynak DC'siz çağrı neredeyse hiç iş yapmaz."""
+        blend = BLENDFUNCTION(0, 0, max(0, min(255, alpha)), 1)
+        user32.UpdateLayeredWindow(self.hwnd, None, None, None, None, None, 0, ctypes.byref(blend), 2)
+
+    def show(self, on: bool) -> None:
+        user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE if on else SW_HIDE)
+        if on:
+            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+
+class ScreenGlow:
+    """Mira ekranı canlı izlerken birincil ekranın kenarlarında akan, renkli, yumuşak ışıma.
+
+    Dört ince kenar penceresinden oluşur (tam ekran pencereye göre çok daha az piksel güncellenir),
+    tıklamaları geçirir ve ekran görüntülerine girmez (Gemini çerçeveyi görmez). Yalnızca izleme
+    sırasında çalışır.
+    """
+
+    def __init__(self, scale: float, hinst) -> None:
+        self.scale = scale
+        self.hinst = hinst
+        self.visible = False
+        self.alpha = 0.0
+        self.t = 0.0
+        self.last = 0.0
+        self.last_color = -1.0
+        self.rect: tuple[int, int, int, int] | None = None
+        self.strips: list[_Strip] = []
+        self._wndproc = WNDPROC(lambda h, m, w, l: user32.DefWindowProcW(h, m, w, l))
+        wc = WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = "MiraScreenGlow"
+        user32.RegisterClassExW(ctypes.byref(wc))
+
+    @property
+    def hwnd(self):
+        return self.strips[0].hwnd if self.strips else None
+
+    def _create(self, rect: tuple[int, int, int, int] | None) -> None:
+        """Işımayı izlenen ekranın (rect) kenarlarına kurar; rect yoksa ana ekran."""
+        for s in self.strips:
+            s.destroy()
+        if rect:
+            X, Y, W, H = (int(v) for v in rect)
+        else:
+            X, Y, W, H = 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+        self.rect = (X, Y, W, H) if rect else None
+        T = max(24, int(GLOW_THICKNESS * self.scale))
+        self.W, self.H, self.T = W, H, T
+        mask = glow_mask(W, H, self.scale)
+        boxes = {  # (x, y, w, h): üst ve alt tam genişlik, yanlar aradaki yükseklik
+            "top": (0, 0, W, T),
+            "bottom": (0, H - T, W, T),
+            "left": (0, T, T, H - 2 * T),
+            "right": (W - T, T, T, H - 2 * T),
+        }
+        self.strips = []
+        for name, (x, y, w, h) in boxes.items():
+            strip = _Strip(self.hinst, X + x, Y + y, w, h, mask.crop((x, y, x + w, y + h)))
+            strip.name = name
+            self.strips.append(strip)
+        self.perimeter = 2 * W + 2 * H
+        self.line = perimeter_strip(self.perimeter)
+
+    def _colors(self, strip: "_Strip", offset: int) -> Image.Image:
+        # Renk, kenar boyunca saat yönünde ilerleyen konuma göre seçilir: üst -> sağ -> alt -> sol
+        W, H, T = self.W, self.H, self.T
+        start = {"top": 0, "right": W + T, "bottom": W + H, "left": 2 * W + H + T}[strip.name]
+        length = strip.w if strip.name in ("top", "bottom") else strip.h
+        seg = self.line.crop((offset + start, 0, offset + start + length, 1))
+        if strip.name in ("bottom", "left"):
+            seg = seg.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        if strip.name in ("left", "right"):
+            seg = seg.transpose(Image.Transpose.ROTATE_270).resize((strip.w, strip.h), Image.Resampling.NEAREST)
+        else:
+            seg = seg.resize((strip.w, strip.h), Image.Resampling.NEAREST)
+        return seg
+
+    def update(self, on: bool, now: float, rect=None) -> None:
+        if not on and not self.visible:
+            return
+        if now - self.last < GLOW_FPS_MS / 1000:
+            return
+        dt = min(0.3, now - self.last) if self.last else GLOW_FPS_MS / 1000
+        self.last = now
+        rect = tuple(int(v) for v in rect) if rect else None
+        if on and (not self.strips or rect != self.rect):
+            # İlk açılış ya da izlenen ekran değişti (çoklu ekran): ışıma o ekrana taşınır
+            self._create(rect)
+            self.visible = False
+        self.t += dt
+        target = 1.0 if on else 0.0
+        self.alpha += (target - self.alpha) * (0.25 if on else 0.3)
+        if not on and self.alpha < 0.03:
+            self.alpha = 0.0
+            self.visible = False
+            for s in self.strips:
+                s.show(False)
+            return
+        breathe = 0.8 + 0.2 * (0.5 + 0.5 * math.sin(self.t * 2.0))
+        alpha = int(255 * self.alpha * breathe)
+        if now - self.last_color >= GLOW_RECOLOR_SECONDS or not self.visible:
+            self.last_color = now
+            offset = int((self.t / GLOW_FLOW_SECONDS % 1.0) * self.perimeter)
+            for s in self.strips:
+                s.paint(self._colors(s, offset), alpha)
+        else:
+            for s in self.strips:
+                s.set_alpha(alpha)
+        if on and not self.visible:
+            self.visible = True
+            for s in self.strips:
+                s.show(True)
+
+
 # ================================================================ pencere
 class DesktopHud:
     def __init__(self, base_url: str) -> None:
@@ -549,6 +766,7 @@ class DesktopHud:
         self.alpha = 0.0
         self.visible = False
         self.last_active = 0.0
+        self.dismissed = False  # ✕ ile bu seferlik gizlendi; Mira boşa düşünce yeniden açılır
         self.phase = "idle"
         self.tint = PHASE_COLOR["idle"]
         self.energy = 0.1
@@ -588,6 +806,7 @@ class DesktopHud:
         gdi32.SelectObject(self.mem_dc, self.dib)
 
         user32.SetTimer(self.hwnd, 1, FRAME_MS, None)
+        self.glow = ScreenGlow(self.p.s, hinst)
 
     # ---------- konum
     def _screen(self) -> tuple[int, int]:
@@ -597,12 +816,21 @@ class DesktopHud:
         sw, _ = self._screen()
         return (sw - self.p.w) // 2, int(2 * self.p.s)
 
+    def _on_a_monitor(self, x: int, y: int) -> bool:
+        """Kaydedilen konum bağlı ekranlardan birinde mi? (Çoklu ekran: sol/üst ekranlar eksi koordinatlıdır;
+        o ekran çıkarıldıysa HUD görünmez bir yerde kalmasın.)"""
+        try:
+            pt = wintypes.POINT(x + self.p.w // 2, y + 10)
+            return bool(user32.MonitorFromPoint(pt, 0))  # MONITOR_DEFAULTTONULL
+        except Exception:
+            sw, sh = self._screen()
+            return -self.p.w // 2 < x < sw - 60 and -20 < y < sh - 60
+
     def _load_position(self) -> tuple[int, int]:
         try:
             data = json.loads(POS_FILE.read_text(encoding="utf-8"))
             x, y = int(data["x"]), int(data["y"])
-            sw, sh = self._screen()
-            if -self.p.w // 2 < x < sw - 60 and -20 < y < sh - 60:
+            if self._on_a_monitor(x, y):
                 return x, y
         except Exception:
             pass
@@ -683,7 +911,9 @@ class DesktopHud:
                 if hit == "main":
                     self._command("hush" if self.phase == "speaking" else "mic")
                 elif hit == "close":
-                    user32.DestroyWindow(hwnd)
+                    # Süreci kapatma: yoksa HUD Mira yeniden başlatılana dek bir daha görünmez
+                    self.dismissed = True
+                    self.last_active = 0.0
                 return 0
             if msg in (WM_NCRBUTTONUP, WM_RBUTTONUP):
                 pt = wintypes.POINT()
@@ -706,6 +936,8 @@ class DesktopHud:
     def _should_show(self, st: dict) -> bool:
         if not self.poller.online or not st.get("clients"):
             return False
+        if st.get("screen"):
+            return True  # ekran izlenirken kapsül hep görünür: kullanıcı bilsin
         phase = st.get("phase", "idle")
         if phase in ACTIVE:
             return True
@@ -716,10 +948,17 @@ class DesktopHud:
     def _tick(self) -> None:
         st = self.poller.state
         now = time.time()
-        if self._should_show(st):
+        try:
+            self.glow.update(bool(self.poller.online and st.get("screen")), now, st.get("screen_rect"))
+        except Exception:
+            pass  # ışıma çizilemese de kapsül çalışsın
+        show = self._should_show(st)
+        if self.dismissed and not show:
+            self.dismissed = False  # gizlenen konuşma bitti: sonraki alkış / çağrıda yine görünsün
+        if show and not self.dismissed:
             self.last_active = now
             self.state = st
-        want = now - self.last_active < LINGER_SECONDS
+        want = now - self.last_active < LINGER_SECONDS and not self.dismissed
 
         if want and not self.visible:
             self.visible = True
@@ -781,7 +1020,8 @@ class DesktopHud:
         orb = p.orb(self.tint, phase, min(1.0, self.energy), self.t, self.pop)
         frame.alpha_composite(orb, (p.orb_c[0] - orb.width // 2, p.orb_c[1] - orb.height // 2))
 
-        p.draw_label(frame, name, PHASE_LABEL.get(phase, ""), self.tint, self.t, self.level, phase)
+        label = PHASE_LABEL.get(phase, "") + (" · EKRAN" if st.get("screen") else "")
+        p.draw_label(frame, name, label, self.tint, self.t, self.level, phase)
         ty = p.cap[1] + int(38 * p.s)
         if self.prev_text_img is not None and self.text_fade < 1.0:
             old = self.prev_text_img.copy()

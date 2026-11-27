@@ -72,7 +72,7 @@ registerProcessor("mira-mic", MiraMic);
  * pcm: true ise ham örnekler de gelir. Dönüş: { stop(), beep() }.
  * echoCancellation açık: Mira'nın hoparlörden çıkan sesi büyük ölçüde mikrofondan çıkarılır.
  */
-export function startMicMeter({ onFrame, onError, pcm = false, noiseSuppression = false, autoGainControl = false }) {
+export function startMicMeter({ onFrame, onError, pcm = false, noiseSuppression = false, autoGainControl = false, sampleRate = 0 }) {
   let stopped = false;
   let stream = null;
   let ctx = null;
@@ -104,7 +104,18 @@ export function startMicMeter({ onFrame, onError, pcm = false, noiseSuppression 
         audio: { echoCancellation: true, noiseSuppression, autoGainControl, channelCount: 1 },
       });
       if (stopped) return release();
-      ctx = new AudioContext();
+      // sampleRate verilirse (Gemini Live: 16 kHz) dönüşümü tarayıcı kendi kaliteli süzgeciyle yapar.
+      // Elle ortalama alarak indirgemek yüksek sesleri konuşma bandına katlıyor, tanımayı bozuyordu.
+      ctx = sampleRate ? new AudioContext({ sampleRate }) : new AudioContext();
+      let source;
+      try {
+        source = ctx.createMediaStreamSource(stream);
+      } catch {
+        // Bazı tarayıcılar mikrofonu farklı hızdaki bağlama bağlamaz: varsayılan hıza dön
+        ctx.close().catch(() => {});
+        ctx = new AudioContext();
+        source = ctx.createMediaStreamSource(stream);
+      }
       const url = URL.createObjectURL(new Blob([workletSource()], { type: "text/javascript" }));
       try {
         await ctx.audioWorklet.addModule(url);
@@ -117,7 +128,7 @@ export function startMicMeter({ onFrame, onError, pcm = false, noiseSuppression 
       meter.port.onmessage = (e) => { if (!stopped) onFrame(e.data, rate); };
       const mute = ctx.createGain();
       mute.gain.value = 0; // düğüm çalışsın ama mikrofon hoparlöre gitmesin
-      ctx.createMediaStreamSource(stream).connect(meter).connect(mute).connect(ctx.destination);
+      source.connect(meter).connect(mute).connect(ctx.destination);
       window.addEventListener("pointerdown", wake);
       window.addEventListener("keydown", wake);
       wake();

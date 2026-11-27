@@ -85,3 +85,13 @@ test("gürültülü odada eşik yükselir", () => {
   d.reset();
   assert.equal(run(d, frames(0.2, 600)), true);
 });
+
+test("gerçek kullanımda duyulan vedalar", () => {
+  // Gemini'nin duyduğu: "tamamdır" (tek başına onay), sonra "Hayır." (başka bir şey var mı sorusuna)
+  for (const said of ["Tamamdır, görüşürüz.", "Yok başka bir şey", "kapatabilirsin", "Eyvallah görüşürüz", "Hadi bay"]) {
+    assert.equal(isEndPhrase(said), true, said);
+  }
+  for (const said of ["tamamdır", "eyvallah", "Hayır.", "hayır"]) {
+    assert.equal(isEndPhrase(said), false, said); // bunları Gemini bağlamdan anlar (end_conversation)
+  }
+});

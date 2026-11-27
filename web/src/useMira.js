@@ -59,6 +59,7 @@ export function useMira() {
   // Gemini Live: açıksa ve kullanılabiliyorsa canlı sohbet Gemini ile yapılır, değilse ücretsiz sisteme döner
   const [geminiLive, setGeminiLive] = useState(() => readSetting("mira.geminiLive", "1") === "1");
   const [liveState, setLiveState] = useState("off"); // off | connecting | on
+  const [screenOn, setScreenOn] = useState(false); // Gemini Live ekranı canlı görüyor mu
 
   const wsRef = useRef(null);
   const activeIdRef = useRef(null);
@@ -87,6 +88,7 @@ export function useMira() {
   const startLiveRef = useRef(null);
   const stopLiveRef = useRef(null);
   const liveEventRef = useRef(null);
+  const micLevelRef = useRef(0); // canlı sohbette mikrofon düzeyi (küre için, 0..1)
 
   useEffect(() => { wakeRef.current = wakeMode; }, [wakeMode]);
   useEffect(() => { speakRef.current = speak; }, [speak]);
@@ -608,12 +610,15 @@ export function useMira() {
     const ws = wsRef.current;
     if (sendStop && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_stop" }));
     clearTimeout(L.idleTimer);
+    clearTimeout(L.endTimer);
+    micLevelRef.current = 0;
     L.mic?.stop();
     L.player?.close();
     analyserRef.current = L.prevAnalyser;
     Object.assign(L, { active: false, ready: false, mic: null, player: null, chunker: null, heardId: null, heardText: "", endAfterReply: false });
     finishLiveReply();
     setLiveState("off");
+    setScreenOn(false);
     setListening(false);
     setHeard("");
     setPhase("idle");
@@ -661,9 +666,13 @@ export function useMira() {
     });
     L.mic = startMicMeter({
       pcm: true,
+      sampleRate: 16000, // Gemini Live 16 kHz bekler; tarayıcı kaliteli dönüştürür
       noiseSuppression: true,
       autoGainControl: true,
-      onFrame: (frame, rate) => { if (frame.samples) liveRef.current.chunker?.push(frame.samples, rate); },
+      onFrame: (frame, rate) => {
+        micLevelRef.current = micLevelRef.current * 0.8 + (frame.rms || 0) * 0.2;
+        if (frame.samples) liveRef.current.chunker?.push(frame.samples, rate);
+      },
       onError: (message) => {
         addNote(message, "error");
         endConversationRef.current?.();
@@ -729,6 +738,20 @@ export function useMira() {
           setHeard(L.heardText.trim());
           break;
         }
+        case "live_screen":
+          setScreenOn(Boolean(msg.on));
+          if (!msg.on && msg.reason === "timeout") addNote("Ekranı 5 dakikadır izliyordum, kapattım. Yeniden bakmamı istersen söyle.", "muted");
+          if (!msg.on && msg.reason === "error") addNote("Ekran görüntüsü alınamadı (kilit ekranı ya da yönetici penceresi olabilir).", "error");
+          break;
+        case "live_end_requested":
+          // Gemini vedalaştığını anladı: veda cümlesi çalınıp bitince kapanır; ses hiç gelmezse kısa süre sonra
+          L.endAfterReply = true;
+          clearTimeout(L.idleTimer);
+          clearTimeout(L.endTimer);
+          L.endTimer = setTimeout(() => {
+            if (liveRef.current.active && !liveRef.current.player?.playing) endConversationRef.current?.();
+          }, 2500);
+          break;
         case "live_interrupted":
           L.player?.stop();
           finishLiveReply();
@@ -782,6 +805,13 @@ export function useMira() {
     stopLive({ sendStop: false });
     endConversationRef.current?.();
   }, [connected, stopLive]);
+
+  // HUD düğmesi: ekranı göster / bırak (sesle "ekranıma bak" demekle aynı)
+  const toggleScreen = useCallback((on) => {
+    const ws = wsRef.current;
+    if (!liveRef.current.active || ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "live_screen", on }));
+  }, []);
 
   const toggleGeminiLive = useCallback((on) => {
     setGeminiLive(on);
@@ -910,11 +940,11 @@ export function useMira() {
 
   return {
     config, connected, phase, busy, messages, status, series, memory,
-    voice, speak, thinking, wakeMode, listening, heard, speechSupported, analyserRef,
+    voice, speak, thinking, wakeMode, listening, heard, speechSupported, analyserRef, micLevelRef,
     send, cancel, approve, clear, hush, toggleMic, toggleWake,
     clapMode, clapSensitivity, clapHeard, clapError, toggleClap, chooseClapSensitivity,
     liveChat, bargeIn, conversing, toggleLiveChat, toggleBargeIn, endConversation: hush,
-    geminiLive, liveState, toggleGeminiLive,
+    geminiLive, liveState, toggleGeminiLive, screenOn, toggleScreen,
     setSpeak, setThinking, chooseVoice, testVoice, saveVoiceKeys,
     addRoutine, deleteRoutine, media, refreshMemory,
   };

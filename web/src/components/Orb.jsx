@@ -8,7 +8,7 @@ const IDLE_FPS = 15;
 const ACTIVE_FPS = 30;
 const COLOR_REFRESH_MS = 500; // stil okumak pahalı: her karede değil, arada bir
 
-export default function Orb({ phase, analyserRef, size = 220 }) {
+export default function Orb({ phase, analyserRef, micLevelRef, size = 220 }) {
   const canvasRef = useRef(null);
   const phaseRef = useRef(phase);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
@@ -56,6 +56,9 @@ export default function Orb({ phase, analyserRef, size = 220 }) {
         let sum = 0;
         for (let i = 2; i < 48; i++) sum += freq[i];
         audio = sum / (46 * 255);
+      } else if (p === "listening" && micLevelRef?.current) {
+        // Gemini Live dinlerken: kullanıcının sesi küreyi canlandırır ("seni duyuyorum")
+        audio = Math.min(1, micLevelRef.current * 9);
       }
       const target = Math.max(PHASE_ENERGY[p] ?? 0.15, audio * 1.6);
       level += (target - level) * (1 - Math.pow(0.92, step));

@@ -13,13 +13,12 @@ from mira.config import Settings
 
 
 def _capture_screen_jpeg_b64(max_width: int = 1280) -> str:
-    import mss
     from PIL import Image
 
-    with mss.mss() as sct:
-        monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-        raw = sct.grab(monitor)
-        img = Image.frombytes("RGB", raw.size, raw.rgb)
+    from mira.screen_watch import capture
+
+    # Çalışılan pencerenin ekranı (eskiden mss'in 1. ekranı: iki ekranda yanlış ekran olabiliyordu)
+    img, _, _ = capture("active")
 
     if img.width > max_width:
         ratio = max_width / img.width

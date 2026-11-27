@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Mic, MicOff, Pause, Plus, Rocket, SkipBack, SkipForward, Sparkles, Trash2, VolumeX, X } from "lucide-react";
+import { Mic, MicOff, Monitor, Pause, Plus, Rocket, SkipBack, SkipForward, Sparkles, Trash2, VolumeX, X } from "lucide-react";
 import Orb from "./Orb.jsx";
 import { PHASE_LABEL } from "../labels.js";
 
 export default function Presence({ mira }) {
-  const { phase, analyserRef, listening, speechSupported, toggleMic, wakeMode, clapMode, conversing, endConversation, liveState, memory, send, media, hush, addRoutine, deleteRoutine, config } = mira;
+  const { phase, analyserRef, micLevelRef, listening, speechSupported, toggleMic, wakeMode, clapMode, conversing, endConversation, liveState, screenOn, toggleScreen, memory, send, media, hush, addRoutine, deleteRoutine, config } = mira;
   const [adding, setAdding] = useState(false);
   const [rName, setRName] = useState("");
   const [rPrompt, setRPrompt] = useState("");
@@ -23,8 +23,10 @@ export default function Presence({ mira }) {
 
   return (
     <aside className="panel presence" aria-label={`${config.assistant_name} durumu`}>
-      <div className={`orb-wrap phase-${phase}`}>
-        <Orb phase={phase} analyserRef={analyserRef} />
+      <div className={`orb-wrap phase-${phase} ${liveState === "on" ? "live-on" : ""}`}>
+        <div className="orb-halo">
+          <Orb phase={phase} analyserRef={analyserRef} micLevelRef={micLevelRef} />
+        </div>
         <p className="phase" aria-live="polite">
           {PHASE_LABEL[phase]}
           {wakeMode && phase === "idle" && <small className="wake-hint"> · "Hey {config.assistant_name}" açık</small>}
@@ -46,6 +48,17 @@ export default function Presence({ mira }) {
             <button type="button" className="pill" onClick={endConversation} title="Sohbeti bitir (Esc)">
               <X size={15} /> Sohbeti bitir
             </button>
+          )}
+          {liveState === "on" && (
+            screenOn ? (
+              <button type="button" className="pill pill-alert" onClick={() => toggleScreen(false)} title="Ekranı paylaşmayı bırak">
+                <span className="rec-dot" aria-hidden="true" /> Ekranı görüyor · Bırak
+              </button>
+            ) : (
+              <button type="button" className="pill" onClick={() => toggleScreen(true)} title={`${config.assistant_name} ekranını canlı görsün ("ekranıma bak" demekle aynı)`}>
+                <Monitor size={15} /> Ekranı göster
+              </button>
+            )
           )}
         </div>
       </div>
