@@ -4,6 +4,7 @@
 
 ## Özellikler
 - **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira **cümle cümle canlı Türkçe sesle** (`edge-tts`, Emel/Ahmet seçilebilir) cevap versin. `Esc` veya **Sustur** butonuyla anında susturabilirsin.
+- **Canlı Sohbet:** Bir kez *"Hey Mira"* de, sonra her seferinde adını söylemeden konuş; Mira konuşurken araya girersen susar. *"Görüşürüz"* deyince ya da sessiz kalınca biter. Gemini anahtarı varsa sohbet **Gemini Live** ile çok daha hızlı ve doğal olur (ücretsiz kota); kota bitince ücretsiz sese kendiliğinden döner. Şimdilik bilgisayardaki arayüzde çalışır.
 - **Sistem & Uygulama Kontrolü:** Uygulama açma, ses seviyesi, ekran parlaklığı, canlı CPU/RAM/pil durumu.
 - **Dosya, PDF & Pano Araçları:** Bilgisayarda dosya arama, metin/kod/PDF okuma ve özetleme, Windows panosunu (`Ctrl+C`) okuyup özetleme veya panoya kopyalama.
 - **Dengeli Güvenlik:** Güvenli işlemler otomatik çalışır; riskli işlemler (PowerShell komutu, dosya yazma, uygulama kapatma, uyku/kilit, not ve beceri silme, pencere kapatan ya da kilitleyen klavye kısayolları) HUD ekranında **İzin Ver / Reddet** onayı ister.

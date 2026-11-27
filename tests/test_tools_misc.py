@@ -193,6 +193,24 @@ def test_morning_briefing_keeps_going_when_google_fails(tmp_path, monkeypatch):
     assert res["unread_mail"] == [{"from": "a", "subject": "b"}]  # mail gövdesi özete girmez
 
 
+# ---------------- sistem durumu ----------------
+def test_cpu_zero_reading_is_resampled(monkeypatch):
+    """Sunucu açıldıktan sonraki ilk beklemesiz ölçüm 0.0 dönüyordu; Mira 'yüzde sıfır' diyordu."""
+    from mira.tools import system
+
+    calls: list = []
+
+    def fake_cpu(interval=None):
+        calls.append(interval)
+        return 0.0 if interval is None else 23.5
+
+    monkeypatch.setattr(system.psutil, "cpu_percent", fake_cpu)
+    assert system._read_cpu_percent() == 23.5
+    assert calls == [None, 0.2]
+    monkeypatch.setattr(system.psutil, "cpu_percent", lambda interval=None: 41.0)
+    assert system._read_cpu_percent() == 41.0  # normal ölçümde beklenmez
+
+
 # ---------------- otomasyon ----------------
 def test_cmd_result_messages():
     assert automation._cmd_result("sfc", 0, b"tamam", b"") == {"ok": True, "action": "sfc", "output": "tamam"}

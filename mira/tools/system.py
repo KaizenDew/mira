@@ -180,8 +180,17 @@ def get_system_status() -> dict[str, Any]:
     return _cached("system_status", 2.5, _read_system_status)
 
 
-def _read_system_status() -> dict[str, Any]:
+def _read_cpu_percent() -> float:
+    """Anlık CPU yüzdesi. Beklemesiz ölçüm, sunucu açıldıktan sonraki ilk çağrıda (iş parçacığından)
+    0.0 dönüyordu ve Mira "işlemci yüzde sıfır" diyordu; 0.0 gelirse kısa bir örnek alınır."""
     cpu = psutil.cpu_percent(interval=None)
+    if cpu <= 0.0:
+        cpu = psutil.cpu_percent(interval=0.2)
+    return cpu
+
+
+def _read_system_status() -> dict[str, Any]:
+    cpu = _read_cpu_percent()
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage(os.path.abspath(os.sep))
     battery = psutil.sensors_battery()

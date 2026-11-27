@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Mic, MicOff, Pause, Plus, Rocket, SkipBack, SkipForward, Sparkles, Trash2, VolumeX } from "lucide-react";
+import { Mic, MicOff, Pause, Plus, Rocket, SkipBack, SkipForward, Sparkles, Trash2, VolumeX, X } from "lucide-react";
 import Orb from "./Orb.jsx";
 import { PHASE_LABEL } from "../labels.js";
 
 export default function Presence({ mira }) {
-  const { phase, analyserRef, listening, speechSupported, toggleMic, wakeMode, clapMode, memory, send, media, hush, addRoutine, deleteRoutine, config } = mira;
+  const { phase, analyserRef, listening, speechSupported, toggleMic, wakeMode, clapMode, conversing, endConversation, liveState, memory, send, media, hush, addRoutine, deleteRoutine, config } = mira;
   const [adding, setAdding] = useState(false);
   const [rName, setRName] = useState("");
   const [rPrompt, setRPrompt] = useState("");
@@ -29,6 +29,7 @@ export default function Presence({ mira }) {
           {PHASE_LABEL[phase]}
           {wakeMode && phase === "idle" && <small className="wake-hint"> · "Hey {config.assistant_name}" açık</small>}
           {clapMode && phase === "idle" && <small className="wake-hint"> · alkış açık</small>}
+          {conversing && <small className="wake-hint"> · {liveState === "on" ? "Gemini Live" : liveState === "connecting" ? "Gemini bağlanıyor…" : "sohbet sürüyor"}</small>}
         </p>
         <div className="presence-actions">
           {speechSupported && (
@@ -39,6 +40,11 @@ export default function Presence({ mira }) {
           {phase === "speaking" && (
             <button type="button" className="pill" onClick={hush} title="Sustur (Esc)">
               <VolumeX size={15} /> Sustur
+            </button>
+          )}
+          {conversing && phase !== "speaking" && (
+            <button type="button" className="pill" onClick={endConversation} title="Sohbeti bitir (Esc)">
+              <X size={15} /> Sohbeti bitir
             </button>
           )}
         </div>

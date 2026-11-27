@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startClapListener } from "./clap.js";
+import { createBargeInDetector, createConversation, isEndPhrase } from "./conversation.js";
 import { createDictation } from "./dictation.js";
 import { hudText } from "./hud.js";
+import { createChunker, createPcmPlayer } from "./live.js";
+import { startMicMeter } from "./mic.js";
 import { wakeCommand } from "./wake.js";
 
 // Mira sunucusuyla tüm iletişim: WebSocket sohbeti, ses kuyruğu, mikrofon, telemetri, hafıza.
@@ -49,6 +52,13 @@ export function useMira() {
   const [clapSensitivity, setClapSensitivity] = useState(() => readSetting("mira.clapSensitivity", "medium"));
   const [clapHeard, setClapHeard] = useState(0); // son duyulan alkışın zamanı (ayarlarda geri bildirim)
   const [clapError, setClapError] = useState("");
+  // Canlı sohbet: cevaptan sonra kendiliğinden yeniden dinler (bkz. conversation.js)
+  const [liveChat, setLiveChat] = useState(() => readSetting("mira.liveChat", "1") === "1");
+  const [bargeIn, setBargeIn] = useState(() => readSetting("mira.bargeIn", "1") === "1");
+  const [conversing, setConversing] = useState(false);
+  // Gemini Live: açıksa ve kullanılabiliyorsa canlı sohbet Gemini ile yapılır, değilse ücretsiz sisteme döner
+  const [geminiLive, setGeminiLive] = useState(() => readSetting("mira.geminiLive", "1") === "1");
+  const [liveState, setLiveState] = useState("off"); // off | connecting | on
 
   const wsRef = useRef(null);
   const activeIdRef = useRef(null);
@@ -65,11 +75,27 @@ export function useMira() {
   const busyRef = useRef(false);
   const hudCmdRef = useRef({});
   const hudRef = useRef({ phase: "idle", text: "" });
+  const convRef = useRef(null);
+  if (!convRef.current) convRef.current = createConversation({ name: () => nameRef.current });
+  const liveChatRef = useRef(liveChat);
+  const bargeInRef = useRef(bargeIn);
+  const barginMicRef = useRef(null);
+  const geminiLiveRef = useRef(geminiLive);
+  const configRef = useRef(null);
+  const liveBlockedUntilRef = useRef(0);
+  const liveRef = useRef({ active: false, ready: false, mic: null, player: null, chunker: null, seed: "", heardId: null, heardText: "", idleTimer: null, endAfterReply: false, prevAnalyser: null });
+  const startLiveRef = useRef(null);
+  const stopLiveRef = useRef(null);
+  const liveEventRef = useRef(null);
 
   useEffect(() => { wakeRef.current = wakeMode; }, [wakeMode]);
   useEffect(() => { speakRef.current = speak; }, [speak]);
   useEffect(() => { nameRef.current = config.assistant_name || "Mira"; }, [config.assistant_name]);
   useEffect(() => { busyRef.current = busy; }, [busy]);
+  useEffect(() => { liveChatRef.current = liveChat; }, [liveChat]);
+  useEffect(() => { bargeInRef.current = bargeIn; }, [bargeIn]);
+  useEffect(() => { geminiLiveRef.current = geminiLive; }, [geminiLive]);
+  useEffect(() => { configRef.current = config; }, [config]);
 
   const patchMsg = useCallback((id, fn) => {
     setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)));
@@ -117,7 +143,7 @@ export function useMira() {
     if (!playingRef.current) playNext();
   }, [playNext]);
 
-  const hush = useCallback(() => {
+  const hushAudio = useCallback(() => {
     queueRef.current = [];
     if (playingRef.current) {
       playingRef.current.pause();
@@ -163,22 +189,22 @@ export function useMira() {
     const clean = (text || "").trim();
     const ws = wsRef.current;
     if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return false;
-    hush();
+    hushAudio();
     activeIdRef.current = null;
     setMessages((prev) => [...prev, { id: uid(), role: "user", text: clean }]);
     setBusy(true);
     setPhase("thinking");
     ws.send(JSON.stringify({ type: "chat", text: clean, thinking, speak, voice }));
     return true;
-  }, [hush, thinking, speak, voice]);
+  }, [hushAudio, thinking, speak, voice]);
 
   const sendRef = useRef(send);
   useEffect(() => { sendRef.current = send; }, [send]);
 
   const cancel = useCallback(() => {
     wsRef.current?.send(JSON.stringify({ type: "cancel" }));
-    hush();
-  }, [hush]);
+    hushAudio();
+  }, [hushAudio]);
 
   const approve = useCallback((callId, approved) => {
     setMessages((prev) => prev.map((m) => (m.kind === "approval" && m.callId === callId ? { ...m, decision: approved } : m)));
@@ -208,7 +234,8 @@ export function useMira() {
       if (id) patchMsg(id, (m) => ({ ...m, streaming: false }));
       activeIdRef.current = null;
       setBusy(false);
-      if (!playingRef.current && queueRef.current.length === 0) setPhase("idle");
+      // Araya girilip cevap iptal edildiyse kullanıcı zaten konuşuyordur
+      if (!playingRef.current && queueRef.current.length === 0) setPhase(dictationRef.current?.active ? "listening" : "idle");
     };
 
     const note = (text, tone = "info") =>
@@ -227,6 +254,10 @@ export function useMira() {
       ws.onmessage = (ev) => {
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.type?.startsWith("live_")) {
+          liveEventRef.current?.(msg);
+          return;
+        }
         switch (msg.type) {
           case "thinking": {
             const id = ensureAssistant();
@@ -235,7 +266,7 @@ export function useMira() {
           }
           case "token": {
             const id = ensureAssistant();
-            if (!playingRef.current) setPhase("writing");
+            if (!playingRef.current && !liveRef.current.active) setPhase("writing");
             patchMsg(id, (m) => {
               let prev = m.text || "";
               // Araç çağrısından sonra gelen yeni tur metni öncekine yapışmasın ("Bakıyorum.Tamam")
@@ -246,6 +277,7 @@ export function useMira() {
           }
           case "tool_call": {
             const id = ensureAssistant();
+            clearTimeout(liveRef.current.idleTimer);
             setPhase("working");
             patchMsg(id, (m) => ({
               ...m,
@@ -274,6 +306,7 @@ export function useMira() {
             break;
           }
           case "approval_request":
+            clearTimeout(liveRef.current.idleTimer);
             setPhase("working");
             activeIdRef.current = null; // onaydan sonraki metin kartın altına düşsün
             setMessages((prev) => [
@@ -359,7 +392,7 @@ export function useMira() {
   }, []);
 
   const testVoice = useCallback(async () => {
-    hush();
+    hushAudio();
     const resp = await fetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -370,7 +403,7 @@ export function useMira() {
     queueRef.current.push({ src: url, revoke: true });
     if (!playingRef.current) playNext();
     return true;
-  }, [hush, playNext, voice]);
+  }, [hushAudio, playNext, voice]);
 
   const saveVoiceKeys = useCallback(async (fields) => {
     // Yalnızca doldurulan alanları gönder: boş alan kayıtlı anahtarı silmesin.
@@ -431,7 +464,10 @@ export function useMira() {
       onHeard: setHeard,
       onDone: (said) => {
         hideListening();
-        if (said) sendRef.current(said);
+        const decision = convRef.current.heard(said);
+        if (decision === "send") sendRef.current(said);
+        else if (decision === "listen") setTimeout(() => listenNowRef.current?.("", { continuing: true }), 300);
+        else if (decision === "end") endConversationRef.current?.();
         // Gönderilen sözlerin geç gelen parçaları atılsın; arka plan modu onend ile yeniden başlar
         try { rec.abort(); } catch { /* yoksay */ }
       },
@@ -477,22 +513,318 @@ export function useMira() {
   }, [speechSupported]);
 
   // Doğrudan dinlemeye geç. seed: çağrı kelimesiyle birlikte söylenmiş kısım
-  const listenNow = useCallback((seed = "") => {
+  const listenNow = useCallback((seed = "", { continuing = false } = {}) => {
+    if (liveRef.current.active) return; // Gemini Live zaten dinliyor
+    const cfg = configRef.current;
+    if (liveBlockedUntilRef.current && Date.now() > liveBlockedUntilRef.current) {
+      liveBlockedUntilRef.current = 0;
+      fetch("/api/config").then((r) => r.json()).then((c) => setConfig((prev) => ({ ...prev, has_gemini_live: Boolean(c.has_gemini_live) }))).catch(() => {});
+    }
+    if (!continuing && liveChatRef.current && geminiLiveRef.current && cfg?.has_gemini_live && Date.now() > liveBlockedUntilRef.current) {
+      if (startLiveRef.current?.(seed)) return;
+    }
     const rec = recRef.current;
     if (!rec) return;
-    hush();
+    hushAudio();
+    if (!continuing && liveChatRef.current && !convRef.current.active) startConversationRef.current?.();
     setListening(true);
     setPhase((p) => (p === "idle" || p === "speaking" ? "listening" : p));
     dictationRef.current.start(seed);
     try { rec.start(); } catch { /* arka plan dinlemesi zaten açık */ }
-  }, [hush]);
+  }, [hushAudio]);
 
   const toggleMic = useCallback(() => {
+    if (liveRef.current.active) { endConversationRef.current?.(); return; }
     if (dictationRef.current?.active) dictationRef.current.finish();
     else listenNow();
   }, [listenNow]);
 
   useEffect(() => { listenNowRef.current = listenNow; }, [listenNow]);
+
+  // ---------- Canlı sohbet ----------
+  const startConversationRef = useRef(null);
+  const endConversationRef = useRef(null);
+
+  const stopBargeInMic = useCallback(() => {
+    barginMicRef.current?.stop();
+    barginMicRef.current = null;
+  }, []);
+
+  const startBargeInMic = useCallback(() => {
+    if (barginMicRef.current || !bargeInRef.current) return;
+    const detector = createBargeInDetector();
+    let wasSpeaking = false;
+    barginMicRef.current = startMicMeter({
+      onFrame: (frame) => {
+        const speaking = Boolean(playingRef.current);
+        if (!speaking) {
+          if (wasSpeaking) detector.reset();
+          wasSpeaking = false;
+          return;
+        }
+        wasSpeaking = true;
+        if (!detector.push(frame) || !convRef.current.active) return;
+        // Kullanıcı Mira konuşurken konuştu: sus, cevap hâlâ üretiliyorsa iptal et, dinle
+        if (busyRef.current) wsRef.current?.send(JSON.stringify({ type: "cancel" }));
+        convRef.current.interrupted();
+        listenNowRef.current?.("", { continuing: true });
+      },
+      onError: () => { barginMicRef.current = null; },
+    });
+  }, []);
+
+  const startConversation = useCallback(() => {
+    convRef.current.start();
+    setConversing(true);
+    startBargeInMic();
+  }, [startBargeInMic]);
+
+  const endConversation = useCallback(() => {
+    stopLiveRef.current?.();
+    if (!convRef.current.active && !barginMicRef.current) { setConversing(false); return; }
+    convRef.current.stop();
+    setConversing(false);
+    stopBargeInMic();
+  }, [stopBargeInMic]);
+
+  useEffect(() => { startConversationRef.current = startConversation; }, [startConversation]);
+  useEffect(() => { endConversationRef.current = endConversation; }, [endConversation]);
+  useEffect(() => () => stopBargeInMic(), [stopBargeInMic]);
+
+  // ---------- Gemini Live ----------
+  const addNote = useCallback((text, tone = "info") => {
+    setMessages((prev) => [...prev, { id: uid(), role: "note", tone, text }]);
+  }, []);
+
+  const finishLiveReply = useCallback(() => {
+    const id = activeIdRef.current;
+    if (id) patchMsg(id, (m) => ({ ...m, streaming: false }));
+    activeIdRef.current = null;
+  }, [patchMsg]);
+
+  const stopLive = useCallback(({ sendStop = true } = {}) => {
+    const L = liveRef.current;
+    if (!L.active) return;
+    const ws = wsRef.current;
+    if (sendStop && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "live_stop" }));
+    clearTimeout(L.idleTimer);
+    L.mic?.stop();
+    L.player?.close();
+    analyserRef.current = L.prevAnalyser;
+    Object.assign(L, { active: false, ready: false, mic: null, player: null, chunker: null, heardId: null, heardText: "", endAfterReply: false });
+    finishLiveReply();
+    setLiveState("off");
+    setListening(false);
+    setHeard("");
+    setPhase("idle");
+  }, [finishLiveReply]);
+
+  // Uzun sessizlikte canlı sohbet kendiliğinden kapanır (mikrofon boşuna açık kalmasın)
+  const armLiveIdle = useCallback(() => {
+    const L = liveRef.current;
+    clearTimeout(L.idleTimer);
+    L.idleTimer = setTimeout(() => {
+      if (liveRef.current.active && !liveRef.current.player?.playing) endConversationRef.current?.();
+    }, 30000);
+  }, []);
+
+  const startLive = useCallback((seed = "") => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    const L = liveRef.current;
+    if (L.active) return true;
+    hushAudio();
+    let player;
+    try {
+      player = createPcmPlayer({
+        onPlaying: (on) => {
+          if (!liveRef.current.active) return;
+          setPhase(on ? "speaking" : "listening");
+          if (!on) {
+            if (liveRef.current.endAfterReply) endConversationRef.current?.();
+            else armLiveIdle();
+          }
+        },
+      });
+    } catch {
+      return false; // ses çalınamıyor: ücretsiz sisteme bırak
+    }
+    Object.assign(L, { active: true, ready: false, seed, heardId: null, heardText: "", endAfterReply: false, player, prevAnalyser: analyserRef.current });
+    analyserRef.current = player.analyser;
+    // Bağlantı ~3-4 sn sürer: bu sırada söylenenler biriktirilip hazır olunca gönderilir (en fazla 8 sn)
+    L.pending = [];
+    L.chunker = createChunker((b64) => {
+      const cur = liveRef.current;
+      const sock = wsRef.current;
+      if (cur.ready && sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "live_audio", data: b64 }));
+      else if (cur.pending.length < 80) cur.pending.push(b64);
+    });
+    L.mic = startMicMeter({
+      pcm: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      onFrame: (frame, rate) => { if (frame.samples) liveRef.current.chunker?.push(frame.samples, rate); },
+      onError: (message) => {
+        addNote(message, "error");
+        endConversationRef.current?.();
+      },
+    });
+    setConversing(true);
+    setLiveState("connecting");
+    setListening(true);
+    setPhase("listening");
+    ws.send(JSON.stringify({ type: "live_start", voice }));
+    return true;
+  }, [addNote, armLiveIdle, hushAudio, voice]);
+
+  useEffect(() => { startLiveRef.current = startLive; }, [startLive]);
+  useEffect(() => { stopLiveRef.current = stopLive; }, [stopLive]);
+
+  useEffect(() => {
+    liveEventRef.current = (msg) => {
+      const L = liveRef.current;
+      switch (msg.type) {
+        case "live_ready": {
+          if (!L.active) return;
+          L.ready = true;
+          setLiveState("on");
+          for (const b64 of L.pending || []) wsRef.current?.send(JSON.stringify({ type: "live_audio", data: b64 }));
+          L.pending = [];
+          if (L.seed) {
+            // "Hey Mira, ışıkları aç" gibi çağrıyla birlikte söylenen kısım
+            setMessages((prev) => [...prev, { id: uid(), role: "user", text: L.seed }]);
+            L.heardText = L.seed;
+            wsRef.current?.send(JSON.stringify({ type: "chat", text: L.seed }));
+            L.seed = "";
+          }
+          armLiveIdle();
+          break;
+        }
+        case "live_audio":
+          if (!L.active) return;
+          clearTimeout(L.idleTimer);
+          L.player?.enqueue(msg.data);
+          break;
+        case "live_heard": {
+          if (!L.active) return;
+          clearTimeout(L.idleTimer);
+          // Gemini sesi çalınandan hızlı üretir: üretim bitmişken konuşulursa "interrupted" gelmez,
+          // ama hoparlörde eski cevap sürer. Kullanıcı duyulduğu an yerel ses de susar.
+          if (L.player?.playing) {
+            L.player.stop();
+            finishLiveReply();
+            L.endAfterReply = false;
+          }
+          L.heardText += msg.text;
+          if (!L.heardId) {
+            finishLiveReply();
+            const id = uid();
+            L.heardId = id;
+            setMessages((prev) => [...prev, { id, role: "user", text: msg.text.trim() }]);
+          } else {
+            const id = L.heardId;
+            const text = L.heardText.trim();
+            setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text } : m)));
+          }
+          setHeard(L.heardText.trim());
+          break;
+        }
+        case "live_interrupted":
+          L.player?.stop();
+          finishLiveReply();
+          L.heardId = null;
+          L.heardText = "";
+          break;
+        case "live_turn_done": {
+          finishLiveReply();
+          if (!L.player?.playing) setPhase("listening");
+          const said = L.heardText;
+          L.heardId = null;
+          L.heardText = "";
+          setHeard("");
+          if (isEndPhrase(said, nameRef.current)) {
+            // Vedalaşma cevabı bitince kapanır
+            L.endAfterReply = true;
+            if (!L.player?.playing) endConversationRef.current?.();
+          } else {
+            armLiveIdle();
+          }
+          refreshMemory(false);
+          break;
+        }
+        case "live_ended": {
+          const wasActive = L.active;
+          const pendingSeed = L.ready ? "" : L.seed;
+          stopLive({ sendStop: false });
+          if (!wasActive) return;
+          if (msg.fallback) {
+            // Kota dolu ya da bağlantı yok: bir süre denenmez, ücretsiz canlı sohbet devralır
+            liveBlockedUntilRef.current = Date.now() + 10 * 60 * 1000;
+            setConfig((prev) => ({ ...prev, has_gemini_live: false }));
+            addNote("Gemini Live şu an kullanılamıyor; ücretsiz sesle devam ediyorum.", "muted");
+            startConversationRef.current?.();
+            if (pendingSeed && convRef.current.heard(pendingSeed) === "send") sendRef.current(pendingSeed);
+            else listenNowRef.current?.("", { continuing: true });
+          } else {
+            endConversationRef.current?.();
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    };
+  }, [addNote, armLiveIdle, finishLiveReply, refreshMemory, stopLive]);
+
+  // Bağlantı koparsa canlı oturum da biter (sunucu tarafı oturumu zaten kapatır)
+  useEffect(() => {
+    if (connected || !liveRef.current.active) return;
+    stopLive({ sendStop: false });
+    endConversationRef.current?.();
+  }, [connected, stopLive]);
+
+  const toggleGeminiLive = useCallback((on) => {
+    setGeminiLive(on);
+    geminiLiveRef.current = on;
+    writeSetting("mira.geminiLive", on ? "1" : "0");
+    if (!on && liveRef.current.active) endConversationRef.current?.();
+  }, []);
+
+  // Cevap bitti ve ses sustu: sohbet sürüyorsa yeniden dinle
+  useEffect(() => {
+    if (phase !== "idle" || busy || !convRef.current.active || dictationRef.current?.active) return undefined;
+    if (convRef.current.replyFinished() !== "listen") return undefined;
+    const t = setTimeout(() => listenNowRef.current?.("", { continuing: true }), 350);
+    return () => clearTimeout(t);
+  }, [phase, busy]);
+
+  // Dışarıdan susturma (Esc, Sustur düğmesi, masaüstü HUD) sohbeti de bitirir
+  const hush = useCallback(() => {
+    endConversation();
+    if (dictationRef.current?.active) {
+      dictationRef.current.cancel();
+      setListening(false);
+      setHeard("");
+      setPhase((p) => (p === "listening" ? "idle" : p));
+      try { recRef.current?.abort(); } catch { /* "Hey Mira" açıksa onend yeniden başlatır */ }
+    }
+    hushAudio();
+  }, [endConversation, hushAudio]);
+
+  const toggleLiveChat = useCallback((on) => {
+    setLiveChat(on);
+    liveChatRef.current = on;
+    writeSetting("mira.liveChat", on ? "1" : "0");
+    if (!on) endConversation();
+  }, [endConversation]);
+
+  const toggleBargeIn = useCallback((on) => {
+    setBargeIn(on);
+    bargeInRef.current = on;
+    writeSetting("mira.bargeIn", on ? "1" : "0");
+    if (!on) stopBargeInMic();
+    else if (convRef.current.active) startBargeInMic();
+  }, [startBargeInMic, stopBargeInMic]);
 
   // ---------- İki alkışla uyandırma ----------
   useEffect(() => {
@@ -581,6 +913,8 @@ export function useMira() {
     voice, speak, thinking, wakeMode, listening, heard, speechSupported, analyserRef,
     send, cancel, approve, clear, hush, toggleMic, toggleWake,
     clapMode, clapSensitivity, clapHeard, clapError, toggleClap, chooseClapSensitivity,
+    liveChat, bargeIn, conversing, toggleLiveChat, toggleBargeIn, endConversation: hush,
+    geminiLive, liveState, toggleGeminiLive,
     setSpeak, setThinking, chooseVoice, testVoice, saveVoiceKeys,
     addRoutine, deleteRoutine, media, refreshMemory,
   };

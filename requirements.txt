@@ -13,6 +13,9 @@ ddgs>=9.0.0
 # Ses (Ücretsiz Türkçe Nöral TTS)
 edge-tts>=6.1.15
 
+# Gemini Live (sesli canlı sohbet; ücretsiz katman yeterli, anahtar yoksa kullanılmaz)
+google-genai>=3.6.0
+
 # PC Kontrolü, Belge ve Sistem Tepsisi
 psutil>=6.1.0
 mss>=9.0.1

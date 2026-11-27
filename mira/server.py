@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from mira import live
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
@@ -170,6 +171,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     app.state.settings = cfg
     app.state.memory = memory
     app.state.brain = brain
+    app.state.live_connect = None  # testler sahte Gemini Live bağlantısı verir
     runtime_tts = {
         "gemini_api_key": cfg.gemini_api_key,
         "elevenlabs_api_key": cfg.elevenlabs_api_key,
@@ -223,6 +225,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             "enable_thinking": cfg.enable_thinking,
             "data_dir": str(cfg.data_dir),
             "default_city": cfg.default_city,
+            # Gemini Live: anahtar var ve dinlenmede olmayan bir model kaldıysa
+            "has_gemini_live": live.is_available(cfg, runtime_tts["gemini_api_key"]),
         }
 
     @app.post("/api/voice-settings")
@@ -437,6 +441,55 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         pending_approvals: dict[str, asyncio.Future[bool]] = {}
         active_task: asyncio.Task[Any] | None = None
         session_state: dict[str, Any] = {}  # bu bağlantıya ait beyin durumu (ör. mail okundu mu)
+        live_bridge: live.LiveBridge | None = None
+        live_starting: asyncio.Task[Any] | None = None
+
+        async def ask_approval(call_id: str, tool_name: str, arguments: str) -> bool:
+            fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            pending_approvals[call_id] = fut
+            await ws.send_json(
+                {
+                    "type": "approval_request",
+                    "id": call_id,
+                    "name": tool_name,
+                    "arguments": arguments,
+                }
+            )
+            try:
+                return await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                await ws.send_json({"type": "approval_timeout", "id": call_id})
+                return False
+            finally:
+                pending_approvals.pop(call_id, None)
+
+        async def start_live(voice: str, client: str) -> None:
+            nonlocal live_bridge
+            bridge = live.LiveBridge(
+                brain,
+                send=ws.send_json,
+                ask_approval=ask_approval,
+                session_state=session_state,
+                client=client,
+                voice=voice,
+                api_key=runtime_tts["gemini_api_key"],
+                connect=app.state.live_connect,
+            )
+            try:
+                await bridge.start()
+            except live.LiveUnavailable as exc:
+                await ws.send_json({"type": "live_ended", "reason": str(exc), "fallback": True})
+                return
+            live_bridge = bridge
+
+        async def stop_live(reason: str = "stopped") -> None:
+            nonlocal live_bridge, live_starting
+            if live_starting and not live_starting.done():
+                live_starting.cancel()
+            live_starting = None
+            bridge, live_bridge = live_bridge, None
+            if bridge:
+                await bridge.stop(reason)
 
         async def handle_chat_turn(text: str, thinking: bool, speak: bool, voice: str, client: str = "") -> None:
             sentence_buf = SentenceBuffer()
@@ -471,28 +524,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     for sentence in sentence_buf.push(ev.get("text", "")):
                         await tts_queue.put(sentence)
 
-            async def on_confirm(call_id: str, tool_name: str, arguments: str) -> bool:
-                fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-                pending_approvals[call_id] = fut
-                await ws.send_json(
-                    {
-                        "type": "approval_request",
-                        "id": call_id,
-                        "name": tool_name,
-                        "arguments": arguments,
-                    }
-                )
-                try:
-                    return await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_SECONDS)
-                except asyncio.TimeoutError:
-                    await ws.send_json({"type": "approval_timeout", "id": call_id})
-                    return False
-                finally:
-                    pending_approvals.pop(call_id, None)
-
             try:
                 await brain.chat(
-                    text, on_event=on_event, on_confirm=on_confirm, thinking=thinking, client=client, session=session_state
+                    text, on_event=on_event, on_confirm=ask_approval, thinking=thinking, client=client, session=session_state
                 )
                 if speak and worker_task:
                     tail = sentence_buf.flush()
@@ -524,6 +558,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     text = str(data.get("text", "")).strip()
                     if not text:
                         continue
+                    if live_bridge and live_bridge.active:
+                        await live_bridge.push_text(text)  # canlı sohbet sürerken yazılan mesaj
+                        continue
                     if active_task and not active_task.done():
                         active_task.cancel()
                     thinking = bool(data.get("thinking", cfg.enable_thinking))
@@ -547,11 +584,25 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                 elif msg_type == "cancel":
                     if active_task and not active_task.done():
                         active_task.cancel()
+                elif msg_type == "live_audio":
+                    if live_bridge:
+                        await live_bridge.push_audio(str(data.get("data", "")))
+                elif msg_type == "live_start":
+                    if live_bridge and live_bridge.active or (live_starting and not live_starting.done()):
+                        continue
+                    if active_task and not active_task.done():
+                        active_task.cancel()
+                    live_starting = asyncio.create_task(
+                        start_live(str(data.get("voice") or cfg.tts_voice), str(data.get("client") or ""))
+                    )
+                elif msg_type == "live_stop":
+                    await stop_live("stopped")
         except WebSocketDisconnect:
             pass
         finally:
             if active_task and not active_task.done():
                 active_task.cancel()
+            await stop_live("disconnected")
             for fut in pending_approvals.values():
                 if not fut.done():
                     fut.set_result(False)

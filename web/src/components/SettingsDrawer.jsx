@@ -179,6 +179,22 @@ export default function SettingsDrawer({ open, onClose, mira }) {
           </div>
           <Toggle label="Sesli yanıt" hint="Cevapları cümle cümle okur" checked={mira.speak} onChange={mira.setSpeak} />
           <Toggle label={`"Hey ${config.assistant_name}" modu`} hint="Mikrofon sürekli açık kalır, adını duyunca dinler" checked={mira.wakeMode} onChange={mira.toggleWake} />
+          <Toggle label="Canlı sohbet" hint={`Bir kez çağırınca her cevaptan sonra yeniden dinler. "Görüşürüz" deyince ya da sessiz kalınca biter`} checked={mira.liveChat} onChange={mira.toggleLiveChat} />
+          {mira.liveChat && (
+            <Toggle label="Araya girebilme" hint={`${config.assistant_name} konuşurken konuşmaya başlarsan susar ve seni dinler. Hoparlörde kendi sesine takılırsa kapat`} checked={mira.bargeIn} onChange={mira.toggleBargeIn} />
+          )}
+          {mira.liveChat && config.has_gemini_tts && (
+            <Toggle
+              label="Gemini Live"
+              hint={
+                config.has_gemini_live
+                  ? "Canlı sohbet Gemini ile daha hızlı ve doğal olur (ücretsiz kota). Kota bitince ücretsiz sese kendiliğinden döner"
+                  : "Şu an kullanılamıyor (kota dolu ya da bağlantı yok); canlı sohbet ücretsiz sesle sürüyor"
+              }
+              checked={mira.geminiLive}
+              onChange={mira.toggleGeminiLive}
+            />
+          )}
           {mira.speechSupported && <ClapSection mira={mira} />}
           <Toggle label="Derin düşünme" hint="Daha yavaş ama daha dikkatli cevaplar" checked={mira.thinking} onChange={mira.setThinking} />
         </section>
