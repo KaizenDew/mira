@@ -22,6 +22,22 @@ foreach ($line in $envFile) {
 }
 
 $url = "http://127.0.0.1:$port"
+
+# Arkada kalmış eski bir Mira portları tutuyorsa yenisi başlayamaz ve eski kod çalışmaya devam eder: kapat
+$ports = @([int]$port)
+foreach ($line in $envFile) { if ($line -match "^\s*LAN_HTTPS_PORT\s*=\s*(\d+)") { $ports += [int]$Matches[1] } }
+$owners = Get-NetTCPConnection -LocalPort $ports -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
+foreach ($procId in $owners) {
+    $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine
+    if ($cmd -match "mira\.(lan|server)") {
+        Write-Host "  Eski Mira kapatılıyor (PID $procId)..." -ForegroundColor Yellow
+        Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+    } elseif ($cmd) {
+        Write-Host "  Uyarı: port başka bir program tarafından kullanılıyor: $cmd" -ForegroundColor Red
+    }
+}
+if ($owners) { Start-Sleep -Milliseconds 800 }
+
 Write-Host "`n  MIRA başlatılıyor -> $url`n" -ForegroundColor Cyan
 
 # Sunucu açılınca tarayıcıyı arka planda aç
