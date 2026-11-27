@@ -26,6 +26,28 @@ TOOL_RISK: dict[str, str] = {
     "list_reminders": "safe",
     "save_memory": "safe",
     "morning_briefing": "safe",
+    "gmail_search": "safe",
+    "gmail_read": "safe",
+    "gmail_labels": "safe",
+    "youtube_search": "safe",
+    "youtube_new_videos": "safe",
+    "youtube_liked": "safe",
+    "youtube_my_playlists": "safe",
+    "youtube_playlist_videos": "safe",
+    "contacts_search": "safe",
+    "drive_search": "safe",
+    "health_activity": "safe",
+    "health_heart": "safe",
+    "health_sleep": "safe",
+    "health_weight": "safe",
+    "calendar_list_events": "safe",
+    "calendar_add_event": "safe",
+    "calendar_delete_event": "confirm",
+    "calendar_delete_events": "confirm",
+    "google_tasks_list": "safe",
+    "google_tasks_add": "safe",
+    "google_tasks_complete": "safe",
+    "google_tasks_delete": "confirm",
     "search_files": "safe",
     "inspect_file": "safe",
     "read_file_excerpt": "safe",
@@ -41,6 +63,14 @@ TOOL_RISK: dict[str, str] = {
     "spotify_now_playing": "safe",
     "spotify_control": "safe",
     "spotify_queue": "safe",
+    "spotify_my_playlists": "safe",
+    "spotify_play_my_playlist": "safe",
+    "spotify_play_liked": "safe",
+    "spotify_create_playlist": "safe",
+    "spotify_remove_from_playlist": "confirm",
+    "spotify_play_nth": "safe",
+    "spotify_like": "safe",
+    "spotify_add_to_playlist": "safe",
     "spotify_status": "safe",
     "media_control": "safe",
     "list_windows": "safe",
@@ -351,6 +381,433 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "calendar_list_events",
+            "description": "Google Takvim'deki etkinlikleri listeler ('bugün neler var', 'yarınki toplantılarım').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start_date": {
+                        "type": "string",
+                        "description": "Başlangıç günü YYYY-MM-DD; boşsa bugün"
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Kaç günlük (varsayılan 1, hafta için 7)"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "İsteğe bağlı arama kelimesi"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calendar_add_event",
+            "description": "Google Takvim'e etkinlik ekler. start yalnızca YYYY-MM-DD ise tüm gün etkinliği olur.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "Etkinlik başlığı"
+                    },
+                    "start": {
+                        "type": "string",
+                        "description": "ISO başlangıç (ör: 2026-11-27T15:00:00) ya da tüm gün için YYYY-MM-DD"
+                    },
+                    "end": {
+                        "type": "string",
+                        "description": "İsteğe bağlı ISO bitiş"
+                    },
+                    "duration_minutes": {
+                        "type": "integer",
+                        "description": "end yoksa süre (varsayılan 60)"
+                    },
+                    "location": {
+                        "type": "string",
+                        "description": "Konum"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Açıklama"
+                    }
+                },
+                "required": [
+                    "title",
+                    "start"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calendar_delete_event",
+            "description": "Google Takvim etkinliğini siler. event_id önce calendar_list_events ile alınır.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {
+                        "type": "string",
+                        "description": "Etkinlik kimliği"
+                    }
+                },
+                "required": [
+                    "event_id"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "google_tasks_list",
+            "description": "Google Görevler'deki tamamlanmamış görevleri listeler.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "google_tasks_add",
+            "description": "Google Görevler'e görev ekler. Yalnızca GÜN saklanır, saat saklanmaz; belirli saatte uyarı için add_reminder kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "Görev"
+                    },
+                    "due_date": {
+                        "type": "string",
+                        "description": "İsteğe bağlı son gün YYYY-MM-DD"
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Not"
+                    }
+                },
+                "required": [
+                    "title"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "google_tasks_complete",
+            "description": "Google görevini tamamlandı işaretler. task_id önce google_tasks_list ile alınır.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "description": "Görev kimliği"
+                    }
+                },
+                "required": [
+                    "task_id"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "google_tasks_delete",
+            "description": "Google görevini siler. task_id önce google_tasks_list ile alınır.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id": {
+                        "type": "string",
+                        "description": "Görev kimliği"
+                    }
+                },
+                "required": [
+                    "task_id"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_search",
+            "description": "Gmail'de arar ve en yeni mailleri (gönderen, konu, kısa özet) listeler. Salt okunur.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Gmail arama ifadesi (is:unread, from:ali, subject:fatura, newer_than:2d). Boşsa gelen kutusu."
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "En fazla kaç mail (1-10, varsayılan 5)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_read",
+            "description": "Tek bir mailin metnini okur (özetlemek için). message_id önce gmail_search ile alınır.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message_id": {
+                        "type": "string",
+                        "description": "Mail kimliği"
+                    }
+                },
+                "required": [
+                    "message_id"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_labels",
+            "description": "Gmail etiketlerini ve gelen kutusundaki okunmamış sayısını listeler.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "youtube_search",
+            "description": "YouTube'da video arar ve LİSTELER (oynatmaz). Doğrudan oynatmak için play_music(platform='youtube').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Arama metni"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "En fazla kaç video"
+                    }
+                },
+                "required": [
+                    "query"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "youtube_new_videos",
+            "description": "Kullanıcının abone olduğu kanallardaki yeni videoları listeler ('aboneliklerimde yeni ne var').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Son kaç gün (varsayılan 3)"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "En fazla kaç video"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "youtube_liked",
+            "description": "Kullanıcının YouTube'da beğendiği videoları listeler.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "max_results": {
+                        "type": "integer",
+                        "description": "En fazla kaç video"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "youtube_my_playlists",
+            "description": "Kullanıcının YouTube oynatma listelerini sıralar.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "youtube_playlist_videos",
+            "description": "Kullanıcının KENDİ YouTube oynatma listesindeki videoları listeler. Liste yoksa 'yok' der.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Liste adı"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "En fazla kaç video"
+                    }
+                },
+                "required": [
+                    "name"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "contacts_search",
+            "description": "Google rehberinde kişi arar ve e-posta/telefon bilgisini döner ('Ali'nin numarası ne').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Ad, e-posta ya da numaranın bir kısmı"
+                    }
+                },
+                "required": [
+                    "query"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "drive_search",
+            "description": "Google Drive'da dosyaları ADINA göre arar (içerik okuyamaz). Yerel bilgisayar dosyaları için search_files kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Dosya adından kelimeler; boşsa son değişen dosyalar"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "En fazla kaç dosya (varsayılan 10)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "health_activity",
+            "description": "Google Health'ten günlük adım, mesafe ve toplam kalori ('bugün kaç adım attım'). KİLO içermez; kilo için health_weight, uyku için health_sleep, nabız için health_heart.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Bugün dahil kaç gün (1-14, varsayılan 1; dün için 2)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "health_heart",
+            "description": "Google Health'ten günlük ortalama/en düşük/en yüksek ve dinlenik nabız.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Kaç gün (1-14, varsayılan 7)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "health_sleep",
+            "description": "Google Health'ten uyku kayıtları: başlangıç, bitiş, uyunan süre, evreler ('dün gece kaç saat uyudum').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Son kaç gün (varsayılan 3)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "health_weight",
+            "description": "Google Health'ten vücut ağırlığı ölçümleri ('son kilom kaç', 'kaç kiloyum').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Son kaç gün (varsayılan 90)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calendar_delete_events",
+            "description": "Birden çok takvim etkinliğini TEK onayla siler. Kimlikler calendar_list_events sonucundan alınır. Tekrarlayan etkinliğin bütün günlerini silmek için series_id ver.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "description": "event_id ya da series_id listesi"
+                    }
+                },
+                "required": [
+                    "event_ids"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "save_memory",
             "description": "Kullanıcının adını, tercihlerini veya önemli bir bilgisini uzun süreli hafızaya kaydeder.",
             "parameters": {
@@ -641,6 +1098,112 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "query": {"type": "string", "description": "Sıraya eklenecek şarkı ve sanatçı adı"},
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_my_playlists",
+            "description": "Kullanıcının Spotify hesabındaki KENDİ çalma listelerinin adlarını sıralar.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_play_my_playlist",
+            "description": "Kullanıcının KENDİ Spotify çalma listesini adıyla çalar ('benim X listemi çal'). Böyle bir listesi yoksa hiçbir şey çalmaz ve 'yok' der; genel aramaya düşmez.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Çalma listesinin adı"},
+                    "shuffle": {"type": "boolean", "description": "Karışık çalsın mı (belirtilmediyse verme)"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_play_nth",
+            "description": "Bir listedeki N. şarkıyı açar ('listedeki 2. şarkıyı aç', 'Spor listemin 3. şarkısı'). playlist boşsa şu an çalan liste/albüm kullanılır; doluysa kullanıcının KENDİ listesi.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "number": {"type": "integer", "description": "Kaçıncı şarkı (1'den başlar)"},
+                    "playlist": {"type": "string", "description": "Liste adı; çalan listeden devam isteniyorsa boş bırak"},
+                },
+                "required": ["number"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_create_playlist",
+            "description": "Spotify'da yeni çalma listesi oluşturur (varsayılan gizli). add_current=true ise çalan şarkıyı da içine ekler. Aynı adda liste varsa oluşturmaz.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Yeni listenin adı"},
+                    "add_current": {"type": "boolean", "default": False},
+                    "public": {"type": "boolean", "default": False, "description": "Yalnızca kullanıcı 'herkese açık' derse true"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_remove_from_playlist",
+            "description": "Şu an çalan (veya adı verilen) şarkıyı kullanıcının KENDİ çalma listesinden çıkarır. Liste yoksa bir şey yapmaz ve 'yok' der.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "playlist": {"type": "string", "description": "Şarkının çıkarılacağı listenin adı"},
+                    "query": {"type": "string", "description": "Boşsa çalan şarkı; doluysa şarkı ve sanatçı adı"},
+                },
+                "required": ["playlist"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_play_liked",
+            "description": "Kullanıcının Beğenilen Şarkılar'ından çalar ('beğendiklerimi çal').",
+            "parameters": {"type": "object", "properties": {"shuffle": {"type": "boolean"}}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_like",
+            "description": "Şu an çalan (veya adı verilen) şarkıyı Spotify Beğenilenler'e ekler; remove=true ise beğenmekten çıkarır.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Boşsa çalan şarkı; doluysa şarkı ve sanatçı adı"},
+                    "remove": {"type": "boolean", "default": False},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spotify_add_to_playlist",
+            "description": "Şu an çalan (veya adı verilen) şarkıyı kullanıcının KENDİ çalma listesine ekler. Liste yoksa eklemez ve 'yok' der.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "playlist": {"type": "string", "description": "Hedef çalma listesinin adı"},
+                    "query": {"type": "string", "description": "Boşsa çalan şarkı; doluysa şarkı ve sanatçı adı"},
+                },
+                "required": ["playlist"],
             },
         },
     },

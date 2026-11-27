@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import platform
+import random
 import re
 import secrets
 import subprocess
@@ -30,7 +31,10 @@ SPOTIFY_SCOPES = (
     "user-read-currently-playing "
     "playlist-read-private "
     "playlist-read-collaborative "
-    "user-library-read"
+    "user-library-read "
+    "user-library-modify "
+    "playlist-modify-private "
+    "playlist-modify-public"
 )
 
 # OAuth PKCE state -> code_verifier (sunucu bellek içi)
@@ -534,11 +538,14 @@ class SpotifyAPIClient:
         return {"ok": False, "error": msg or f"HTTP {code}"}
 
     async def now_playing(self) -> dict[str, Any]:
-        code, data = await self._request("GET", "/me/player")
+        # additional_types: liste içindeki podcast bölümleri de görünsün (yoksa Spotify item'ı boş döner)
+        code, data = await self._request("GET", "/me/player", params={"additional_types": "track,episode"})
         if code == 204 or not isinstance(data, dict) or not data.get("item"):
             return {"ok": True, "playing": False, "source": "spotify_api", "note": "Şu an Spotify'da aktif çalan parça yok."}
         item = data["item"]
         artists = ", ".join(a.get("name", "") for a in (item.get("artists") or []) if a.get("name"))
+        if item.get("type") == "episode":  # podcast bölümü: sanatçı yerine program adı
+            artists = (item.get("show") or {}).get("name", "") or artists
         prog_s = int((data.get("progress_ms") or 0) // 1000)
         dur_s = int((item.get("duration_ms") or 0) // 1000)
         return {
@@ -553,7 +560,161 @@ class SpotifyAPIClient:
             "device": (data.get("device") or {}).get("name", ""),
             "volume": (data.get("device") or {}).get("volume_percent"),
             "uri": item.get("uri", ""),
+            "kind": item.get("type", "track"),
+            "context_uri": (data.get("context") or {}).get("uri", ""),
         }
+
+    # ---- Kullanıcının kendi kitaplığı: çalma listeleri, beğenilenler ----
+
+    @staticmethod
+    def _err(code: int, data: Any) -> dict[str, Any]:
+        if code in (401, 403):
+            return {
+                "ok": False,
+                "status": code,
+                "error": "Spotify bu işlemi reddetti (403). Liste sana ait değilse ya da bağlantı izinleri eskiyse olur; liste senin değilse onu değiştiremem, izinler eskiyse Spotify bağlantısını yeniden kur (/api/spotify/login).",
+            }
+        err = data.get("error") if isinstance(data, dict) else None
+        msg = err.get("message") if isinstance(err, dict) else str(data)[:200]
+        return {"ok": False, "status": code, "error": msg or f"HTTP {code}"}
+
+    async def my_playlists(self) -> list[dict[str, Any]]:
+        """Kullanıcının kendi ve takip ettiği tüm çalma listeleri (sayfalı)."""
+        out: list[dict[str, Any]] = []
+        offset = 0
+        while offset < 500:
+            code, data = await self._request("GET", "/me/playlists", params={"limit": 50, "offset": offset})
+            if code != 200 or not isinstance(data, dict):
+                break
+            items = [i for i in (data.get("items") or []) if i]
+            out.extend(items)
+            if not data.get("next") or not items:
+                break
+            offset += 50
+        return out
+
+    @staticmethod
+    def match_playlist(playlists: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+        """Kullanıcının listeleri arasında ada göre eşleşeni bulur: tam > başlıyor > içeriyor. Bulamazsa None."""
+        want = _normalize_text(name)
+        want = re.sub(r"\b(listem|listemi|listesi|playlist|calma)\b", " ", want)
+        want = re.sub(r"\s+", " ", want).strip()
+        if not want:
+            return None
+        # "lofi" ile "Lo-fi" gibi boşluk/tire farklarını da eşleştirmek için boşluksuz hâl de denenir
+        for squash in (False, True):
+            w = want.replace(" ", "") if squash else want
+            norm = [
+                (pl, _normalize_text(pl.get("name", "")).replace(" ", "") if squash else _normalize_text(pl.get("name", "")))
+                for pl in playlists
+            ]
+            for pred in (
+                lambda n: n == w,
+                lambda n: n.startswith(w),
+                lambda n: w in n,
+            ):
+                for pl, n in norm:
+                    if pred(n):
+                        return pl
+        return None
+
+    async def play_context_or_uris(
+        self, *, context_uri: str = "", uris: list[str] | None = None, shuffle: bool | None = None
+    ) -> dict[str, Any]:
+        device_id = await self._ensure_device()
+        params = {"device_id": device_id} if device_id else {}
+        if shuffle is not None:
+            await self._request("PUT", "/me/player/shuffle", params={**params, "state": "true" if shuffle else "false"})
+        body: dict[str, Any] = {"context_uri": context_uri} if context_uri else {"uris": uris or []}
+        code, data = await self._request("PUT", "/me/player/play", params=params or None, json_body=body)
+        if code in (200, 202, 204):
+            return {"ok": True, "device_id": device_id}
+        return self._err(code, data)
+
+    async def play_context_at(self, context_uri: str, position: int) -> dict[str, Any]:
+        """Bir liste/albümün belirli sırasındaki (0 tabanlı) parçadan başlatır; sıra karışmasın diye shuffle'ı kapatır."""
+        device_id = await self._ensure_device()
+        params = {"device_id": device_id} if device_id else {}
+        await self._request("PUT", "/me/player/shuffle", params={**params, "state": "false"})
+        body = {"context_uri": context_uri, "offset": {"position": position}}
+        code, data = await self._request("PUT", "/me/player/play", params=params or None, json_body=body)
+        if code in (200, 202, 204):
+            return {"ok": True}
+        return self._err(code, data)
+
+    async def context_track(self, context_uri: str, position: int) -> dict[str, Any] | None:
+        """Listedeki (0 tabanlı) sıradaki parçanın adı; çalma sonrası doğrulama/bildirim için."""
+        kind, _, cid = context_uri.partition(":")[2].partition(":")
+        path = {"playlist": f"/playlists/{cid}/tracks", "album": f"/albums/{cid}/tracks"}.get(kind)
+        if not path:
+            return None
+        code, data = await self._request("GET", path, params={"limit": 1, "offset": position})
+        if code in (404, 410) and kind == "playlist":
+            code, data = await self._request("GET", f"/playlists/{cid}/items", params={"limit": 1, "offset": position})
+        if code != 200 or not isinstance(data, dict) or not data.get("items"):
+            return None
+        it = data["items"][0] or {}
+        tr = it.get("track") or it.get("item") or it
+        return {"title": tr.get("name", ""), "artist": ", ".join(a.get("name", "") for a in (tr.get("artists") or []))}
+
+    async def liked_tracks(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Beğenilen şarkılar (en yeniden eskiye), sayfalayarak en fazla `limit` tane."""
+        out: list[dict[str, Any]] = []
+        offset = 0
+        while len(out) < limit:
+            code, data = await self._request("GET", "/me/tracks", params={"limit": 50, "offset": offset})
+            if code != 200 or not isinstance(data, dict):
+                break
+            items = [i["track"] for i in (data.get("items") or []) if i and i.get("track")]
+            out.extend(items)
+            if not data.get("next") or not (data.get("items") or []):
+                break
+            offset += 50
+        return out[:limit]
+
+    async def save_tracks(self, uris: list[str], remove: bool = False) -> dict[str, Any]:
+        """Beğenilenlere ekle/çıkar. Spotify kitaplık uç noktalarını taşıdı: önce yeni /me/library, olmazsa eski /me/tracks."""
+        method = "DELETE" if remove else "PUT"
+        code, data = await self._request(method, "/me/library", params={"uris": ",".join(uris)})
+        if code not in (200, 201, 204):
+            ids = ",".join(u.split(":")[-1] for u in uris)
+            code2, data2 = await self._request(method, "/me/tracks", params={"ids": ids})
+            if code2 in (200, 201, 204):
+                return {"ok": True}
+            # iki uç nokta da reddettiyse asıl (yeni) hatayı göster
+            return self._err(code, data)
+        return {"ok": True}
+
+    async def add_to_playlist(self, playlist_id: str, uris: list[str]) -> dict[str, Any]:
+        """Önce yeni /playlists/{id}/items, olmazsa eski /tracks."""
+        code, data = await self._request("POST", f"/playlists/{playlist_id}/items", json_body={"uris": uris})
+        if code not in (200, 201, 204):
+            code2, data2 = await self._request("POST", f"/playlists/{playlist_id}/tracks", json_body={"uris": uris})
+            if code2 in (200, 201, 204):
+                return {"ok": True}
+            return self._err(code, data)
+        return {"ok": True}
+
+    async def remove_from_playlist(self, playlist_id: str, uris: list[str]) -> dict[str, Any]:
+        """Önce yeni /playlists/{id}/items, olmazsa eski /tracks. Yalnızca kullanıcının kendi (veya ortak) listesinde olur."""
+        code, data = await self._request("DELETE", f"/playlists/{playlist_id}/items", json_body={"items": [{"uri": u} for u in uris]})
+        if code not in (200, 201, 204):
+            code2, _ = await self._request("DELETE", f"/playlists/{playlist_id}/tracks", json_body={"tracks": [{"uri": u} for u in uris]})
+            if code2 in (200, 201, 204):
+                return {"ok": True}
+            return self._err(code, data)
+        return {"ok": True}
+
+    async def create_playlist(self, name: str, description: str = "", public: bool = False) -> dict[str, Any]:
+        body = {"name": name, "public": public, "description": description}
+        code, data = await self._request("POST", "/me/playlists", json_body=body)
+        if code not in (200, 201):
+            code2, me = await self._request("GET", "/me")
+            if code2 == 200 and isinstance(me, dict) and me.get("id"):
+                code, data = await self._request("POST", f"/users/{me['id']}/playlists", json_body=body)
+        if code in (200, 201) and isinstance(data, dict) and data.get("id"):
+            return {"ok": True, "id": data["id"], "uri": data.get("uri", ""), "name": data.get("name", name)}
+        return self._err(code, data)
 
     async def control(self, action: str, value: Any = None) -> dict[str, Any]:
         act = action.strip().lower()
@@ -1531,6 +1692,247 @@ async def spotify_queue(query: str, settings: Settings | None = None) -> dict[st
             "note": f"'{entity.get('title') or query}' Spotify sırasına eklendi.",
         }
     return res
+
+
+def _need_api(settings: Settings | None) -> tuple[SpotifyAPIClient | None, dict[str, Any] | None]:
+    if settings is None:
+        return None, {"ok": False, "error": "Ayarlar yüklenemedi."}
+    api = SpotifyAPIClient(settings)
+    if not api.is_connected():
+        return None, {
+            "ok": False,
+            "error": "Bu özellik için Spotify API bağlantısı gerekli (http://127.0.0.1:8765/api/spotify/login).",
+        }
+    return api, None
+
+
+async def spotify_my_playlists(settings: Settings | None = None) -> dict[str, Any]:
+    """Kullanıcının kendi çalma listelerinin adlarını döner."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    pls = await api.my_playlists()
+    if not pls:
+        return {"ok": False, "error": "Spotify hesabında çalma listesi bulunamadı ya da liste okuma izni yok. Bağlantıyı yeniden kurmayı dene."}
+    return {"ok": True, "count": len(pls), "playlists": [p.get("name", "") for p in pls]}
+
+
+async def spotify_play_my_playlist(
+    name: str, shuffle: bool | None = None, settings: Settings | None = None
+) -> dict[str, Any]:
+    """SADECE kullanıcının kendi listelerinden çalar; bulamazsa genel aramaya düşmez, 'yok' der."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    pls = await api.my_playlists()
+    pl = api.match_playlist(pls, name)
+    if not pl:
+        return {
+            "ok": False,
+            "found": False,
+            "error": f"Spotify hesabında '{name}' adında bir çalma listen yok. Hiçbir şey çalmadım.",
+            "your_playlists": [p.get("name", "") for p in pls][:30],
+        }
+    res = await api.play_context_or_uris(context_uri=pl.get("uri", ""), shuffle=shuffle)
+    if res.get("ok"):
+        return {"ok": True, "playlist": pl.get("name", ""), "note": f"'{pl.get('name', '')}' listen çalıyor."}
+    return res
+
+
+async def spotify_play_nth(number: int, playlist: str = "", settings: Settings | None = None) -> dict[str, Any]:
+    """Listedeki N. şarkıyı (1 tabanlı) açar. playlist boşsa şu an çalan liste/albüm kullanılır."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    try:
+        n = int(number)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Kaçıncı şarkı olduğunu anlayamadım."}
+    if n < 1:
+        return {"ok": False, "error": "Şarkı sırası 1 veya daha büyük olmalı."}
+
+    list_name = ""
+    pl_total: int | None = None
+    if (playlist or "").strip():
+        pls = await api.my_playlists()
+        pl = api.match_playlist(pls, playlist)
+        if not pl:
+            return {
+                "ok": False,
+                "found": False,
+                "error": f"Spotify hesabında '{playlist}' adında bir çalma listen yok. Hiçbir şey çalmadım.",
+                "your_playlists": [p.get("name", "") for p in pls][:30],
+            }
+        context_uri, list_name = pl.get("uri", ""), pl.get("name", "")
+        info = pl.get("items") or pl.get("tracks") or {}
+        pl_total = info.get("total") if isinstance(info, dict) else None
+    else:
+        np = await api.now_playing()
+        context_uri = np.get("context_uri", "")
+        if not context_uri or not context_uri.split(":")[1:2] or context_uri.split(":")[1] not in {"playlist", "album"}:
+            return {
+                "ok": False,
+                "error": "Şu an bir liste ya da albümden çalmıyor. Hangi listenin olduğunu söyler misin? (ör. 'Spor listemin 2. şarkısı')",
+            }
+        list_name = "çalan liste"
+
+    # Takip edilen (başkasının) listelerin içeriğini Spotify okutmaz (403) ama çalmaya izin verir:
+    # bu yüzden önce çalıp sonra çalan şarkıya bakılır; toplam şarkı sayısı biliniyorsa sınır kontrolü yapılır.
+    total = None
+    if pl_total is not None:
+        total = pl_total
+        if n > total:
+            return {"ok": False, "error": f"{list_name} listesinde {total} şarkı var; {n}. şarkı yok."}
+    track = await api.context_track(context_uri, n - 1)
+    res = await api.play_context_at(context_uri, n - 1)
+    if not res.get("ok"):
+        return res
+    if track is None:
+        await asyncio.sleep(1.5)
+        np = await api.now_playing()
+        if np.get("title"):
+            track = {"title": np["title"], "artist": np.get("artist", ""), "kind": np.get("kind", "track")}
+    if track is None:
+        return {"ok": True, "note": f"{list_name}: {n}. öğe açıldı."}
+    word = "podcast bölümü" if track.get("kind") == "episode" else "şarkı"
+    return {
+        "ok": True,
+        "title": track["title"],
+        "artist": track["artist"],
+        "kind": track.get("kind", "track"),
+        "note": f"{list_name}: {n}. {word} '{track['title']}' ({track['artist']}) açıldı.",
+    }
+
+
+async def spotify_play_liked(shuffle: bool | None = None, settings: Settings | None = None) -> dict[str, Any]:
+    """Beğenilen Şarkılar'dan çalar. Spotify tek istekte en fazla 100 şarkı kabul eder:
+    karışıkta tüm beğenilenlerden rastgele 100, sıralıda en yeni 100 çalınır."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    tracks = [t for t in await api.liked_tracks(500) if t.get("uri", "").startswith("spotify:track:")]
+    if not tracks:
+        return {"ok": False, "error": "Beğenilen şarkı bulunamadı ya da kitaplık okuma izni yok."}
+    total = len(tracks)
+    if total > 100:
+        picked = random.sample(tracks, 100) if shuffle else tracks[:100]
+    else:
+        picked = list(tracks)
+        if shuffle:
+            random.shuffle(picked)
+    res = await api.play_context_or_uris(uris=[t["uri"] for t in picked], shuffle=False)
+    if not res.get("ok"):
+        return res
+    how = "rastgele seçilmiş" if (shuffle and total > 100) else ("karıştırılmış" if shuffle else "en yeni")
+    note = f"Beğenilenlerinden {how} {len(picked)} şarkı çalıyor."
+    if total > 100 and not shuffle:
+        note += f" (Toplam {total} beğenin var; Spotify bir seferde 100 şarkıya izin verir. 'Karışık çal' dersen hepsinden seçerim.)"
+    return {"ok": True, "total_liked": total, "playing": len(picked), "note": note}
+
+
+async def _target_track(
+    api: SpotifyAPIClient, query: str, settings: Settings | None
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """query boşsa şu an çalan parça, doluysa aranan parça."""
+    if (query or "").strip():
+        ent = await resolve_spotify_entity(query, item_type="track", settings=settings)
+        if not ent or not ent.get("uri", "").startswith("spotify:track:"):
+            return None, {"ok": False, "error": f"'{query}' için Spotify parçası bulunamadı."}
+        return {"uri": ent["uri"], "title": ent.get("title", ""), "artist": ent.get("artist", "")}, None
+    np = await api.now_playing()
+    if np.get("kind") == "episode":
+        return None, {"ok": False, "error": f"Şu an çalan '{np.get('title', '')}' bir podcast bölümü, şarkı değil; beğenilemez ya da listeye eklenemez."}
+    if not str(np.get("uri", "")).startswith("spotify:track:"):
+        return None, {"ok": False, "error": "Şu an çalan bir Spotify şarkısı yok; hangi şarkı olduğunu söyler misin?"}
+    return {"uri": np["uri"], "title": np.get("title", ""), "artist": np.get("artist", "")}, None
+
+
+async def spotify_like(query: str = "", remove: bool = False, settings: Settings | None = None) -> dict[str, Any]:
+    """Çalan (veya adı verilen) şarkıyı Beğenilenler'e ekler ya da kaldırır."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    track, err = await _target_track(api, query, settings)
+    if err or track is None:
+        return err or {"ok": False}
+    res = await api.save_tracks([track["uri"]], remove=remove)
+    if res.get("ok"):
+        verb = "beğenilenlerden kaldırıldı" if remove else "beğenilenlere eklendi"
+        return {"ok": True, "title": track["title"], "artist": track["artist"], "note": f"'{track['title']}' {verb}."}
+    return res
+
+
+async def spotify_add_to_playlist(playlist: str, query: str = "", settings: Settings | None = None) -> dict[str, Any]:
+    """Çalan (veya adı verilen) şarkıyı kullanıcının kendi listesine ekler; liste yoksa eklemez."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    pls = await api.my_playlists()
+    pl = api.match_playlist(pls, playlist)
+    if not pl:
+        return {
+            "ok": False,
+            "found": False,
+            "error": f"Spotify hesabında '{playlist}' adında bir çalma listen yok. Hiçbir şey eklemedim.",
+            "your_playlists": [p.get("name", "") for p in pls][:30],
+        }
+    track, err = await _target_track(api, query, settings)
+    if err or track is None:
+        return err or {"ok": False}
+    res = await api.add_to_playlist(pl["id"], [track["uri"]])
+    if res.get("ok"):
+        return {"ok": True, "note": f"'{track['title']}' → '{pl.get('name', '')}' listesine eklendi."}
+    return res
+
+
+async def spotify_remove_from_playlist(playlist: str, query: str = "", settings: Settings | None = None) -> dict[str, Any]:
+    """Çalan (veya adı verilen) şarkıyı kullanıcının kendi listesinden çıkarır; liste yoksa hiçbir şey yapmaz."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    pls = await api.my_playlists()
+    pl = api.match_playlist(pls, playlist)
+    if not pl:
+        return {
+            "ok": False,
+            "found": False,
+            "error": f"Spotify hesabında '{playlist}' adında bir çalma listen yok. Hiçbir şey çıkarmadım.",
+            "your_playlists": [p.get("name", "") for p in pls][:30],
+        }
+    track, err = await _target_track(api, query, settings)
+    if err or track is None:
+        return err or {"ok": False}
+    res = await api.remove_from_playlist(pl["id"], [track["uri"]])
+    if res.get("ok"):
+        return {"ok": True, "note": f"'{track['title']}' → '{pl.get('name', '')}' listesinden çıkarıldı."}
+    return res
+
+
+async def spotify_create_playlist(
+    name: str, add_current: bool = False, public: bool = False, settings: Settings | None = None
+) -> dict[str, Any]:
+    """Yeni (varsayılan gizli) çalma listesi oluşturur; istenirse çalan şarkıyı içine ekler."""
+    api, err = _need_api(settings)
+    if err or api is None:
+        return err or {"ok": False}
+    name = (name or "").strip()
+    if not name:
+        return {"ok": False, "error": "Liste için bir ad söyler misin?"}
+    existing = [p for p in await api.my_playlists() if _normalize_text(p.get("name", "")) == _normalize_text(name)]
+    if existing:
+        return {"ok": False, "error": f"'{name}' adında bir listen zaten var; yenisini oluşturmadım.", "exists": True}
+    res = await api.create_playlist(name, public=public)
+    if not res.get("ok"):
+        return res
+    note = f"'{res['name']}' listesi oluşturuldu ({'herkese açık' if public else 'gizli'})."
+    if add_current:
+        track, terr = await _target_track(api, "", settings)
+        if terr or track is None:
+            note += f" Çalan şarkıyı ekleyemedim: {(terr or {}).get('error', '')}"
+        else:
+            add = await api.add_to_playlist(res["id"], [track["uri"]])
+            note += f" '{track['title']}' eklendi." if add.get("ok") else " Şarkıyı eklerken hata oldu."
+    return {"ok": True, "playlist": res["name"], "note": note}
 
 
 async def spotify_status(settings: Settings) -> dict[str, Any]:

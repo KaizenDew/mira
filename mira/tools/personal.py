@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -7,6 +8,7 @@ import httpx
 
 from mira.config import Settings
 from mira.memory import MemoryStore
+from mira.tools import google
 
 
 async def get_weather(city: str) -> str:
@@ -48,7 +50,7 @@ async def morning_briefing(memory: MemoryStore, settings: Settings, city: str | 
     reminders = memory.list_reminders(include_done=False)[:5]
     notes = memory.list_notes(limit=5)
     now = datetime.now()
-    return {
+    briefing: dict[str, Any] = {
         "ok": True,
         "date_time": now.strftime("%d.%m.%Y %H:%M"),
         "city": target_city,
@@ -56,3 +58,20 @@ async def morning_briefing(memory: MemoryStore, settings: Settings, city: str | 
         "pending_reminders": reminders,
         "recent_notes": notes,
     }
+    if google.is_connected(settings):
+        # Google hata verirse özetin geri kalanı yine döner
+        cal, tasks, mail = await asyncio.gather(
+            google.calendar_list_events(settings=settings),
+            google.tasks_list(settings=settings),
+            google.gmail_search("in:inbox is:unread newer_than:2d -category:promotions -category:social", 5, settings=settings),
+        )
+        if cal.get("ok"):
+            briefing["today_events"] = cal["events"]
+        if tasks.get("ok"):
+            briefing["google_tasks"] = tasks["tasks"][:10]
+        if mail.get("ok") and mail["mails"]:
+            briefing["unread_mail"] = [{"from": m["from"], "subject": m["subject"]} for m in mail["mails"]]
+        errors = [r["error"] for r in (cal, tasks, mail) if not r.get("ok")]
+        if errors:
+            briefing["google_error"] = errors[0]
+    return briefing

@@ -26,3 +26,6 @@ pystray>=0.19.5; sys_platform == "win32"
 # Zamanlayıcı ve Test
 APScheduler>=3.10.4
 pytest>=8.3.0
+
+# Telefon eşleştirme QR kodu
+segno>=1.6.0

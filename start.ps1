@@ -18,6 +18,7 @@ $port = 8765
 $envFile = Get-Content ".env" -ErrorAction SilentlyContinue
 foreach ($line in $envFile) {
     if ($line -match "^\s*PORT\s*=\s*(\d+)") { $port = $Matches[1] }
+    if ($line -match "^\s*LAN_HTTPS_PORT\s*=\s*\d+") { $lanMode = $true }
 }
 
 $url = "http://127.0.0.1:$port"
@@ -36,4 +37,9 @@ if (Test-Path $venvPyw) {
     Start-Process -FilePath $venvPyw -ArgumentList "-m", "mira.desktop_hud" -WorkingDirectory $PSScriptRoot
 }
 
-& $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port --reload --reload-dir mira
+if ($lanMode) {
+    # Telefon asistanı için ek HTTPS dinleyici (aynı Wi-Fi). Bu modda kod değişikliğinde otomatik yenileme yok.
+    & $venvPy -m mira.lan
+} else {
+    & $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port --reload --reload-dir mira
+}

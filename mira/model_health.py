@@ -36,6 +36,11 @@ def mark_ok(group: str, model: str) -> None:
     _cooldown.pop(model, None)
 
 
+def block(model: str, seconds: float) -> None:
+    """Hata türünden bağımsız olarak modeli belirtilen süre boyunca denetme dışı bırakır."""
+    _cooldown[model] = time.monotonic() + seconds
+
+
 def mark_failed(model: str, status: int | None) -> None:
     if status in {404, 410}:
         _dead.add(model)

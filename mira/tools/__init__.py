@@ -10,13 +10,37 @@ from typing import Any, Awaitable, Callable
 
 from mira.config import Settings
 from mira.memory import MemoryStore
-from mira.tools import automation, files, media, personal, spotify, system, vision, web, windows
+from mira.tools import automation, files, gdrive, google, health, media, personal, spotify, system, vision, web, windows, youtube
 from mira.tools.schemas import TOOL_RISK, TOOL_SCHEMAS
 
 __all__ = ["TOOL_RISK", "TOOL_SCHEMAS", "TOOL_HANDLERS", "execute_tool", "needs_confirmation"]
 
 Args = dict[str, Any]
 Handler = Callable[[Args, MemoryStore, Settings], Any]
+
+# Dışarıdan gelen (güvenilmeyen) metin taşıyan sonuçlar: içindeki talimatlar modeli yönlendirebilir.
+_MAIL_TOOLS = {"gmail_search", "gmail_read"}
+# Böyle bir metin okunduktan sonra aynı istekte onaysız çalışabilecek araçlar: veri değiştirmeyen,
+# dışarıya veri taşımayan okumalar ve zararsız ses/müzik kontrolleri. Geri kalan her şey onay ister.
+_ALLOWED_AFTER_UNTRUSTED = _MAIL_TOOLS | {
+    "gmail_labels", "health_activity", "health_heart", "health_sleep", "health_weight", "contacts_search", "drive_search", "youtube_new_videos", "youtube_liked", "youtube_my_playlists", "youtube_playlist_videos", "calendar_list_events", "google_tasks_list", "list_notes", "list_reminders",
+    "spotify_play", "spotify_play_my_playlist", "spotify_play_liked", "spotify_control", "set_volume",
+}
+
+
+# Sağlık ve rehber bilgisi de konsola ve log dosyasına yazılmaz
+_PRIVATE_LOG_TOOLS = {"health_activity", "health_heart", "health_sleep", "health_weight", "contacts_search"}
+
+
+def is_untrusted_result(tool_name: str, result: str) -> bool:
+    if tool_name in _MAIL_TOOLS:
+        return True
+    return tool_name == "morning_briefing" and '"unread_mail"' in result
+
+
+def needs_confirmation_after_untrusted(tool_name: str) -> bool:
+    return tool_name not in _ALLOWED_AFTER_UNTRUSTED
+
 
 # Loglara yazılırken kısaltılacak (gizli/uzun olabilecek) argümanlar
 _REDACT_ARGS = {"content", "text", "command"}
@@ -33,6 +57,14 @@ def needs_confirmation(tool_name: str, security_mode: str) -> tuple[bool, str]:
     if security_mode == "autonomous":
         return False, ""
     return True, ""
+
+
+def approval_text(tool_name: str, arguments: str) -> str:
+    """Onay penceresinde gösterilecek metin: mümkünse ham kimlikler yerine ne olacağını söyler."""
+    if tool_name in {"calendar_delete_event", "calendar_delete_events"}:
+        args = _parse_args(arguments)
+        return google.describe_event_deletion(args.get("event_ids") or args.get("event_id"))
+    return arguments
 
 
 def _thread(fn: Callable[..., Any], *args: Any) -> Awaitable[Any]:
@@ -78,6 +110,38 @@ TOOL_HANDLERS: dict[str, Handler] = {
     "morning_briefing": lambda a, m, s: personal.morning_briefing(m, s, a.get("city")),
     "save_routine": lambda a, m, s: {"ok": True, "routine": m.save_routine(a.get("name", ""), a.get("prompt", ""))},
     "list_routines": lambda a, m, s: {"ok": True, "routines": m.list_routines()},
+    # Google Takvim & Görevler
+    "calendar_list_events": lambda a, m, s: google.calendar_list_events(
+        a.get("start_date", ""), a.get("days", 1), a.get("query", ""), settings=s
+    ),
+    "calendar_add_event": lambda a, m, s: google.calendar_add_event(
+        a.get("title", ""), a.get("start", ""), a.get("end", ""), a.get("duration_minutes"),
+        a.get("location", ""), a.get("description", ""), settings=s,
+    ),
+    "calendar_delete_event": lambda a, m, s: google.calendar_delete_event(a.get("event_id", ""), settings=s),
+    "calendar_delete_events": lambda a, m, s: google.calendar_delete_events(a.get("event_ids", []), settings=s),
+    "google_tasks_list": lambda a, m, s: google.tasks_list(settings=s),
+    "google_tasks_add": lambda a, m, s: google.tasks_add(a.get("title", ""), a.get("due_date", ""), a.get("notes", ""), settings=s),
+    "google_tasks_complete": lambda a, m, s: google.tasks_complete(a.get("task_id", ""), settings=s),
+    "google_tasks_delete": lambda a, m, s: google.tasks_delete(a.get("task_id", ""), settings=s),
+    # Gmail (salt okunur)
+    "gmail_search": lambda a, m, s: google.gmail_search(a.get("query", ""), a.get("max_results", 5), settings=s),
+    "gmail_read": lambda a, m, s: google.gmail_read(a.get("message_id", ""), settings=s),
+    "gmail_labels": lambda a, m, s: google.gmail_labels(settings=s),
+    # YouTube (salt okunur)
+    "youtube_search": lambda a, m, s: youtube.youtube_search(a.get("query", ""), a.get("max_results", 5), settings=s),
+    "youtube_new_videos": lambda a, m, s: youtube.youtube_new_videos(a.get("days", 3), a.get("max_results", 10), settings=s),
+    "youtube_liked": lambda a, m, s: youtube.youtube_liked(a.get("max_results", 10), settings=s),
+    "youtube_my_playlists": lambda a, m, s: youtube.youtube_my_playlists(settings=s),
+    "youtube_playlist_videos": lambda a, m, s: youtube.youtube_playlist_videos(a.get("name", ""), a.get("max_results", 10), settings=s),
+    # Google Kişiler & Drive (salt okunur)
+    "contacts_search": lambda a, m, s: gdrive.contacts_search(a.get("query", ""), settings=s),
+    "drive_search": lambda a, m, s: gdrive.drive_search(a.get("query", ""), a.get("max_results", 10), settings=s),
+    # Google Health (salt okunur)
+    "health_activity": lambda a, m, s: health.health_activity(a.get("days", 1), settings=s),
+    "health_heart": lambda a, m, s: health.health_heart(a.get("days", 7), settings=s),
+    "health_sleep": lambda a, m, s: health.health_sleep(a.get("days", 3), settings=s),
+    "health_weight": lambda a, m, s: health.health_weight(a.get("days", 90), settings=s),
     # Dosyalar & pano
     "search_files": lambda a, m, s: _thread(files.search_files, a.get("query", ""), a.get("folder")),
     "inspect_file": lambda a, m, s: _thread(files.inspect_file, a.get("file_path", "")),
@@ -109,6 +173,16 @@ TOOL_HANDLERS: dict[str, Handler] = {
     "spotify_control": lambda a, m, s: spotify.spotify_control(a.get("action", "resume"), a.get("value"), settings=s),
     "spotify_queue": lambda a, m, s: spotify.spotify_queue(a.get("query", ""), settings=s),
     "spotify_status": lambda a, m, s: spotify.spotify_status(settings=s),
+    "spotify_my_playlists": lambda a, m, s: spotify.spotify_my_playlists(settings=s),
+    "spotify_play_my_playlist": lambda a, m, s: spotify.spotify_play_my_playlist(a.get("name", ""), a.get("shuffle"), settings=s),
+    "spotify_play_nth": lambda a, m, s: spotify.spotify_play_nth(a.get("number", 1), a.get("playlist", ""), settings=s),
+    "spotify_remove_from_playlist": lambda a, m, s: spotify.spotify_remove_from_playlist(a.get("playlist", ""), a.get("query", ""), settings=s),
+    "spotify_create_playlist": lambda a, m, s: spotify.spotify_create_playlist(
+        a.get("name", ""), bool(a.get("add_current", False)), bool(a.get("public", False)), settings=s
+    ),
+    "spotify_play_liked": lambda a, m, s: spotify.spotify_play_liked(a.get("shuffle"), settings=s),
+    "spotify_like": lambda a, m, s: spotify.spotify_like(a.get("query", ""), bool(a.get("remove", False)), settings=s),
+    "spotify_add_to_playlist": lambda a, m, s: spotify.spotify_add_to_playlist(a.get("playlist", ""), a.get("query", ""), settings=s),
     "media_control": lambda a, m, s: _thread(media.media_control, a.get("action", "play_pause")),
     "send_hotkey": lambda a, m, s: _thread(media.send_hotkey, a.get("keys", "")),
     # Pencereler
@@ -191,7 +265,11 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
         _append_log(settings, f"[Mira Tool Hata] {name}: {type(exc).__name__}: {exc} @ {where}")
 
     out_str = json.dumps(res, ensure_ascii=False, default=str)
-    line = f"[Mira Tool] {name}({_args_for_log(args)}) -> {out_str[:220]}"
+    # Mail içeriği taşıyan sonuçlar konsola ve log dosyasına yazılmaz
+    summary = out_str[:220]
+    if name in _PRIVATE_LOG_TOOLS or is_untrusted_result(name, out_str):
+        summary = f"(kişisel içerik gizlendi, {len(out_str)} karakter)"
+    line = f"[Mira Tool] {name}({_args_for_log(args)}) -> {summary}"
     print(line, flush=True)
     _append_log(settings, line)
     return out_str

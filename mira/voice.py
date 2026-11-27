@@ -7,6 +7,8 @@ import wave
 
 import httpx
 
+from mira import model_health
+
 GEMINI_VOICES: list[dict[str, str]] = [
     {"id": "gemini:Kore", "label": "★ Kore (Gemini — Gerçekçi Doğal Kadın)"},
     {"id": "gemini:Aoede", "label": "★ Aoede (Gemini — Sıcak & Samimi Kadın)"},
@@ -137,22 +139,41 @@ def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
 
 # Yeniden eskiye. gemini-2.5-flash-preview-tts kotası doldu (429); kotalı/kaldırılmış model
 # model_health ile bir süre atlanır, böylece her cümlede önce başarısız istek beklenmez.
+PROVIDER_REST_SECONDS = 600.0
 GEMINI_TTS_MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
 
 
 async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tuple[bytes, str]:
-    from mira import model_health
-
-    last: Exception | None = None
+    last: Exception | str = "hepsi dinlenmede (kota ya da önceki hata)"
     for model in model_health.candidates("gemini_tts", GEMINI_TTS_MODELS):
         try:
             out = await _gemini_tts_once(model, text, api_key, voice_name)
             model_health.mark_ok("gemini_tts", model)
             return out
         except Exception as exc:
-            model_health.mark_failed(model, model_health.status_of(exc))
+            status = model_health.status_of(exc)
+            if status in {404, 410}:
+                model_health.mark_failed(model, status)
+            else:
+                # Her hata modeli dinlendirir: aksi halde bir cümle yedek sese düşüp sonraki
+                # cümle yeniden Gemini'ye döner ve ses cümleden cümleye değişir.
+                model_health.block(model, _retry_seconds(exc))
             last = exc
     raise RuntimeError(f"Gemini TTS modelleri kullanılamıyor: {last}")
+
+
+def _retry_seconds(exc: BaseException) -> float:
+    """Kota hatasında Google'ın bildirdiği bekleme süresi (günlük kota saatler sürer), yoksa varsayılan."""
+    response = getattr(exc, "response", None)
+    text = getattr(response, "text", "") or ""
+    match = re.search(r'"retryDelay":\s*"(\d+)(?:\.\d+)?s"', text)
+    return max(PROVIDER_REST_SECONDS, float(match.group(1))) if match else PROVIDER_REST_SECONDS
+
+
+def fallback_voice(voice: str) -> str:
+    """Bulut sesi kullanılamadığında aynı cinsiyetteki ücretsiz Türkçe ses."""
+    male = ("Puck", "Charon", "CwhRBWXzGAHq8TQ4Fs17", "iP95p4xoKVk53GoZ742B")
+    return "tr-TR-AhmetNeural" if voice.split(":", 1)[-1] in male else "tr-TR-EmelNeural"
 
 
 async def _gemini_tts_once(model: str, text: str, api_key: str, voice_name: str) -> tuple[bytes, str]:
@@ -233,20 +254,28 @@ async def synthesize_speech_audio(
             return await _gemini_tts(cleaned, gemini_api_key, vname)
         except Exception as exc:
             print(f"[Mira Gemini TTS HATA] {exc}", flush=True)
-            voice = "tr-TR-EmelNeural"
+            voice = fallback_voice(voice)
 
     if elevenlabs_api_key and voice.startswith("elevenlabs"):
         vid = voice.split(":", 1)[1] if ":" in voice else elevenlabs_voice_id
-        try:
-            return await _elevenlabs_tts(cleaned, elevenlabs_api_key, vid or elevenlabs_voice_id)
-        except Exception:
-            voice = "tr-TR-EmelNeural"
+        if model_health.candidates("elevenlabs_tts", ("elevenlabs",)):
+            try:
+                return await _elevenlabs_tts(cleaned, elevenlabs_api_key, vid or elevenlabs_voice_id)
+            except Exception:
+                model_health.block("elevenlabs", PROVIDER_REST_SECONDS)
+        voice = fallback_voice(voice)
 
     if local_tts_url and voice == "local":
-        try:
-            return await _local_tts(cleaned, local_tts_url)
-        except Exception:
-            voice = "tr-TR-EmelNeural"
+        if model_health.candidates("local_tts", ("local_tts",)):
+            try:
+                return await _local_tts(cleaned, local_tts_url)
+            except Exception:
+                model_health.block("local_tts", PROVIDER_REST_SECONDS)
+        voice = "tr-TR-EmelNeural"
+
+    # Anahtarı olmayan bulut sesi seçiliyse de ücretsiz sese düş
+    if voice.startswith(("gemini:", "elevenlabs")) or voice == "local":
+        voice = fallback_voice(voice)
 
     import edge_tts
 

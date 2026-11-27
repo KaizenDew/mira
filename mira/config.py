@@ -36,6 +36,8 @@ class Settings:
     security_mode: str  # balanced | safe_only | autonomous
     spotify_client_id: str = ""
     spotify_redirect_uri: str = "http://127.0.0.1:8765/api/spotify/callback"
+    google_client_id: str = ""
+    google_client_secret: str = ""
     max_tokens: int = 4096
     max_tool_rounds: int = 8
 
@@ -80,5 +82,7 @@ def load_settings() -> Settings:
         default_city=os.getenv("DEFAULT_CITY", "Istanbul").strip() or "Istanbul",
         security_mode=mode,
         spotify_client_id=os.getenv("SPOTIFY_CLIENT_ID", "").strip(),
+        google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
+        google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
         spotify_redirect_uri=os.getenv("SPOTIFY_REDIRECT_URI", default_sp_redirect).strip() or default_sp_redirect,
     )

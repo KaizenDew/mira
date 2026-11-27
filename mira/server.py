@@ -17,8 +17,10 @@ from pydantic import BaseModel
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
+from mira.remote_access import RemoteAccessMiddleware
 from mira.scheduler import ReminderScheduler
 from mira.security import SAFE_METHODS, OriginPolicy
+from mira.tools import google
 from mira.tools.media import media_control
 from mira.tools.spotify import (
     build_pkce_auth_url,
@@ -118,6 +120,10 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         allow_headers=["*"],
     )
     policy = OriginPolicy(cfg.host, cfg.port)
+
+    # Yerel olmayan istekler erişim anahtarı gösterir. Aşağıdaki Host/Origin denetimi bunun
+    # dışında kalır: sonra eklenen ara katman önce çalışır.
+    app.add_middleware(RemoteAccessMiddleware)
 
     @app.middleware("http")
     async def _origin_guard(request: Request, call_next):
@@ -263,6 +269,42 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.post("/api/spotify/disconnect")
     async def api_spotify_disconnect():
         return disconnect_spotify_api(cfg)
+
+    @app.get("/api/google/status")
+    async def api_google_status():
+        return google.google_status(cfg)
+
+    @app.get("/api/google/login")
+    async def api_google_login():
+        res = google.build_auth_url(cfg)
+        if not res.get("ok"):
+            return JSONResponse(res, status_code=400)
+        return RedirectResponse(res["auth_url"])
+
+    @app.get("/api/google/callback")
+    async def api_google_callback(code: str = "", state: str = "", error: str = ""):
+        if error:
+            return HTMLResponse(f"<h3>Google bağlantısı iptal edildi: {html.escape(error)}</h3>", status_code=400)
+        if not code or not state:
+            return HTMLResponse("<h3>Eksik Google OAuth parametreleri.</h3>", status_code=400)
+        res = await google.exchange_code(cfg, code, state)
+        if not res.get("ok"):
+            return HTMLResponse(f"<h3>Google bağlantısı başarısız: {html.escape(str(res.get('error')))}</h3>", status_code=400)
+        warning = (
+            "<p style='color:#fbbf24'>Bazı izinleri işaretlemedin; ilgili özellikler çalışmaz. Tekrar giriş yapabilirsin.</p>"
+            if res.get("missing_scopes")
+            else ""
+        )
+        return HTMLResponse(
+            "<html><head><meta charset='utf-8'></head>"
+            "<body style='background:#0b101b;color:#e6f1ff;font-family:sans-serif;padding:40px;text-align:center'>"
+            "<h2 style='color:#60a5fa'>Google Mira'ya bağlandı!</h2>"
+            f"{warning}<p>Bu sekmeyi kapatabilirsin.</p></body></html>"
+        )
+
+    @app.post("/api/google/disconnect")
+    async def api_google_disconnect():
+        return google.disconnect(cfg)
 
     # ---------- Masaüstü mini HUD ----------
     # Dinleme ve konuşma tarayıcıda olur; tarayıcı durumunu buraya bildirir,
