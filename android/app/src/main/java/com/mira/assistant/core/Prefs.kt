@@ -21,6 +21,11 @@ class Prefs(context: Context) {
         get() = store.getString("voice", "").orEmpty()
         set(value) = store.edit().putString("voice", value).apply()
 
+    /** Bilgisayarda Gemini Live varsa konuşma canlı sohbet olarak başlasın mı. */
+    var live: Boolean
+        get() = store.getBoolean("live", true)
+        set(value) = store.edit().putBoolean("live", value).apply()
+
     /** "Hey Mira" arka planda dinlensin mi. */
     var wakeWord: Boolean
         get() = store.getBoolean("wake_word", false)

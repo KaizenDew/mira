@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from mira import live
+from mira import backup, cloud_backup, handoff, live, proactive, providers, recall, screen_coach
+from mira.tools import web as web_tools
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
@@ -81,13 +82,36 @@ APPROVAL_TIMEOUT_SECONDS = 60.0
 class ConnectionHub:
     def __init__(self) -> None:
         self.clients: set[WebSocket] = set()
+        self.kinds: dict[WebSocket, str] = {}  # "phone" ya da "pc" (web arayüzü, masaüstü sesi)
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         self.clients.add(ws)
+        self.kinds[ws] = "pc"
 
     def disconnect(self, ws: WebSocket) -> None:
         self.clients.discard(ws)
+        self.kinds.pop(ws, None)
+
+    def set_kind(self, ws: WebSocket, client: str) -> None:
+        if ws in self.clients:
+            self.kinds[ws] = "phone" if client == "phone" else "pc"
+
+    def devices(self) -> dict[str, int]:
+        out = {"phone": 0, "pc": 0}
+        for kind in self.kinds.values():
+            out[kind] = out.get(kind, 0) + 1
+        return out
+
+    async def send_to(self, kind: str, payload: dict[str, Any]) -> int:
+        delivered = 0
+        for ws in [w for w, k in list(self.kinds.items()) if k == kind]:
+            try:
+                await ws.send_json(payload)
+                delivered += 1
+            except Exception:
+                self.disconnect(ws)
+        return delivered
 
     async def broadcast(self, payload: dict[str, Any]) -> int:
         """Mesajın ulaştığı istemci sayısını döner (0 = kimse almadı)."""
@@ -102,6 +126,28 @@ class ConnectionHub:
         for ws in dead:
             self.clients.discard(ws)
         return delivered
+
+
+# Sohbete eklenen görseller: en fazla 4 tane, her biri ~5 MB (tarayıcı göndermeden önce küçültür)
+MAX_IMAGES = 4
+MAX_IMAGE_CHARS = 7_000_000
+_IMAGE_URL = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$")
+
+
+def clean_images(raw: Any) -> tuple[list[str], str]:
+    """İstemciden gelen görsel listesini doğrular: (görseller, hata mesajı)."""
+    if not raw:
+        return [], ""
+    if not isinstance(raw, list):
+        return [], "Görseller liste olarak gönderilmeli."
+    if len(raw) > MAX_IMAGES:
+        return [], f"Bir mesajda en fazla {MAX_IMAGES} görsel gönderilebilir."
+    out = []
+    for item in raw:
+        if not isinstance(item, str) or len(item) > MAX_IMAGE_CHARS or not _IMAGE_URL.match(item[:64] + "A"):
+            return [], "Görsel okunamadı: PNG, JPEG, WEBP ya da GIF olmalı ve 5 MB'ı geçmemeli."
+        out.append(item)
+    return out, ""
 
 
 # Tek istekte seslendirilecek en uzun metin (çok uzun metin ses servisini dakikalarca meşgul eder)
@@ -129,6 +175,43 @@ class RoutineRequest(BaseModel):
     name: str
     prompt: str
     triggers: list[str] | None = None
+
+
+class ProviderRequest(BaseModel):
+    provider: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+    vision_model: str | None = None
+    base_url: str | None = None
+    primary: str | None = None
+    fallbacks: str | None = None
+    code_provider: str | None = None
+    vision_provider: str | None = None
+    summary_provider: str | None = None
+
+
+class ProactiveRequest(BaseModel):
+    enabled: bool | None = None
+    sources: list[str] | None = None
+    quiet: str | None = None
+    lead_minutes: int | None = None
+
+
+class WatchRequest(BaseModel):
+    goal: str = ""
+    minutes: int = 20
+
+
+class HandoffRequest(BaseModel):
+    target: str = ""
+    what: str = "auto"
+    url: str = ""
+
+
+class BackupSettingsRequest(BaseModel):
+    mode: str = "auto"
+    cloud: str = "auto"
+    cloud_dir: str | None = None
 
 
 class ProfileRequest(BaseModel):
@@ -170,14 +253,87 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     hub = ConnectionHub()
     scheduler = ReminderScheduler(memory, cfg, hub.broadcast, listeners=lambda: len(hub.clients))
 
+    started_at = time.time()
+
+    async def summarize_job() -> None:
+        if not app.state.background_jobs:
+            return
+        cands = brain.candidates("summary") if hasattr(brain, "candidates") else []
+        if cands:
+            pid, client, model = cands[0]
+            await recall.summarize_pending(memory, client, model, provider=pid)
+            await recall.extract_memories(memory, client, model, provider=pid)
+
+    async def speak_text(text: str) -> tuple[str, str]:
+        return await synthesize_speech_b64(
+            text,
+            cfg.tts_voice,
+            cfg.tts_rate,
+            gemini_api_key=runtime_tts["gemini_api_key"],
+            elevenlabs_api_key=runtime_tts["elevenlabs_api_key"],
+            elevenlabs_voice_id=cfg.elevenlabs_voice_id,
+            local_tts_url=runtime_tts["local_tts_url"],
+        )
+
+    notifier = proactive.Proactive(memory, cfg, hub.broadcast, lambda: len(hub.clients), speak_text)
+
+    async def proactive_job() -> None:
+        if app.state.background_jobs:
+            await notifier.tick()
+
+    async def announce(text: str) -> None:
+        audio_b64, mime = "", "audio/mpeg"
+        try:
+            audio_b64, mime = await speak_text(text)
+        except Exception as exc:
+            log.warning("Araya girme sesi üretilemedi: %s", exc)
+        await hub.broadcast({"type": "interject", "text": text, "audio_b64": audio_b64, "audio_mime": mime})
+
+    async def _no_vision(prompt: str, jpeg_b64: str) -> str:
+        return ""
+
+    coach = screen_coach.ScreenCoach(
+        getattr(brain, "ask_vision", _no_vision), announce, on_state=lambda on: hud_state.update(screen=on, screen_rect=None)
+    )
+
+    async def tool_watch_start(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        if not hasattr(brain, "candidates") or not brain.candidates("vision"):
+            return {"ok": False, "error": "Ekranı görebilen bir yapay zekâ ayarlı değil (Gemini, Claude, OpenAI ya da NVIDIA görsel model)."}
+        if ctx.get("from_phone") and ctx.get("on_phone"):
+            return {"ok": False, "error": "Ekran izleme bilgisayarın ekranı içindir; telefondan istenince 'bilgisayarda' demelisin."}
+        return await coach.start(str(args.get("goal", "")), int(args.get("minutes") or 20))
+
+    async def tool_watch_stop(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        return await coach.stop()
+
+    async def tool_handoff(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        return await handoff.handoff(args, bool(ctx.get("from_phone")), memory, cfg, hub.send_to, web_tools.open_url, speak_text)
+
+    if hasattr(brain, "extra_tools"):
+        brain.extra_tools.update(
+            {"watch_screen_start": tool_watch_start, "watch_screen_stop": tool_watch_stop, "handoff": tool_handoff}
+        )
+
+    async def backup_job() -> None:
+        if app.state.background_jobs:
+            await backup.run_backup_if_due(cfg)
+
+    async def prune_job() -> None:
+        await asyncio.to_thread(memory.prune_stats)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         scheduler.start()
+        scheduler.every(10 * 60, summarize_job, "summarize_history", first_delay=90)
+        scheduler.every(60 * 60, backup_job, "backup_data", first_delay=120)
+        scheduler.every(24 * 60 * 60, prune_job, "prune_stats", first_delay=300)
+        scheduler.every(60, proactive_job, "proactive", first_delay=45)
         # Gemini Live istemcisini arka planda hazırla: ilk "Hey Mira" 2-3 sn beklemesin
         warm = asyncio.create_task(asyncio.to_thread(live.warm_up, runtime_tts["gemini_api_key"])) if app.state.live_connect is None else None
         try:
             yield
         finally:
+            await coach.stop()
             scheduler.shutdown()
             if warm and not warm.done():
                 warm.cancel()
@@ -244,6 +400,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     app.state.brain = brain
     app.state.live_connect = None  # testler sahte Gemini Live bağlantısı verir
     app.state.screen_watcher = None  # testler sahte ekran yakalayıcı verir
+    app.state.background_jobs = True  # testler özet/yedek işlerini kapatır
     runtime_tts = {
         "gemini_api_key": cfg.gemini_api_key,
         "elevenlabs_api_key": cfg.elevenlabs_api_key,
@@ -283,11 +440,14 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.get("/api/config")
     async def api_config():
         voices, default_voice = _build_voice_list()
+        cands = brain.candidates("chat") if hasattr(brain, "candidates") else []
+        active = cands[0] if cands else ("nvidia", None, cfg.nvidia_model)
         return {
             "assistant_name": cfg.assistant_name,
-            "model": cfg.nvidia_model,
+            "model": active[2],
+            "provider": active[0],
             "vision_model": cfg.nvidia_vision_model,
-            "has_api_key": cfg.has_api_key,
+            "has_api_key": brain.has_model() if hasattr(brain, "has_model") else cfg.has_api_key,
             "has_gemini_tts": bool(runtime_tts["gemini_api_key"]),
             "has_elevenlabs": bool(runtime_tts["elevenlabs_api_key"]),
             "has_local_tts": bool(runtime_tts["local_tts_url"]),
@@ -446,6 +606,131 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     async def api_status():
         return await asyncio.to_thread(get_system_status)
 
+    @app.get("/api/stats")
+    async def api_stats(days: int = 7):
+        stats = await asyncio.to_thread(memory.usage_stats, days)
+        stats["backup"] = await asyncio.to_thread(backup.status, None, google.is_connected(cfg), cfg)
+        stats["server"] = {
+            "uptime_s": int(time.time() - started_at),
+            "clients": len(hub.clients),
+            "model": cfg.nvidia_model,
+            "security_mode": cfg.security_mode,
+            "google": google.is_connected(cfg),
+        }
+        return stats
+
+    @app.get("/api/backup")
+    async def api_backup_status():
+        return await asyncio.to_thread(backup.status, None, google.is_connected(cfg), cfg)
+
+    @app.post("/api/backup")
+    async def api_backup_now():
+        return await backup.run_backup(cfg)
+
+    @app.post("/api/backup/settings")
+    async def api_backup_settings(req: BackupSettingsRequest):
+        if req.mode not in cloud_backup.MODES or req.cloud not in {"auto", "folder", "gdrive"}:
+            return JSONResponse({"ok": False, "error": "Geçersiz yedek ayarı"}, status_code=400)
+        updates = {"BACKUP_MODE": req.mode, "BACKUP_CLOUD": req.cloud}
+        if req.cloud_dir is not None:
+            updates["BACKUP_CLOUD_DIR"] = req.cloud_dir.strip()
+        try:
+            for k, v in updates.items():
+                _upsert_env_var(k, v)
+                os.environ[k] = v
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, **(await asyncio.to_thread(backup.status, None, google.is_connected(cfg), cfg))}
+
+    # ---- Yapay zekâ sağlayıcıları
+    @app.get("/api/providers")
+    async def api_providers():
+        return providers.describe()
+
+    @app.post("/api/providers")
+    async def api_providers_save(req: ProviderRequest):
+        try:
+            updates = providers.env_updates(req.model_dump(exclude_none=True))
+            for key, value in updates.items():
+                _upsert_env_var(key, value)
+                os.environ[key] = value
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, **providers.describe()}
+
+    @app.post("/api/providers/{pid}/test")
+    async def api_providers_test(pid: str):
+        return await providers.test(pid)
+
+    # ---- Uzun süreli anılar
+    @app.get("/api/memories")
+    async def api_memories():
+        return {"memories": memory.list_memories()}
+
+    @app.delete("/api/memories/{memory_id}")
+    async def api_memory_delete(memory_id: int):
+        return {"ok": memory.delete_memory(memory_id)}
+
+    @app.post("/api/memories/{memory_id}/pin")
+    async def api_memory_pin(memory_id: int, pinned: bool = True):
+        return {"ok": memory.set_memory_pinned(memory_id, pinned)}
+
+    # ---- Kendiliğinden haber verme
+    def _proactive_view() -> dict[str, Any]:
+        return {
+            "enabled": proactive.enabled(),
+            "sources": sorted(proactive.sources()),
+            "all_sources": list(proactive.SOURCES),
+            "quiet": os.getenv("PROACTIVE_QUIET", "23-08"),
+            "lead_minutes": proactive.lead_minutes(),
+        }
+
+    @app.get("/api/proactive")
+    async def api_proactive():
+        return _proactive_view()
+
+    @app.post("/api/proactive")
+    async def api_proactive_save(req: ProactiveRequest):
+        updates: dict[str, str] = {}
+        if req.enabled is not None:
+            updates["PROACTIVE"] = "on" if req.enabled else "off"
+        if req.sources is not None:
+            updates["PROACTIVE_SOURCES"] = ",".join(s for s in req.sources if s in proactive.SOURCES) or "none"
+        if req.quiet is not None:
+            if req.quiet and not re.fullmatch(r"\d{1,2}-\d{1,2}", req.quiet):
+                return JSONResponse({"ok": False, "error": "Sessiz saat biçimi 23-08 gibi olmalı"}, status_code=400)
+            updates["PROACTIVE_QUIET"] = req.quiet
+        if req.lead_minutes is not None:
+            updates["PROACTIVE_LEAD_MINUTES"] = str(max(1, min(120, req.lead_minutes)))
+        try:
+            for key, value in updates.items():
+                _upsert_env_var(key, value)
+                os.environ[key] = value
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, **_proactive_view()}
+
+    # ---- Ekran izleme ve cihaz devri
+    @app.get("/api/watch")
+    async def api_watch():
+        return coach.status()
+
+    @app.post("/api/watch")
+    async def api_watch_start(req: WatchRequest):
+        return await tool_watch_start({"goal": req.goal, "minutes": req.minutes}, {})
+
+    @app.delete("/api/watch")
+    async def api_watch_stop():
+        return await coach.stop()
+
+    @app.get("/api/devices")
+    async def api_devices():
+        return {"devices": hub.devices(), "last_url": handoff.recent_url()}
+
+    @app.post("/api/handoff")
+    async def api_handoff(req: HandoffRequest):
+        return await tool_handoff(req.model_dump(), {"from_phone": req.target == "pc"})
+
     @app.get("/api/memory")
     async def api_memory():
         return {
@@ -567,7 +852,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             if bridge:
                 await bridge.stop(reason)
 
-        async def handle_chat_turn(text: str, thinking: bool, speak: bool, voice: str, client: str = "") -> None:
+        async def handle_chat_turn(
+            text: str, thinking: bool, speak: bool, voice: str, client: str = "", images: list[str] | None = None
+        ) -> None:
             sentence_buf = SentenceBuffer()
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
 
@@ -601,8 +888,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                         await tts_queue.put(sentence)
 
             try:
+                extra = {"images": images} if images else {}
                 await brain.chat(
-                    text, on_event=on_event, on_confirm=ask_approval, thinking=thinking, client=client, session=session_state
+                    text, on_event=on_event, on_confirm=ask_approval, thinking=thinking, client=client, session=session_state, **extra
                 )
                 if speak and worker_task:
                     tail = sentence_buf.flush()
@@ -630,11 +918,18 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     fut = pending_approvals.get(call_id)
                     if fut and not fut.done():
                         fut.set_result(bool(data.get("approved")))
+                elif msg_type == "hello":
+                    hub.set_kind(ws, str(data.get("client") or ""))
                 elif msg_type == "chat":
+                    hub.set_kind(ws, str(data.get("client") or ""))
                     text = str(data.get("text", "")).strip()
-                    if not text:
+                    images, image_error = clean_images(data.get("images"))
+                    if image_error:
+                        await ws.send_json({"type": "error", "message": image_error})
                         continue
-                    if live_bridge and live_bridge.active:
+                    if not text and not images:
+                        continue
+                    if live_bridge and live_bridge.active and not images:
                         await live_bridge.push_text(text)  # canlı sohbet sürerken yazılan mesaj
                         continue
                     if active_task and not active_task.done():
@@ -643,7 +938,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     speak = bool(data.get("speak", True))
                     voice = str(data.get("voice") or cfg.tts_voice)
                     client = str(data.get("client") or "")
-                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice, client))
+                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice, client, images))
                 elif msg_type == "hud":
                     phase = str(data.get("phase", "idle"))
                     try:

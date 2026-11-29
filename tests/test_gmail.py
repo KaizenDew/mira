@@ -27,9 +27,10 @@ def _message(mid="m1", parts=None):
     }
 
 
-def test_gmail_scope_is_read_only():
+def test_gmail_scopes_read_and_compose_only():
+    # Okuma + taslak/gönderme; tam erişim (mail.google.com) ve değiştirme (gmail.modify) yok: silemez
     mail = [s for s in google.GOOGLE_SCOPES if "gmail" in s or "mail.google" in s]
-    assert mail == ["https://www.googleapis.com/auth/gmail.readonly"]
+    assert mail == ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"]
 
 
 def test_search_and_read(monkeypatch):
@@ -145,3 +146,82 @@ def test_guard_carries_to_next_turn_only(tmp_path, monkeypatch):
 
     asyncio.run(run())
 
+
+
+
+# ---------------------------------------------------------------- mail yazma
+
+
+def _raw_text(payload):
+    import email
+    from email import policy
+
+    return email.message_from_bytes(base64.urlsafe_b64decode(payload["raw"]), policy=policy.default)
+
+
+def test_send_builds_message(monkeypatch):
+    sent = []
+
+    async def fake(settings, method, url, *, params=None, json_body=None):
+        sent.append((method, url, json_body))
+        return {"id": "s1"}, None
+
+    monkeypatch.setattr(google, "_request", fake)
+    out = asyncio.run(google.gmail_send("Ali <ali@example.com>, veli@example.com", "Toplantı", "Yarın 10'da görüşelim."))
+    assert out["ok"] and out["sent"] and out["to"] == ["Ali <ali@example.com>", "veli@example.com"]
+    method, url, body = sent[0]
+    assert method == "POST" and url.endswith("/messages/send")
+    msg = _raw_text(body)
+    assert msg["To"] == "Ali <ali@example.com>, veli@example.com" and msg["Subject"] == "Toplantı"
+    assert "Yarın 10'da" in msg.get_content()
+
+
+def test_reply_threads_and_defaults(monkeypatch):
+    calls = []
+
+    async def fake(settings, method, url, *, params=None, json_body=None):
+        calls.append((method, url, json_body))
+        if method == "GET":
+            return {
+                "id": "m1",
+                "threadId": "t9",
+                "payload": {"headers": [
+                    {"name": "From", "value": "Ali <ali@example.com>"},
+                    {"name": "Subject", "value": "Fatura"},
+                    {"name": "Message-ID", "value": "<abc@mail>"},
+                ]},
+            }, None
+        return {"id": "d1"}, None
+
+    monkeypatch.setattr(google, "_request", fake)
+    out = asyncio.run(google.gmail_create_draft(body="Tamam, ödedim.", reply_to_message_id="m1"))
+    assert out["ok"] and out["sent"] is False and out["subject"] == "Re: Fatura" and out["to"] == ["Ali <ali@example.com>"]
+    method, url, body = calls[-1]
+    assert url.endswith("/drafts") and body["message"]["threadId"] == "t9"
+    msg = _raw_text(body["message"])
+    assert msg["In-Reply-To"] == "<abc@mail>" and msg["References"] == "<abc@mail>"
+
+
+def test_compose_rejects_bad_input(monkeypatch):
+    async def never(*a, **k):
+        raise AssertionError("istek gitmemeli")
+
+    monkeypatch.setattr(google, "_request", never)
+    assert "geçerli" in asyncio.run(google.gmail_send("ali", "Konu", "Metin"))["error"]
+    assert asyncio.run(google.gmail_send("a@b.com", "Konu", "  "))["ok"] is False
+    assert asyncio.run(google.gmail_send("a@b.com", "", "Metin"))["ok"] is False
+    assert asyncio.run(google.gmail_send("a@b.com", "Kon\nBcc: x@y.com", "Metin"))["ok"] is False
+    many = ",".join(f"k{i}@x.com" for i in range(11))
+    assert asyncio.run(google.gmail_send(many, "Konu", "Metin"))["ok"] is False
+
+
+def test_send_always_confirms_even_autonomous():
+    from mira.tools import approval_text, needs_confirmation
+
+    assert needs_confirmation("gmail_send", "autonomous") == (True, "")
+    assert needs_confirmation("gmail_send", "balanced") == (True, "")
+    assert needs_confirmation("gmail_send", "safe_only")[1]  # engelli
+    assert needs_confirmation("gmail_create_draft", "balanced") == (False, "")
+    assert needs_confirmation_after_untrusted("gmail_send") and needs_confirmation_after_untrusted("gmail_create_draft")
+    text = approval_text("gmail_send", '{"to": "a@b.com", "subject": "Selam", "body": "Merhaba"}')
+    assert "Kime: a@b.com" in text and "Konu: Selam" in text and "Merhaba" in text

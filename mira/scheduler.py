@@ -41,6 +41,28 @@ class ReminderScheduler:
         self._scheduler.add_job(self._check_due, "interval", seconds=15, id="check_reminders", replace_existing=True)
         self._scheduler.start()
 
+    def every(self, seconds: int, fn: Callable[[], Awaitable[Any]], job_id: str, first_delay: int = 30) -> None:
+        """Arka plan bakım işi (özet, yedek, istatistik temizliği). Hatası diğer işleri durdurmaz."""
+
+        async def guarded() -> None:
+            try:
+                await fn()
+            except Exception as exc:
+                log.warning("Arka plan işi '%s' başarısız: %s", job_id, exc)
+
+        from datetime import datetime, timedelta
+
+        self._scheduler.add_job(
+            guarded,
+            "interval",
+            seconds=seconds,
+            id=job_id,
+            replace_existing=True,
+            next_run_time=datetime.now() + timedelta(seconds=first_delay),
+            max_instances=1,
+            coalesce=True,
+        )
+
     def shutdown(self) -> None:
         if self._scheduler.running:
             self._scheduler.shutdown(wait=False)

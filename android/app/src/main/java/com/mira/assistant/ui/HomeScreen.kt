@@ -1,6 +1,21 @@
 package com.mira.assistant.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.mira.assistant.core.ChatImage
+import com.mira.assistant.core.ChatImages
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -110,7 +125,7 @@ fun HomeScreen(session: MiraSession, onSettings: () -> Unit) {
         Composer(
             state = state,
             level = level,
-            onSend = session::submit,
+            onSend = { text, images -> session.submit(text, images) },
             onMic = session::toggleListening,
             onStop = session::cancel,
         )
@@ -204,7 +219,8 @@ private fun Suggestion(text: String, onClick: () -> Unit) {
 @Composable
 private fun LiveStrip(state: MiraState) {
     val text = when {
-        state.phase == Phase.Listening -> state.heard.ifBlank { "Dinliyorum…" }
+        state.phase == Phase.Listening -> state.heard.ifBlank { if (state.live) "Canlı sohbet açık, konuşabilirsin…" else "Dinliyorum…" }
+        state.live && state.phase == Phase.Speaking -> "Canlı sohbet · araya girebilirsin"
         state.problem != null -> state.problem
         else -> null
     }
@@ -222,49 +238,120 @@ private fun LiveStrip(state: MiraState) {
 private fun Composer(
     state: MiraState,
     level: Float,
-    onSend: (String) -> Unit,
+    onSend: (String, List<ChatImage>) -> Unit,
     onMic: () -> Unit,
     onStop: () -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
+    var images by remember { mutableStateOf<List<ChatImage>>(emptyList()) }
+    var imageNote by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val busy = state.phase == Phase.Thinking || state.phase == Phase.Working
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(26.dp))
-                .background(Palette.Surface)
-                .border(1.dp, Palette.Line, RoundedCornerShape(26.dp))
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        ) {
-            if (text.isEmpty()) Text("${state.assistantName}'ya yaz…", color = Palette.Muted, style = MaterialTheme.typography.bodyLarge)
-            BasicTextField(
-                value = text,
-                onValueChange = { text = it },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
-                cursorBrush = SolidColor(Palette.Accent),
-                maxLines = 5,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (text.isNotBlank()) {
-                        onSend(text)
-                        text = ""
-                    }
-                }),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        when {
-            text.isNotBlank() -> RoundAction(Icons.AutoMirrored.Rounded.Send, "Gönder", filled = true) {
-                onSend(text)
-                text = ""
+    val room = ChatImages.MAX - images.size
+
+    // Sistem fotoğraf seçicisi: izin istemez, yalnızca seçilen görsellere erişilir
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ChatImages.MAX)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val take = uris.take(room.coerceAtLeast(0))
+        imageNote = if (uris.size > take.size) "Bir mesajda en fazla ${ChatImages.MAX} görsel; fazlası eklenmedi." else null
+        scope.launch {
+            val ready = withContext(Dispatchers.Default) {
+                take.mapNotNull { uri -> runCatching { ChatImages.prepare(context, uri) }.getOrNull() }
             }
-            busy -> RoundAction(Icons.Rounded.Stop, "Durdur", filled = false, onClick = onStop)
-            else -> MicButton(state.phase == Phase.Listening, level, onMic)
+            if (ready.size < take.size) imageNote = "Bazı görseller açılamadı."
+            images = (images + ready).take(ChatImages.MAX)
+        }
+    }
+    val canSend = text.isNotBlank() || images.isNotEmpty()
+    val send = {
+        if (canSend) {
+            onSend(text, images)
+            text = ""
+            images = emptyList()
+            imageNote = null
+        }
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        if (images.isNotEmpty() || imageNote != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                images.forEachIndexed { i, img ->
+                    Box(Modifier.size(58.dp)) {
+                        Image(
+                            bitmap = img.thumb.asImageBitmap(),
+                            contentDescription = "Eklenen görsel ${i + 1}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                        )
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(3.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC000000))
+                                .clickable { images = images.filterIndexed { j, _ -> j != i } },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, "Görseli kaldır", tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                }
+                imageNote?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.Warn) }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Palette.Surface)
+                    .border(1.dp, Palette.Line, RoundedCornerShape(26.dp))
+                    .padding(start = 6.dp, end = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    enabled = room > 0,
+                ) {
+                    Icon(Icons.Rounded.AddPhotoAlternate, "Görsel ekle", tint = if (room > 0) Palette.Muted else Palette.Line)
+                }
+                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+                    if (text.isEmpty()) {
+                        Text(
+                            if (images.isNotEmpty()) "Görselle ilgili ne sormak istersin?" else "${state.assistantName}'ya yaz…",
+                            color = Palette.Muted,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                    BasicTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
+                        cursorBrush = SolidColor(Palette.Accent),
+                        maxLines = 5,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { send() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            when {
+                canSend -> RoundAction(Icons.AutoMirrored.Rounded.Send, "Gönder", filled = true) { send() }
+                busy -> RoundAction(Icons.Rounded.Stop, "Durdur", filled = false, onClick = onStop)
+                else -> MicButton(state.phase == Phase.Listening, level, onMic)
+            }
         }
     }
 }

@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from mira import backup
 from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.tools import automation, files, gdrive, google, health, media, personal, spotify, system, vision, web, windows, youtube
@@ -23,7 +25,7 @@ _MAIL_TOOLS = {"gmail_search", "gmail_read"}
 # Böyle bir metin okunduktan sonra aynı istekte onaysız çalışabilecek araçlar: veri değiştirmeyen,
 # dışarıya veri taşımayan okumalar ve zararsız ses/müzik kontrolleri. Geri kalan her şey onay ister.
 _ALLOWED_AFTER_UNTRUSTED = _MAIL_TOOLS | {
-    "gmail_labels", "health_activity", "health_heart", "health_sleep", "health_weight", "contacts_search", "drive_search", "youtube_new_videos", "youtube_liked", "youtube_my_playlists", "youtube_playlist_videos", "calendar_list_events", "google_tasks_list", "list_notes", "list_reminders",
+    "gmail_labels", "recall_memory", "watch_screen_stop", "health_activity", "health_heart", "health_sleep", "health_weight", "contacts_search", "drive_search", "youtube_new_videos", "youtube_liked", "youtube_my_playlists", "youtube_playlist_videos", "calendar_list_events", "google_tasks_list", "list_notes", "list_reminders", "search_conversations",
     "spotify_play", "spotify_play_my_playlist", "spotify_play_liked", "spotify_control", "set_volume",
 }
 
@@ -32,8 +34,12 @@ _ALLOWED_AFTER_UNTRUSTED = _MAIL_TOOLS | {
 _PRIVATE_LOG_TOOLS = {"health_activity", "health_heart", "health_sleep", "health_weight", "contacts_search"}
 
 
+# Web sayfası içeriği taşıyan sonuçlar da dışarıdan gelir
+_WEB_TOOLS = {"browse_and_open", "fetch_webpage"}
+
+
 def is_untrusted_result(tool_name: str, result: str) -> bool:
-    if tool_name in _MAIL_TOOLS:
+    if tool_name in _MAIL_TOOLS or tool_name in _WEB_TOOLS:
         return True
     return tool_name == "morning_briefing" and '"unread_mail"' in result
 
@@ -43,7 +49,7 @@ def needs_confirmation_after_untrusted(tool_name: str) -> bool:
 
 
 # Loglara yazılırken kısaltılacak (gizli/uzun olabilecek) argümanlar
-_REDACT_ARGS = {"content", "text", "command"}
+_REDACT_ARGS = {"content", "text", "command", "body", "brief"}
 _LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -55,6 +61,10 @@ def tool_risk(tool_name: str, args: Args | None = None) -> str:
     return risk
 
 
+# Dışarıya bir şey gönderen, geri alınamayan araçlar: "autonomous" modda bile her seferinde onay ister
+ALWAYS_CONFIRM = {"gmail_send"}
+
+
 def needs_confirmation(tool_name: str, security_mode: str, args: Args | None = None) -> tuple[bool, str]:
     """(onay_gerekli_mi, tamamen_engelli_mi_mesaji) döner."""
     risk = tool_risk(tool_name, args)
@@ -62,6 +72,8 @@ def needs_confirmation(tool_name: str, security_mode: str, args: Args | None = N
         return False, ""
     if security_mode == "safe_only":
         return False, "Güvenlik modu 'safe_only' olduğu için bu işlem engellendi."
+    if tool_name in ALWAYS_CONFIRM:
+        return True, ""
     if security_mode == "autonomous":
         return False, ""
     return True, ""
@@ -72,6 +84,8 @@ def approval_text(tool_name: str, arguments: str) -> str:
     if tool_name in {"calendar_delete_event", "calendar_delete_events"}:
         args = _parse_args(arguments)
         return google.describe_event_deletion(args.get("event_ids") or args.get("event_id"))
+    if tool_name == "gmail_send":
+        return google.describe_mail(arguments)
     return arguments
 
 
@@ -115,6 +129,18 @@ TOOL_HANDLERS: dict[str, Handler] = {
     ),
     "list_reminders": lambda a, m, s: {"ok": True, "reminders": m.list_reminders(include_done=False)},
     "save_memory": lambda a, m, s: {"ok": True, "saved": m.save_fact(a.get("key", ""), a.get("value", ""))},
+    "search_conversations": lambda a, m, s: _search_conversations(a, m),
+    "forget_conversations": lambda a, m, s: {"ok": True, "deleted": m.forget_conversations()},
+    "backup_data": lambda a, m, s: backup.run_backup(s),
+    "remember": lambda a, m, s: _remember(a, m),
+    # Bu dördü beyin/sunucu üzerinden çalışır (model, cihaz bağlantıları ve ekran gerekir)
+    "browse_and_open": lambda a, m, s: _needs_brain(),
+    "build_website": lambda a, m, s: _needs_brain(),
+    "handoff": lambda a, m, s: _needs_brain(),
+    "watch_screen_start": lambda a, m, s: _needs_brain(),
+    "watch_screen_stop": lambda a, m, s: _needs_brain(),
+    "recall_memory": lambda a, m, s: _recall_memory(a, m),
+    "forget_memory": lambda a, m, s: {"ok": m.delete_memory(int(a.get("memory_id") or 0)), "memory_id": a.get("memory_id")},
     "morning_briefing": lambda a, m, s: personal.morning_briefing(m, s, a.get("city")),
     "save_routine": lambda a, m, s: {
         "ok": True,
@@ -136,7 +162,13 @@ TOOL_HANDLERS: dict[str, Handler] = {
     "google_tasks_add": lambda a, m, s: google.tasks_add(a.get("title", ""), a.get("due_date", ""), a.get("notes", ""), settings=s),
     "google_tasks_complete": lambda a, m, s: google.tasks_complete(a.get("task_id", ""), settings=s),
     "google_tasks_delete": lambda a, m, s: google.tasks_delete(a.get("task_id", ""), settings=s),
-    # Gmail (salt okunur)
+    # Gmail
+    "gmail_create_draft": lambda a, m, s: google.gmail_create_draft(
+        a.get("to", ""), a.get("subject", ""), a.get("body", ""), a.get("cc", ""), a.get("reply_to_message_id", ""), settings=s
+    ),
+    "gmail_send": lambda a, m, s: google.gmail_send(
+        a.get("to", ""), a.get("subject", ""), a.get("body", ""), a.get("cc", ""), a.get("reply_to_message_id", ""), settings=s
+    ),
     "gmail_search": lambda a, m, s: google.gmail_search(a.get("query", ""), a.get("max_results", 5), settings=s),
     "gmail_read": lambda a, m, s: google.gmail_read(a.get("message_id", ""), settings=s),
     "gmail_labels": lambda a, m, s: google.gmail_labels(settings=s),
@@ -217,6 +249,20 @@ TOOL_HANDLERS: dict[str, Handler] = {
 }
 
 
+def _search_conversations(args: Args, memory: MemoryStore) -> dict[str, Any]:
+    query = str(args.get("query", "")).strip()
+    if not query:
+        return {"ok": False, "error": "Aranacak kelime(ler) gerekli."}
+    results = memory.search_history(query, args.get("limit", 8))
+    return {
+        "ok": True,
+        "query": query,
+        "count": len(results),
+        "results": results,
+        "note": "Sonuç yoksa bu konuyu daha önce konuşmadığınızı ya da kaydın silindiğini söyle; uydurma.",
+    }
+
+
 def _delete_note(args: Args, memory: MemoryStore) -> dict[str, Any]:
     try:
         note_id = int(args.get("note_id", -1))
@@ -266,9 +312,45 @@ def _append_log(settings: Settings, line: str) -> None:
         pass
 
 
+def _record_stats(memory: MemoryStore, name: str, res: Any, started: float) -> None:
+    """Durum ekranı için: araç adı, başarı ve süre (argüman ya da içerik kaydedilmez)."""
+    ok = not (isinstance(res, dict) and res.get("ok") is False)
+    error = ""
+    if not ok and name not in _PRIVATE_LOG_TOOLS and name not in _MAIL_TOOLS:
+        error = str(res.get("error", ""))
+    try:
+        memory.record_tool_call(name, ok, int((time.perf_counter() - started) * 1000), error)
+    except Exception:
+        pass
+
+
+def _needs_brain() -> dict[str, Any]:
+    return {"ok": False, "error": "Bu araç yalnızca Mira sunucusu çalışırken kullanılabilir."}
+
+
+def _remember(a: Args, m: MemoryStore) -> dict[str, Any]:
+    from mira.recall import _SECRET
+
+    text = str(a.get("text", "")).strip()
+    if not text:
+        return {"ok": False, "error": "Kaydedilecek bilgi boş."}
+    if _SECRET.search(text):
+        return {"ok": False, "error": "Şifre, kart ya da kimlik numarası gibi gizli bilgileri hafızaya yazmıyorum."}
+    return {"ok": True, "memory": m.add_memory(text, str(a.get("category") or "diğer"), a.get("importance") or 3, "user")}
+
+
+def _recall_memory(a: Args, m: MemoryStore) -> dict[str, Any]:
+    query = str(a.get("query") or "").strip()
+    items = m.search_memories(query, 10) if query else m.list_memories(15)
+    facts = [f for f in m.list_facts() if not query or query.lower() in f"{f['key']} {f['value']}".lower()]
+    view = [{"id": x["id"], "text": x["text"], "category": x["category"], "importance": x["importance"]} for x in items]
+    return {"ok": True, "memories": view, "facts": facts[:15], "found": bool(view or facts)}
+
+
 async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: MemoryStore, settings: Settings) -> str:
     args = _parse_args(raw_args)
     handler = TOOL_HANDLERS.get(name)
+    started = time.perf_counter()
     try:
         if handler is None:
             res: Any = {"ok": False, "error": f"Bilinmeyen araç: {name}"}
@@ -284,6 +366,7 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
         _append_log(settings, f"[Mira Tool Hata] {name}: {type(exc).__name__}: {exc} @ {where}")
 
     out_str = json.dumps(res, ensure_ascii=False, default=str)
+    _record_stats(memory, name, res, started)
     # Mail içeriği taşıyan sonuçlar konsola ve log dosyasına yazılmaz
     summary = out_str[:220]
     if name in _PRIVATE_LOG_TOOLS or is_untrusted_result(name, out_str):
@@ -292,3 +375,9 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
     print(line, flush=True)
     _append_log(settings, line)
     return out_str
+
+
+def log_brain_tool(settings: Settings, name: str, args: Args, res: Any) -> None:
+    """Beyin üzerinden çalışan araçlar (execute_tool'dan geçmeyenler) da log dosyasına düşsün."""
+    out_str = json.dumps(res, ensure_ascii=False, default=str)
+    _append_log(settings, f"[Mira Tool] {name}({_args_for_log(args)}) -> {out_str[:220]}")

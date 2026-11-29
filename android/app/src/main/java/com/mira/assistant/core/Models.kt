@@ -16,7 +16,11 @@ sealed interface Entry {
     val key: Long
 }
 
-data class UserEntry(override val key: Long, val text: String) : Entry
+data class UserEntry(
+    override val key: Long,
+    val text: String,
+    val images: List<android.graphics.Bitmap> = emptyList(), // eklenen görsellerin küçük önizlemeleri
+) : Entry
 
 data class AssistantEntry(
     override val key: Long,
@@ -47,4 +51,8 @@ data class MiraState(
     val assistantName: String = "Mira",
     val voices: List<Voice> = emptyList(),
     val problem: String? = null,
+    /** Gemini Live canlı sohbeti açık ("Hey Mira"dan sonra adını söylemeden konuşulur). */
+    val live: Boolean = false,
+    /** Bilgisayarda Gemini Live kullanılabilir mi (anahtar var, kota dolmadı). */
+    val liveAvailable: Boolean = false,
 )

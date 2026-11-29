@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import re
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -82,8 +83,56 @@ class MemoryStore:
                     text TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS conversation_summaries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    first_message_id INTEGER NOT NULL,
+                    last_message_id INTEGER NOT NULL,
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS tool_stats (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    ok INTEGER NOT NULL,
+                    duration_ms INTEGER NOT NULL,
+                    error TEXT NOT NULL DEFAULT '',
+                    at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_tool_stats_at ON tool_stats(at);
+                CREATE TABLE IF NOT EXISTS model_stats (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    model TEXT NOT NULL,
+                    ok INTEGER NOT NULL,
+                    first_token_ms INTEGER,
+                    duration_ms INTEGER NOT NULL,
+                    at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_model_stats_at ON model_stats(at);
+                CREATE TABLE IF NOT EXISTS memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    text TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'diğer',
+                    importance INTEGER NOT NULL DEFAULT 3,
+                    source TEXT NOT NULL DEFAULT 'user',
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    uses INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    last_used_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS notified (
+                    key TEXT PRIMARY KEY,
+                    at TEXT NOT NULL
+                );
                 """
             )
+            self._fts = self._init_fts(conn)
             # Eski veritabanı: rutinlere tetikleyici sözler sütunu eklenir
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(routines)")}
             if "triggers_json" not in columns:
@@ -112,6 +161,38 @@ class MemoryStore:
                     "INSERT INTO work_profiles (name, apps_json, urls_json, description, created_at) VALUES (?, ?, ?, ?, ?)",
                     [(n, a, u, d, now) for n, a, u, d in default_profiles],
                 )
+
+    @staticmethod
+    def _init_fts(conn: sqlite3.Connection) -> bool:
+        """Geçmiş sohbet araması için tam metin dizini (FTS5). Yoksa LIKE aramasına düşülür."""
+        tokenize = "tokenize='unicode61 remove_diacritics 2'"
+        try:
+            for table, source, column in (
+                ("messages_fts", "messages", "content"),
+                ("summaries_fts", "conversation_summaries", "summary"),
+                ("memories_fts", "memories", "text"),
+            ):
+                exists = conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone()
+                conn.executescript(
+                    f"""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS {table} USING fts5({column}, content='{source}', content_rowid='id', {tokenize});
+                    CREATE TRIGGER IF NOT EXISTS {table}_ai AFTER INSERT ON {source} BEGIN
+                        INSERT INTO {table}(rowid, {column}) VALUES (new.id, new.{column});
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS {table}_ad AFTER DELETE ON {source} BEGIN
+                        INSERT INTO {table}({table}, rowid, {column}) VALUES ('delete', old.id, old.{column});
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS {table}_au AFTER UPDATE OF {column} ON {source} BEGIN
+                        INSERT INTO {table}({table}, rowid, {column}) VALUES ('delete', old.id, old.{column});
+                        INSERT INTO {table}(rowid, {column}) VALUES (new.id, new.{column});
+                    END;
+                    """
+                )
+                if not exists:  # eski veritabanı: var olan kayıtlar dizine eklenir
+                    conn.execute(f"INSERT INTO {table}({table}) VALUES ('rebuild')")
+            return True
+        except sqlite3.OperationalError:
+            return False
 
     @staticmethod
     def _now_iso() -> str:
@@ -223,8 +304,305 @@ class MemoryStore:
             return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
     def clear_messages(self) -> None:
+        """Sohbet ekranını temizler; önceden çıkarılmış özetler (uzun süreli hafıza) kalır."""
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM messages")
+
+    def forget_conversations(self) -> dict[str, int]:
+        """Sohbet geçmişini ve tüm sohbet özetlerini siler."""
+        with self._lock, self._connect() as conn:
+            msgs = conn.execute("DELETE FROM messages").rowcount
+            sums = conn.execute("DELETE FROM conversation_summaries").rowcount
+        return {"messages": msgs, "summaries": sums}
+
+    # ---- Sohbet özetleri & geçmişte arama ----
+    def pending_summary_messages(self, keep_recent: int = 20, min_batch: int = 16, max_batch: int = 60) -> list[dict[str, Any]]:
+        """Henüz özetlenmemiş, modele zaten giden son `keep_recent` mesajdan eski mesajlar.
+
+        `min_batch`'ten azsa boş döner (her birkaç mesajda bir model çağrısı yapılmasın).
+        """
+        with self._lock, self._connect() as conn:
+            done = conn.execute("SELECT COALESCE(MAX(last_message_id), 0) FROM conversation_summaries").fetchone()[0]
+            top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+            rows = conn.execute(
+                "SELECT id, role, content, created_at FROM messages WHERE id > ? AND id <= ? ORDER BY id ASC LIMIT ?",
+                (done, top - keep_recent, max_batch),
+            ).fetchall()
+        return [dict(r) for r in rows] if len(rows) >= min_batch else []
+
+    def add_summary(self, first_id: int, last_id: int, started_at: str, ended_at: str, summary: str) -> dict[str, Any]:
+        clean = summary.strip()[:2000]
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO conversation_summaries (first_message_id, last_message_id, started_at, ended_at, summary, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (first_id, last_id, started_at, ended_at, clean, self._now_iso()),
+            )
+        return {"id": cur.lastrowid, "started_at": started_at, "ended_at": ended_at, "summary": clean}
+
+    def recent_summaries(self, limit: int = 3) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, started_at, ended_at, summary FROM conversation_summaries ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    @staticmethod
+    def _fts_query(query: str) -> str:
+        """Kullanıcı sözünden güvenli FTS ifadesi: her kelime önek olarak, VEYA ile."""
+        words = [w for w in re.findall(r"\w+", query.lower()) if len(w) >= 2][:8]
+        return " OR ".join(f'"{w}"*' for w in words)
+
+    def search_history(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
+        """Eski sohbet özetlerinde ve mesajlarda arar; en ilgili sonuçlar önce."""
+        limit = max(1, min(int(limit or 8), 20))
+        found: list[dict[str, Any]] = []
+        with self._lock, self._connect() as conn:
+            expr = self._fts_query(query)
+            if not expr:
+                return []
+            if self._fts:
+                sums = conn.execute(
+                    "SELECT s.started_at AS at, s.ended_at AS until, s.summary AS text FROM summaries_fts f"
+                    " JOIN conversation_summaries s ON s.id = f.rowid WHERE summaries_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (expr, limit),
+                ).fetchall()
+                msgs = conn.execute(
+                    "SELECT m.created_at AS at, m.role AS role, snippet(messages_fts, 0, '', '', '…', 24) AS text FROM messages_fts f"
+                    " JOIN messages m ON m.id = f.rowid WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (expr, limit),
+                ).fetchall()
+            else:
+                like = f"%{query.strip()}%"
+                sums = conn.execute(
+                    "SELECT started_at AS at, ended_at AS until, summary AS text FROM conversation_summaries"
+                    " WHERE summary LIKE ? ORDER BY id DESC LIMIT ?",
+                    (like, limit),
+                ).fetchall()
+                msgs = conn.execute(
+                    "SELECT created_at AS at, role, substr(content, 1, 240) AS text FROM messages WHERE content LIKE ? ORDER BY id DESC LIMIT ?",
+                    (like, limit),
+                ).fetchall()
+        found += [{"kind": "summary", **dict(r)} for r in sums]
+        found += [{"kind": "message", **dict(r)} for r in msgs]
+        return found[:limit]
+
+    # ---- Uzun süreli anılar (kategorili, önem puanlı) ----
+    MEMORY_CATEGORIES = ("kişisel", "tercih", "ilişki", "iş", "sağlık", "hedef", "alışkanlık", "diğer")
+
+    @staticmethod
+    def _norm_memory(text: str) -> str:
+        return " ".join(re.findall(r"\w+", text.lower()))
+
+    def add_memory(
+        self, text: str, category: str = "diğer", importance: int = 3, source: str = "user", replaces: int | None = None
+    ) -> dict[str, Any]:
+        """Anıyı ekler. Aynı anı (ya da `replaces` verilen eski kayıt) varsa yenisi onun yerine geçer."""
+        clean = " ".join(str(text).split())[:500]
+        if not clean:
+            raise ValueError("Anı boş olamaz")
+        cat = category if category in self.MEMORY_CATEGORIES else "diğer"
+        try:
+            imp = max(1, min(5, int(importance or 3)))
+        except (TypeError, ValueError):
+            imp = 3
+        now = self._now_iso()
+        norm = self._norm_memory(clean)
+        with self._lock, self._connect() as conn:
+            target = None
+            if replaces:
+                try:
+                    row = conn.execute("SELECT id FROM memories WHERE id = ?", (int(replaces),)).fetchone()
+                except (TypeError, ValueError):
+                    row = None
+                target = row["id"] if row else None
+            if target is None:
+                for row in conn.execute("SELECT id, text FROM memories"):
+                    if self._norm_memory(row["text"]) == norm:
+                        target = row["id"]
+                        break
+            if target is not None:
+                conn.execute(
+                    "UPDATE memories SET text = ?, category = ?, importance = MAX(importance, ?), updated_at = ? WHERE id = ?",
+                    (clean, cat, imp, now, target),
+                )
+                mid, updated = target, True
+            else:
+                cur = conn.execute(
+                    "INSERT INTO memories (text, category, importance, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (clean, cat, imp, source, now, now),
+                )
+                mid, updated = cur.lastrowid, False
+        return {"id": mid, "text": clean, "category": cat, "importance": imp, "updated": updated}
+
+    def list_memories(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM memories ORDER BY pinned DESC, importance DESC, updated_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_memory(self, memory_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute("DELETE FROM memories WHERE id = ?", (int(memory_id),)).rowcount > 0
+
+    def set_memory_pinned(self, memory_id: int, pinned: bool) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute("UPDATE memories SET pinned = ? WHERE id = ?", (1 if pinned else 0, int(memory_id))).rowcount > 0
+
+    def search_memories(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
+        expr = self._fts_query(query)
+        if not expr:
+            return []
+        with self._lock, self._connect() as conn:
+            if self._fts:
+                rows = conn.execute(
+                    "SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ?"
+                    " ORDER BY rank LIMIT ?",
+                    (expr, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM memories WHERE text LIKE ? ORDER BY importance DESC LIMIT ?", (f"%{query.strip()}%", limit)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def relevant_memories(self, text: str = "", limit: int = 12) -> list[dict[str, Any]]:
+        """Sistem istemine girecek anılar: sabitlenmiş ve çok önemli olanlar + bu mesajla ilgili olanlar."""
+        with self._lock, self._connect() as conn:
+            core = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM memories WHERE pinned = 1 OR importance >= 4"
+                    " ORDER BY pinned DESC, importance DESC, updated_at DESC LIMIT ?",
+                    (limit,),
+                )
+            ]
+        seen = {m["id"] for m in core}
+        related = [m for m in (self.search_memories(text, 6) if text.strip() else []) if m["id"] not in seen]
+        if related:
+            now = self._now_iso()
+            with self._lock, self._connect() as conn:
+                conn.executemany(
+                    "UPDATE memories SET uses = uses + 1, last_used_at = ? WHERE id = ?", [(now, m["id"]) for m in related]
+                )
+        return core + related
+
+    def get_meta(self, key: str, default: str = "") -> str:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value)
+            )
+
+    def messages_after(self, message_id: int, keep_recent: int = 0, limit: int = 60) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+            rows = conn.execute(
+                "SELECT id, role, content, created_at FROM messages WHERE id > ? AND id <= ? ORDER BY id ASC LIMIT ?",
+                (message_id, top - keep_recent, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def was_notified(self, key: str) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute("SELECT 1 FROM notified WHERE key = ?", (key,)).fetchone() is not None
+
+    def mark_notified(self, key: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO notified (key, at) VALUES (?, ?)", (key, self._now_iso()))
+            cutoff = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+            conn.execute("DELETE FROM notified WHERE at < ?", (cutoff,))
+
+    # ---- Kullanım istatistikleri ----
+    def record_tool_call(self, name: str, ok: bool, duration_ms: int, error: str = "") -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO tool_stats (name, ok, duration_ms, error, at) VALUES (?, ?, ?, ?, ?)",
+                (name, int(ok), int(duration_ms), error[:160], self._now_iso()),
+            )
+
+    def record_model_call(self, model: str, ok: bool, duration_ms: int, first_token_ms: int | None) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO model_stats (model, ok, first_token_ms, duration_ms, at) VALUES (?, ?, ?, ?, ?)",
+                (model, int(ok), first_token_ms, int(duration_ms), self._now_iso()),
+            )
+
+    def prune_stats(self, keep_days: int = 30) -> None:
+        cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM tool_stats WHERE at < ?", (cutoff,))
+            conn.execute("DELETE FROM model_stats WHERE at < ?", (cutoff,))
+
+    def usage_stats(self, days: int = 7) -> dict[str, Any]:
+        days = max(1, min(int(days or 7), 30))
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            tools = conn.execute(
+                "SELECT name, COUNT(*) AS calls, SUM(1 - ok) AS errors, CAST(AVG(duration_ms) AS INTEGER) AS avg_ms,"
+                " MAX(duration_ms) AS max_ms FROM tool_stats WHERE at >= ? GROUP BY name ORDER BY calls DESC",
+                (since,),
+            ).fetchall()
+            per_day = conn.execute(
+                "SELECT substr(at, 1, 10) AS day, COUNT(*) AS calls, SUM(1 - ok) AS errors FROM tool_stats"
+                " WHERE at >= ? GROUP BY day ORDER BY day",
+                (since,),
+            ).fetchall()
+            errors = conn.execute(
+                "SELECT name, error, at FROM tool_stats WHERE at >= ? AND ok = 0 ORDER BY id DESC LIMIT 10",
+                (since,),
+            ).fetchall()
+            model_rows = conn.execute(
+                "SELECT model, ok, first_token_ms, duration_ms FROM model_stats WHERE at >= ? ORDER BY id",
+                (since,),
+            ).fetchall()
+            counts = {
+                "messages": conn.execute("SELECT COUNT(*) FROM messages WHERE created_at >= ?", (since,)).fetchone()[0],
+                "summaries": conn.execute("SELECT COUNT(*) FROM conversation_summaries").fetchone()[0],
+                "notes": conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0],
+                "facts": conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0],
+            }
+
+        def pct(values: list[int], q: float) -> int | None:
+            if not values:
+                return None
+            ordered = sorted(values)
+            return ordered[min(len(ordered) - 1, int(round(q * (len(ordered) - 1))))]
+
+        models: dict[str, dict[str, Any]] = {}
+        for r in model_rows:
+            m = models.setdefault(r["model"], {"model": r["model"], "calls": 0, "errors": 0, "_ft": [], "_dur": []})
+            m["calls"] += 1
+            m["errors"] += 0 if r["ok"] else 1
+            if r["first_token_ms"] is not None:
+                m["_ft"].append(r["first_token_ms"])
+            m["_dur"].append(r["duration_ms"])
+        model_list = []
+        for m in models.values():
+            ft, dur = m.pop("_ft"), m.pop("_dur")
+            m.update(first_token_p50=pct(ft, 0.5), first_token_p95=pct(ft, 0.95), duration_p50=pct(dur, 0.5), duration_p95=pct(dur, 0.95))
+            model_list.append(m)
+
+        tool_list = [dict(r) for r in tools]
+        return {
+            "days": days,
+            "totals": {
+                "tool_calls": sum(t["calls"] for t in tool_list),
+                "tool_errors": sum(t["errors"] or 0 for t in tool_list),
+                "model_calls": sum(m["calls"] for m in model_list),
+                **counts,
+            },
+            "tools": tool_list,
+            "per_day": [dict(r) for r in per_day],
+            "recent_errors": [dict(r) for r in errors],
+            "models": model_list,
+        }
 
     # ---- Beceriler / Rutinler ----
     def _find_routine_name(self, name: str) -> str | None:

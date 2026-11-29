@@ -27,3 +27,6 @@ web/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Otomatik yedekler (OneDrive yoksa buraya yazılır)
+backups/

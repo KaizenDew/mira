@@ -45,6 +45,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -66,7 +68,7 @@ import org.json.JSONObject
 @Composable
 fun EntryView(entry: Entry, onApprove: (String, Boolean) -> Unit) {
     when (entry) {
-        is UserEntry -> UserBubble(entry.text)
+        is UserEntry -> UserBubble(entry.text, entry.images)
         is AssistantEntry -> AssistantBlock(entry)
         is ApprovalEntry -> ApprovalCard(entry, onApprove)
         is NoteEntry -> NoteLine(entry)
@@ -74,16 +76,30 @@ fun EntryView(entry: Entry, onApprove: (String, Boolean) -> Unit) {
 }
 
 @Composable
-private fun UserBubble(text: String) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .background(Palette.SurfaceHigh, RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
-                .padding(horizontal = 16.dp, vertical = 11.dp),
-        )
+private fun UserBubble(text: String, images: List<android.graphics.Bitmap> = emptyList()) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (images.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                images.forEachIndexed { i, bmp ->
+                    androidx.compose.foundation.Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Eklenen görsel ${i + 1}",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)),
+                    )
+                }
+            }
+        }
+        if (text.isNotBlank()) {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .background(Palette.SurfaceHigh, RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+            )
+        }
     }
 }
 

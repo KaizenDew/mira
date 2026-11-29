@@ -6,6 +6,7 @@ import com.mira.assistant.device.DeviceActions
 import com.mira.assistant.net.Discovery
 import com.mira.assistant.net.HttpError
 import com.mira.assistant.net.MiraApi
+import com.mira.assistant.voice.LiveAudio
 import com.mira.assistant.voice.LocalVoice
 import com.mira.assistant.voice.Speaker
 import com.mira.assistant.voice.VoiceInput
@@ -15,13 +16,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -35,10 +40,20 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private val voiceIn = VoiceInput(context)
     private val localVoice = LocalVoice(context)
     private val device = DeviceActions(context)
+    private val liveAudio = LiveAudio(context)
 
     private val _state = MutableStateFlow(MiraState(link = if (prefs.isPaired) Link.Offline else Link.Unpaired))
     val state: StateFlow<MiraState> = _state
-    val speakerLevel: StateFlow<Float> = speaker.level
+    /** Küre animasyonu: normal cevap sesi ya da canlı sohbet sesi (hangisi çalıyorsa). */
+    val speakerLevel: StateFlow<Float> =
+        combine(speaker.level, liveAudio.speakLevel) { a, b -> maxOf(a, b) }.stateIn(scope, SharingStarted.Eagerly, 0f)
+
+    // ---- Gemini Live (canlı sohbet) ----
+    private var liveOn = false
+    private var liveStarting = false
+    private var liveUserKey: Long? = null
+    private var liveActivityAt = 0L
+    private var liveJob: Job? = null
 
     private var socket: WebSocket? = null
     private var open = false
@@ -48,6 +63,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private var failures = 0
     private var searchedThisOutage = false
     private var pendingText: String? = null
+    private var pendingImages: List<String> = emptyList()
     private var activeAssistant: Long? = null
     private var historyLoaded = false
     private var seq = 0L
@@ -74,11 +90,14 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     init {
         scope.launch {
             // Parçalar arasındaki kısa boşlukta "konuşuyor" durumu titremesin
-            speaker.playing.collectLatest { playing ->
+            combine(speaker.playing, liveAudio.playing) { a, b -> a || b }.collectLatest { playing ->
                 if (!playing) delay(350)
                 speaking = playing
                 refreshPhase()
             }
+        }
+        scope.launch {
+            liveAudio.micLevel.collect { level -> if (liveOn && !speaking) mutate { it.copy(micLevel = level) } }
         }
     }
 
@@ -100,6 +119,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
             delay(1500) // panelden uygulamaya geçerken kesilmesin
             if (screens > 0) return@launch
             stopListening()
+            if (liveOn || liveStarting) stopLive()
             speaker.stop()
             localVoice.stop()
             delay(30_000)
@@ -125,8 +145,14 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     // ---------- Konuşma ----------
 
     /** Yazılan ya da söylenen cümle: önce telefon komutu mu diye bakılır. */
-    fun submit(text: String) {
+    fun submit(text: String, images: List<ChatImage> = emptyList()) {
         val clean = text.trim()
+        if (images.isNotEmpty()) {
+            // Görselli mesaj her zaman bilgisayardaki Mira'ya gider (telefon komutu sayılmaz)
+            mutate { it.copy(heard = "", problem = null) }
+            sendToServer(clean, images.take(ChatImages.MAX))
+            return
+        }
         if (clean.isEmpty()) return
         mutate { it.copy(heard = "", problem = null) }
         val reply = device.tryHandle(clean)
@@ -139,25 +165,28 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         sendToServer(clean)
     }
 
-    private fun sendToServer(text: String) {
+    private fun sendToServer(text: String, images: List<ChatImage> = emptyList()) {
         speaker.stop()
         localVoice.stop()
         activeAssistant = null
-        add(UserEntry(nextKey(), text))
+        add(UserEntry(nextKey(), text, images.map { it.thumb }))
         busy = true
         working = false
         refreshPhase()
-        if (!sendChat(text)) {
+        val urls = images.map { it.dataUrl }
+        if (!sendChat(text, urls)) {
             pendingText = text
+            pendingImages = urls
             connect()
         }
     }
 
-    private fun sendChat(text: String): Boolean {
+    private fun sendChat(text: String, images: List<String> = emptyList()): Boolean {
         val ws = socket ?: return false
         if (!open) return false
         // "client": telefondan geldiğini bilen sunucu, açıkça istenmedikçe bilgisayarda bir şey açmaz
         val message = JSONObject().put("type", "chat").put("text", text).put("speak", prefs.speak).put("client", "phone")
+        if (images.isNotEmpty()) message.put("images", JSONArray(images))
         if (prefs.voice.isNotEmpty()) message.put("voice", prefs.voice)
         return ws.send(message.toString())
     }
@@ -174,6 +203,10 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     }
 
     fun cancel() {
+        if (liveOn || liveStarting) {
+            stopLive()
+            return
+        }
         socket?.send(JSONObject().put("type", "cancel").toString())
         speaker.stop()
         localVoice.stop()
@@ -182,6 +215,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     fun hush() {
         speaker.stop()
         localVoice.stop()
+        if (liveOn) liveAudio.interrupt()
     }
 
     fun clearConversation() {
@@ -208,9 +242,23 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     /** Konuşma tanıma başlamadan hemen önce çağrılır: "Hey Mira" dinleyicisi mikrofonu bıraksın. */
     var onMicNeeded: (() -> Unit)? = null
 
-    fun toggleListening() = if (listening) stopListening() else listen()
+    fun toggleListening() = when {
+        liveOn || liveStarting -> stopLive()
+        listening -> stopListening()
+        else -> listen()
+    }
 
+    /** Dinlemeye başlar: bilgisayarda Gemini Live varsa canlı sohbet, yoksa tek cümlelik konuşma tanıma. */
     fun listen() {
+        if (liveOn || liveStarting) return
+        if (prefs.live && _state.value.liveAvailable && open) {
+            startLive()
+            return
+        }
+        listenOnce()
+    }
+
+    private fun listenOnce() {
         if (!voiceIn.available) {
             mutate { it.copy(problem = "Bu telefonda konuşma tanıma hizmeti yok.") }
             return
@@ -248,6 +296,108 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         refreshPhase()
     }
 
+    // ---------- Canlı sohbet (Gemini Live) ----------
+
+    private fun startLive() {
+        val ws = socket ?: return listenOnce()
+        onMicNeeded?.invoke()
+        speaker.stop()
+        localVoice.stop()
+        liveStarting = true
+        liveUserKey = null
+        activeAssistant = null
+        mutate { it.copy(heard = "", micLevel = 0f, problem = null) }
+        refreshPhase()
+        val msg = JSONObject().put("type", "live_start").put("client", "phone")
+        if (!ws.send(msg.toString())) {
+            liveStarting = false
+            return listenOnce()
+        }
+        liveJob?.cancel()
+        liveJob = scope.launch {
+            delay(LIVE_START_TIMEOUT_MS)
+            if (liveStarting) {
+                // Bilgisayar cevap vermedi: canlı sohbeti bırak, normal dinlemeyle devam et
+                socket?.send(JSONObject().put("type", "live_stop").toString())
+                liveStarting = false
+                refreshPhase()
+                listenOnce()
+            }
+        }
+    }
+
+    private fun onLiveReady() {
+        if (!liveStarting) return
+        liveStarting = false
+        liveOn = true
+        liveActivityAt = System.currentTimeMillis()
+        mutate { it.copy(live = true) }
+        val ws = socket
+        liveAudio.start(
+            onChunk = { b64 -> ws?.send(JSONObject().put("type", "live_audio").put("data", b64).toString()) },
+            onMicFailed = {
+                scope.launch {
+                    stopLive()
+                    add(NoteEntry(nextKey(), "Mikrofon açılamadı; başka bir uygulama kullanıyor olabilir.", Tone.Error))
+                }
+            },
+        )
+        refreshPhase()
+        // Uzun sessizlikte sohbet kendiliğinden biter (pil ve Gemini kotası boşa gitmesin)
+        liveJob?.cancel()
+        liveJob = scope.launch {
+            while (liveOn) {
+                delay(5_000)
+                val quiet = System.currentTimeMillis() - liveActivityAt
+                if (liveOn && !speaking && !working && quiet > LIVE_IDLE_MS) {
+                    stopLive()
+                    add(NoteEntry(nextKey(), "Sessiz kaldın, canlı sohbeti kapattım.", Tone.Info))
+                }
+            }
+        }
+    }
+
+    /** Kullanıcı kapattı (düğme, ekran kapandı) ya da Mira vedalaştı. */
+    fun stopLive() {
+        if (!liveOn && !liveStarting) return
+        socket?.send(JSONObject().put("type", "live_stop").toString())
+        endLiveLocally()
+    }
+
+    private fun endLiveLocally() {
+        liveJob?.cancel()
+        liveJob = null
+        liveAudio.stop()
+        liveOn = false
+        liveStarting = false
+        closeLiveTurn()
+        mutate { it.copy(live = false, micLevel = 0f, heard = "") }
+        refreshPhase()
+    }
+
+    private fun closeLiveTurn() {
+        activeAssistant?.let { id -> patchAssistant(id) { it.copy(streaming = false) } }
+        activeAssistant = null
+        liveUserKey = null
+        working = false
+    }
+
+    private fun onLiveHeard(text: String) {
+        liveActivityAt = System.currentTimeMillis()
+        val key = liveUserKey
+        if (key == null) {
+            // Yeni bir söz: önceki cevabın altına yeni bir balon
+            activeAssistant?.let { id -> patchAssistant(id) { it.copy(streaming = false) } }
+            activeAssistant = null
+            val newKey = nextKey()
+            liveUserKey = newKey
+            add(UserEntry(newKey, text.trim()))
+        } else {
+            mutate { s -> s.copy(entries = s.entries.map { if (it is UserEntry && it.key == key) it.copy(text = (it.text + text).trimStart()) else it }) }
+        }
+        mutate { it.copy(heard = "") }
+    }
+
     // ---------- Bağlantı ----------
 
     fun connect() {
@@ -283,7 +433,11 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     }
 
     private inner class Listener : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) = onMain(webSocket) { onConnected() }
+        override fun onOpen(webSocket: WebSocket, response: Response) = onMain(webSocket) {
+            // Sunucu bu bağlantının telefon olduğunu bilsin: "telefona aktar" buraya gelir
+            webSocket.send(JSONObject().put("type", "hello").put("client", "phone").toString())
+            onConnected()
+        }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             val event = runCatching { JSONObject(text) }.getOrNull() ?: return
@@ -323,8 +477,10 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         }
         mutate { it.copy(link = Link.Online, problem = null) }
         pendingText?.let {
+            val images = pendingImages
             pendingText = null
-            sendChat(it)
+            pendingImages = emptyList()
+            sendChat(it, images)
         }
         if (!historyLoaded) loadHistoryAndConfig()
     }
@@ -332,12 +488,17 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private fun onDropped(code: Int?) {
         socket = null
         open = false
+        if (liveOn || liveStarting) {
+            endLiveLocally()
+            add(NoteEntry(nextKey(), "Bağlantı koptu, canlı sohbet kapandı.", Tone.Error))
+        }
         if (busy) {
             finishTurn()
             add(NoteEntry(nextKey(), "Bağlantı koptu, cevap yarım kaldı.", Tone.Error))
         }
         if (code == 401 || code == 403) {
             pendingText = null
+            pendingImages = emptyList()
             val problem = if (prefs.useRemote) {
                 "Uzak giriş reddedildi (Cloudflare ya da Mira anahtarı). Bilgisayarda QR kodu yeniden okutman gerekebilir."
             } else {
@@ -396,6 +557,12 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         return true
     }
 
+    private fun loadConfigOnly() {
+        scope.launch {
+            runCatching { api.config() }.onSuccess { cfg -> mutate { it.copy(liveAvailable = cfg.optBoolean("has_gemini_live", false)) } }
+        }
+    }
+
     private fun loadHistoryAndConfig() {
         historyLoaded = true
         scope.launch {
@@ -403,7 +570,13 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                 val voices = cfg.optJSONArray("voices")?.let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { Voice(it.optString("id"), it.optString("label")) }
                 }.orEmpty()
-                mutate { it.copy(assistantName = cfg.optString("assistant_name", "Mira").ifBlank { "Mira" }, voices = voices) }
+                mutate {
+                    it.copy(
+                        assistantName = cfg.optString("assistant_name", "Mira").ifBlank { "Mira" },
+                        voices = voices,
+                        liveAvailable = cfg.optBoolean("has_gemini_live", false),
+                    )
+                }
             }
             runCatching { api.history() }
                 .onSuccess { history ->
@@ -425,6 +598,45 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
 
     private fun handle(event: JSONObject) {
         when (event.optString("type")) {
+            "live_ready" -> onLiveReady()
+            "live_audio" -> if (liveOn) {
+                liveActivityAt = System.currentTimeMillis()
+                liveAudio.play(event.optString("data"))
+            }
+            "live_heard" -> if (liveOn) onLiveHeard(event.optString("text"))
+            "live_interrupted" -> if (liveOn) {
+                liveAudio.interrupt()
+                closeLiveTurn()
+            }
+            "live_turn_done" -> if (liveOn) {
+                liveActivityAt = System.currentTimeMillis()
+                closeLiveTurn()
+                refreshPhase()
+            }
+            // Mira vedalaştı: veda sesi bitince kapat
+            "live_end_requested" -> scope.launch {
+                var waited = 0L
+                while (liveOn && (speaking || liveAudio.millisSinceAudio() < 700) && waited < 8_000) {
+                    delay(200)
+                    waited += 200
+                }
+                stopLive()
+            }
+            "live_ended" -> {
+                val starting = liveStarting
+                val wasOn = liveOn || starting
+                if (wasOn) endLiveLocally()
+                if (event.optBoolean("fallback")) {
+                    // Kota doldu ya da model yok: bir süre normal sesle devam
+                    mutate { it.copy(liveAvailable = false) }
+                    scope.launch {
+                        delay(LIVE_REST_MS)
+                        loadConfigOnly()
+                    }
+                    if (wasOn) add(NoteEntry(nextKey(), "Canlı sohbet şu an kullanılamıyor; normal sesle devam ediyorum.", Tone.Info))
+                    if (starting) listenOnce()
+                }
+            }
             "token" -> {
                 working = false
                 refreshPhase()
@@ -484,6 +696,11 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                 finishTurn()
                 add(NoteEntry(nextKey(), "Durduruldu.", Tone.Info))
             }
+            "proactive", "interject", "handoff" -> {
+                val prefix = if (event.optString("type") == "handoff") "Devralındı: " else ""
+                add(NoteEntry(nextKey(), prefix + event.optString("text"), Tone.Reminder))
+                if (prefs.speak && event.optString("audio_b64").isNotEmpty()) speaker.enqueue(event.optString("audio_b64"), event.optString("audio_mime", "audio/mpeg"))
+            }
             "reminder_due" -> {
                 add(NoteEntry(nextKey(), "Hatırlatma: ${event.optString("text")}", Tone.Reminder))
                 if (prefs.speak && event.has("audio_b64")) speaker.enqueue(event.optString("audio_b64"), event.optString("audio_mime", "audio/mpeg"))
@@ -520,6 +737,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
             speaking -> Phase.Speaking
             working -> Phase.Working
             busy -> Phase.Thinking
+            liveOn || liveStarting -> Phase.Listening // canlı sohbette Mira konuşmuyorken dinliyor
             else -> Phase.Idle
         }
         if (_state.value.phase != phase) mutate { it.copy(phase = phase) }
@@ -530,4 +748,10 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private fun mutate(fn: (MiraState) -> MiraState) = _state.update(fn)
 
     private fun nextKey() = ++seq
+
+    private companion object {
+        const val LIVE_START_TIMEOUT_MS = 8_000L
+        const val LIVE_IDLE_MS = 45_000L
+        const val LIVE_REST_MS = 15 * 60_000L // sunucudaki kota dinlenmesiyle aynı
+    }
 }

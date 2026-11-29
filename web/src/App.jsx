@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Command, Moon, Settings2, Sun, Trash2 } from "lucide-react";
+import { Activity, Command, Moon, Settings2, Sun, Trash2 } from "lucide-react";
 import { useMira } from "./useMira.js";
 import Presence from "./components/Presence.jsx";
 import Transcript from "./components/Transcript.jsx";
@@ -7,6 +7,7 @@ import Composer from "./components/Composer.jsx";
 import StatusPanel from "./components/StatusPanel.jsx";
 import CommandPalette from "./components/CommandPalette.jsx";
 import SettingsDrawer from "./components/SettingsDrawer.jsx";
+import StatsDrawer from "./components/StatsDrawer.jsx";
 
 function initialTheme() {
   try {
@@ -22,6 +23,7 @@ export default function App() {
   const mira = useMira();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   const [theme, setTheme] = useState(initialTheme);
   const { hush } = mira;
 
@@ -32,6 +34,7 @@ export default function App() {
 
   const toggleTheme = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openStats = useCallback(() => setStatsOpen(true), []);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -41,12 +44,13 @@ export default function App() {
       } else if (e.key === "Escape") {
         if (paletteOpen) setPaletteOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
+        else if (statsOpen) setStatsOpen(false);
         else hush();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [paletteOpen, settingsOpen, hush]);
+  }, [paletteOpen, settingsOpen, statsOpen, hush]);
 
   const { config } = mira;
 
@@ -66,6 +70,7 @@ export default function App() {
           <button type="button" className="icon-btn" onClick={toggleTheme} title="Tema" aria-label="Temayı değiştir">
             {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
           </button>
+          <button type="button" className="icon-btn" onClick={openStats} title="Durum ve kullanım" aria-label="Durum ve kullanım"><Activity size={17} /></button>
           <button type="button" className="icon-btn" onClick={openSettings} title="Ayarlar" aria-label="Ayarlar"><Settings2 size={17} /></button>
         </div>
       </header>
@@ -100,8 +105,9 @@ export default function App() {
         <StatusPanel status={mira.status} series={mira.series} memory={mira.memory} />
       </main>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} mira={mira} onOpenSettings={openSettings} onToggleTheme={toggleTheme} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} mira={mira} onOpenSettings={openSettings} onOpenStats={openStats} onToggleTheme={toggleTheme} />
       <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} mira={mira} />
+      <StatsDrawer open={statsOpen} onClose={() => setStatsOpen(false)} />
       {mira.screenOn && <div className="screen-glow" aria-hidden="true" />}
     </div>
   );

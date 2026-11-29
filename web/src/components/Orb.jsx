@@ -8,10 +8,15 @@ const IDLE_FPS = 15;
 const ACTIVE_FPS = 30;
 const COLOR_REFRESH_MS = 500; // stil okumak pahalı: her karede değil, arada bir
 
-export default function Orb({ phase, analyserRef, micLevelRef, size = 220 }) {
+// Gemini Live açıkken kürenin kenarından taşan, yavaşça dönen renkler
+const LIVE_COLORS = ["#6096ff", "#966eff", "#e16edc", "#ff8c78", "#ffbe6e", "#6ecdff", "#6096ff"];
+
+export default function Orb({ phase, analyserRef, micLevelRef, live = false, size = 220 }) {
   const canvasRef = useRef(null);
   const phaseRef = useRef(phase);
+  const liveRef = useRef(live);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
+  useEffect(() => { liveRef.current = live; }, [live]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -25,6 +30,8 @@ export default function Orb({ phase, analyserRef, micLevelRef, size = 220 }) {
     let raf = 0;
     let t = 0;
     let level = 0;
+    let voice = 0;
+    let liveAmt = 0;
     const freq = new Uint8Array(128);
 
     let colors = new Map();
@@ -60,11 +67,15 @@ export default function Orb({ phase, analyserRef, micLevelRef, size = 220 }) {
         // Gemini Live dinlerken: kullanıcının sesi küreyi canlandırır ("seni duyuyorum")
         audio = Math.min(1, micLevelRef.current * 9);
       }
-      const target = Math.max(PHASE_ENERGY[p] ?? 0.15, audio * 1.6);
-      level += (target - level) * (1 - Math.pow(0.92, step));
+      // Ses seviyesi 1'i aşmasın: yoksa küre şişip taşıyor ve şekli bozuluyor
+      const target = Math.min(1, Math.max(PHASE_ENERGY[p] ?? 0.15, audio * 1.4));
+      level += (target - level) * (1 - Math.pow(0.9, step));
+      voice += (Math.min(1, audio) - voice) * (1 - Math.pow(0.82, step));
+      liveAmt += ((liveRef.current ? 1 : 0) - liveAmt) * (1 - Math.pow(0.95, step));
 
       const c = size / 2;
-      const base = size * 0.3;
+      // Ses geldikçe küre biraz büyür (nefes), kenar dalgası ise hep ince kalır
+      const base = size * 0.29 * (1 + voice * 0.07);
       ctx.clearRect(0, 0, size, size);
 
       const tint = color(`--orb-${p}`);
@@ -74,17 +85,16 @@ export default function Orb({ phase, analyserRef, micLevelRef, size = 220 }) {
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, size, size);
 
-      // Üst üste üç yumuşak katman: her biri farklı hızda dalgalanır
-      for (let layer = 0; layer < 3; layer++) {
+      // Kürenin kenar şekli: her katman aynı fonksiyonla, farklı hız ve yarıçapla çizilir
+      const shape = (r0, amp, layer) => {
         const pts = 96;
-        const amp = base * (0.04 + level * 0.16) * (1 - layer * 0.25);
-        const r0 = base * (1 - layer * 0.14);
         ctx.beginPath();
         for (let i = 0; i <= pts; i++) {
           const a = (i / pts) * Math.PI * 2;
           const wobble =
-            Math.sin(a * 3 + t * (1.3 + layer * 0.4)) * 0.6 +
-            Math.sin(a * 5 - t * (0.9 + layer * 0.3)) * 0.4 +
+            Math.sin(a * 2 + t * (1.1 + layer * 0.4)) * 0.45 +
+            Math.sin(a * 3 - t * (0.9 + layer * 0.3)) * 0.35 +
+            Math.sin(a * 5 + t * (1.7 + layer * 0.2)) * 0.2 * (0.4 + voice) +
             (p === "thinking" || p === "working" || p === "writing" ? Math.sin(a * 8 + t * 4) * 0.25 : 0);
           const r = r0 + wobble * amp;
           const x = c + Math.cos(a) * r;
@@ -93,6 +103,26 @@ export default function Orb({ phase, analyserRef, micLevelRef, size = 220 }) {
           else ctx.lineTo(x, y);
         }
         ctx.closePath();
+      };
+      const ampFor = (layer) => base * (0.02 + level * 0.045) * (1 - layer * 0.25);
+
+      // Live: kürenin arkasında, kenarını saran bulanık renkli ışıma (ayrı halka yok)
+      if (liveAmt > 0.01 && ctx.createConicGradient) {
+        const cg = ctx.createConicGradient(t * 0.6, c, c);
+        LIVE_COLORS.forEach((col, i) => cg.addColorStop(i / (LIVE_COLORS.length - 1), col));
+        ctx.save();
+        ctx.filter = `blur(${Math.round(size * 0.05)}px)`;
+        ctx.globalAlpha = liveAmt * (0.55 + voice * 0.35);
+        shape(base * (1.06 + voice * 0.05), ampFor(0), 0);
+        ctx.fillStyle = cg;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Üst üste üç yumuşak katman: her biri farklı hızda dalgalanır
+      for (let layer = 0; layer < 3; layer++) {
+        const r0 = base * (1 - layer * 0.14);
+        shape(r0, ampFor(layer), layer);
         const g = ctx.createRadialGradient(c - base * 0.3, c - base * 0.35, base * 0.1, c, c, r0 * 1.1);
         g.addColorStop(0, color("--orb-core"));
         g.addColorStop(1, tint);

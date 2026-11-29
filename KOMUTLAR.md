@@ -65,6 +65,19 @@ Mira'ya yazarak ya da sesle (mikrofon / "Hey Mira") doğal Türkçe konuşabilir
 | "Not al: yarın toplantı saat 3'te", "Notlarımı göster" | Notlar | ✔ |
 | "Benim adım Taha, bunu unutma" | Kalıcı hafıza (sonraki sohbetlerde hatırlar) | ✔ |
 | "Günaydın, bugünkü özetimi ver" | Saat, hava, hatırlatmalar, notlar | ✔ |
+| "Geçen hafta tatil hakkında ne konuşmuştuk?" | Eski sohbet özetlerinde ve mesajlarda arar | birim testi |
+| "Konuşmalarımızı unut" | Sohbet geçmişini ve özetleri siler (onay ister) | birim testi |
+| "Hafızamı şimdi yedekle" | Hemen yedek alır (günlük yedek zaten kendiliğinden) | birim testi |
+
+## Mail
+| Örnek | Ne yapar | Test |
+|---|---|---|
+| "Okunmamış maillerim var mı?", "Ali'nin son mailini özetle" | Gmail'de arar ve okur | ✔ |
+| "Ali'ye yarınki toplantıyı soran bir mail taslağı hazırla" | Taslak oluşturur, göndermez | birim testi |
+| "Ayşe'ye 'yarın 10'da görüşelim' diye mail gönder" | Gönderir; önce onay penceresi açılır (otonom modda da) | birim testi |
+| "Faturadaki son maile 'ödedim' diye yanıt ver" | Aynı zincire yanıt gönderir (onaylı) | birim testi |
+
+Mail yazmak için Google'a bir kez yeniden bağlan: `http://127.0.0.1:8765/api/google/login` (yeni "Gmail'de taslak oluşturma ve gönderme" iznini işaretle).
 
 ## Beceriler (Mira'ya yeni şeyler öğretmek)
 | Örnek | Ne yapar | Test |
@@ -83,6 +96,23 @@ Aynı sözü yeniden öğretirsen güncellenir. Beceriler sol paneldeki **Beceri
 | "Not Defteri'ne şunu yaz: …" 🔒 | Ghost Type R: odaktaki pencereye gerçekten yazar | ◐ |
 | "F5'e bas", "Alt+Tab yap" | Klavye kısayolu gönderir | ◐ |
 | "PowerShell'de şunu çalıştır: …" 🔒 | Komut çalıştırır | ✔ |
+
+## Yeni: kendi tarayıcısı, cihaz devri, ekranı izleme ve hafıza
+| Örnek | Ne yapar | Test |
+|---|---|---|
+| "Bana 1500 TL altı kablosuz kulaklık bul ve aç" | Kendi görünmez tarayıcısıyla arar, sayfaları açıp okur, gerekirse bağlantılara tıklar; en uygun sayfayı **senin ekranında** açar ve neden onu seçtiğini söyler. Satın alma / giriş yapmaz | ◐ (birim testi) |
+| "Bunu telefona aktar", "Telefondan devam edeyim" | Çalan Spotify'ı, son açılan sayfayı ve kaldığınız yeri diğer cihaza geçirir | ◐ (birim testi) |
+| "Müziği bilgisayara geçir" | Spotify çalmasını bilgisayara aktarır | ◐ |
+| "Ekranımı izle, kodda hata görürsen söyle" | Ekrana göz kulak olur (en fazla 60 dk), önemli bir şey görünce kendiliğinden konuşur | ◐ (birim testi) |
+| "İzlemeyi bırak" | Ekran izlemeyi durdurur | ◐ |
+| "Şunu hatırla: annemin doğum günü 12 Mart" | Uzun süreli hafızaya yazar; konuşmalardan da kendisi öğrenir | ✔ (birim testi) |
+| "Benim hakkımda ne biliyorsun?" | Hafızasındaki anıları söyler; Ayarlar → Hafıza'dan silebilir/sabitleyebilirsin | ✔ (birim testi) |
+
+**Kendiliğinden haber verme:** takvimde etkinlik yaklaşınca, önemli mail gelince, pil azalınca ya da disk dolunca sorulmadan söyler; sabah ilk açılışta selam verir. Ayarlar → Kendiliğinden haber ver (sessiz saatler varsayılan 23-08).
+
+**Yapay zekâ sağlayıcıları:** Ayarlar → Yapay zekâ bölümünden Claude, OpenAI, Gemini, NVIDIA, Groq, OpenRouter, DeepSeek, Mistral, xAI, Ollama (internetsiz) ya da OpenAI uyumlu herhangi bir adres eklenebilir. Biri hata verirse sıradakine geçilir; kod ve ekranı görme işleri ayrı sağlayıcıya yönlendirilebilir.
+
+**Yedek:** kurulumda ya da Ayarlar → Yedek'ten *bu bilgisayar*, *bulut* (OneDrive / Google Drive / Dropbox klasörü ya da doğrudan Google Drive) veya *ikisi birden*.
 
 ## Testleri kendin çalıştırmak
 ```powershell

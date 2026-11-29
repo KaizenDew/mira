@@ -7,6 +7,10 @@ açılır: konuşursun, bilgisayardaki Mira cevaplar, cevap seslendirilir. Riskl
 - **"Hey Mira":** Telefona dokunmadan seslen; ekran kapalı ya da kilitliyken bile panel açılır ve seni
   dinler. Uyandırma kelimesi tamamen telefonda, internetsiz algılanır; ses hiçbir yere gönderilmez.
   Sessizlikte tanıyıcı çalışmaz, pil dostudur.
+- **Canlı sohbet (1.5+):** Bilgisayarda Gemini anahtarı varsa "Hey Mira" ya da mikrofon düğmesi Gemini
+  Live sohbetini açar: adını tekrar söylemeden konuşursun, Mira konuşurken araya girebilirsin.
+  "Görüşürüz" deyince ya da 45 saniye sessiz kalınca kapanır. Ses bilgisayar üzerinden gider; anahtar
+  bilgisayarda kalır. Kota dolarsa kendiliğinden normal sese döner. Ayarlar → Ses → Canlı sohbet ile kapatılır.
 - **Kilit ekranında:** Kilidi açmadan soru sorabilirsin. Panel yalnızca o anki soru-cevabı gösterir;
   riskli bir işlemi onaylamak ve uygulamayı açmak kilidi açmayı ister.
 - **Bütün entegrasyonlar:** Spotify, Google Takvim/Görevler, Gmail, YouTube, Drive, Kişiler, Health ve

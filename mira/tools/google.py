@@ -1,13 +1,15 @@
-"""Google bağlantısı (OAuth 2.0 masaüstü istemcisi + PKCE), Takvim, Görevler ve salt okunur Gmail araçları.
+"""Google bağlantısı (OAuth 2.0 masaüstü istemcisi + PKCE), Takvim, Görevler ve Gmail araçları.
 
 Token yalnızca yerelde `data/google_token.json` içinde durur. İzinler bilerek dardır:
-takvim etkinlikleri, görevler ve Gmail OKUMA (Mira mail gönderemez, silemez).
+takvim etkinlikleri, görevler, Gmail okuma ve Gmail yazma (`gmail.compose`: taslak oluşturma ve
+gönderme). Mira mail silemez, etiket değiştiremez; gönderme her güvenlik modunda onay ister.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import email.utils
 import hashlib
 import html
 import json
@@ -16,6 +18,7 @@ import secrets
 import time
 import urllib.parse
 from datetime import date, datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +41,12 @@ GOOGLE_SCOPES = (
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/tasks",
     "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/contacts.readonly",
     "https://www.googleapis.com/auth/drive.metadata.readonly",
+    # Yalnızca Mira'nın kendi oluşturduğu dosyalar (bulut yedeği); Drive'ın geri kalanı görülmez
+    "https://www.googleapis.com/auth/drive.file",
     "https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly",
     "https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly",
     "https://www.googleapis.com/auth/googlehealth.sleep.readonly",
@@ -472,7 +478,7 @@ async def tasks_delete(task_id: str, settings: Settings | None = None) -> dict[s
     return err or {"ok": True, "deleted_task_id": task_id}
 
 
-# ---------------------------------------------------------------- Gmail (salt okunur)
+# ---------------------------------------------------------------- Gmail okuma
 
 
 def _headers(message: dict[str, Any]) -> dict[str, str]:
@@ -578,3 +584,154 @@ async def gmail_labels(settings: Settings | None = None) -> dict[str, Any]:
         result["inbox_unread"] = inbox.get("messagesUnread", 0)
     return result
 
+
+
+# ---------------------------------------------------------------- Gmail yazma (taslak / gönder)
+
+MAIL_COMPOSE_LIMIT = 20000
+MAX_RECIPIENTS = 10
+_ADDRESS_RE = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
+_REPLY_PREFIX = re.compile(r"^\s*(re|ynt|yan[ıi]t)\s*:", re.IGNORECASE)
+
+
+def _split_addresses(value: Any) -> list[str]:
+    """'a@x.com, Ali <b@y.com>' ya da liste -> geçerli adresler; geçersiz biri varsa ValueError."""
+    items = value if isinstance(value, (list, tuple)) else re.split(r"[,;]", str(value or ""))
+    out: list[str] = []
+    for raw in items:
+        raw = str(raw).strip()
+        if not raw:
+            continue
+        name, addr = email.utils.parseaddr(raw)
+        if not _ADDRESS_RE.match(addr):
+            raise ValueError(f"'{raw}' geçerli bir e-posta adresi değil. Adres bilinmiyorsa önce contacts_search ile bul; uydurma.")
+        out.append(email.utils.formataddr((name, addr)) if name else addr)
+    return out
+
+
+async def _reply_context(settings: Settings | None, message_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Yanıtlanacak mailin konusu, yanıt adresi ve zincir (thread) bilgileri."""
+    url = f"{GMAIL_BASE}/messages/{urllib.parse.quote(message_id, safe='')}"
+    meta = {"format": "metadata", "metadataHeaders": ["From", "Reply-To", "Subject", "Message-ID", "References"]}
+    data, err = await _request(settings, "GET", url, params=meta)
+    if err:
+        return None, err
+    head = _headers(data)
+    subject = head.get("subject", "").strip()
+    if not _REPLY_PREFIX.match(subject):
+        subject = f"Re: {subject}".strip()
+    msg_id = head.get("message-id", "")
+    refs = " ".join(x for x in (head.get("references", ""), msg_id) if x).strip()
+    return {
+        "thread_id": data.get("threadId", ""),
+        "to": head.get("reply-to") or head.get("from", ""),
+        "subject": subject,
+        "in_reply_to": msg_id,
+        "references": refs,
+    }, None
+
+
+async def _compose(
+    to: Any, subject: str, body: str, cc: Any, reply_to_message_id: str, settings: Settings | None
+) -> tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any] | None]:
+    """(Gmail'e gidecek gövde, özet, hata) döner."""
+    body = str(body or "").strip()
+    if not body:
+        return None, {}, {"ok": False, "error": "Mail metni (body) boş olamaz."}
+    if len(body) > MAIL_COMPOSE_LIMIT:
+        return None, {}, {"ok": False, "error": f"Mail metni çok uzun (en fazla {MAIL_COMPOSE_LIMIT} karakter)."}
+    reply: dict[str, Any] | None = None
+    reply_id = str(reply_to_message_id or "").strip()
+    if reply_id:
+        reply, err = await _reply_context(settings, reply_id)
+        if err:
+            return None, {}, err
+    try:
+        recipients = _split_addresses(to) or (_split_addresses(reply["to"]) if reply else [])
+        copies = _split_addresses(cc)
+    except ValueError as exc:
+        return None, {}, {"ok": False, "error": str(exc)}
+    if not recipients:
+        return None, {}, {"ok": False, "error": "Alıcı (to) gerekli."}
+    if len(recipients) + len(copies) > MAX_RECIPIENTS:
+        return None, {}, {"ok": False, "error": f"En fazla {MAX_RECIPIENTS} alıcı olabilir."}
+    subject = str(subject or "").strip() or (reply["subject"] if reply else "")
+    if not subject:
+        return None, {}, {"ok": False, "error": "Konu (subject) gerekli."}
+    if "\n" in subject or "\r" in subject:
+        return None, {}, {"ok": False, "error": "Konu tek satır olmalı."}
+
+    msg = EmailMessage()
+    msg["To"] = ", ".join(recipients)
+    if copies:
+        msg["Cc"] = ", ".join(copies)
+    msg["Subject"] = subject
+    if reply and reply["in_reply_to"]:
+        msg["In-Reply-To"] = reply["in_reply_to"]
+        msg["References"] = reply["references"]
+    msg.set_content(body)
+    payload: dict[str, Any] = {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")}
+    if reply and reply["thread_id"]:
+        payload["threadId"] = reply["thread_id"]
+    summary = {"to": recipients, "cc": copies, "subject": subject, "reply": bool(reply)}
+    return payload, summary, None
+
+
+def describe_mail(arguments: str | dict[str, Any]) -> str:
+    """Onay penceresi için ham JSON yerine: kime, konu ve metin."""
+    try:
+        args = arguments if isinstance(arguments, dict) else json.loads(arguments or "{}")
+    except (TypeError, ValueError):
+        return str(arguments)
+    if not isinstance(args, dict):
+        return str(arguments)
+
+    def _join(value: Any) -> str:
+        return ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
+
+    to = args.get("to") or ("(yanıtlanan mailin göndereni)" if args.get("reply_to_message_id") else "?")
+    lines = [f"Kime: {_join(to)}"]
+    if args.get("cc"):
+        lines.append(f"Bilgi: {_join(args['cc'])}")
+    lines.append(f"Konu: {args.get('subject') or '(yanıtlanan mailin konusu)'}")
+    if args.get("reply_to_message_id"):
+        lines.append("Bir maile yanıt olarak gider.")
+    body = str(args.get("body", "")).strip()
+    if len(body) > 600:
+        body = body[:600] + "…"
+    lines.append(f"Metin:\n{body}")
+    return "Mail GÖNDERİLECEK\n" + "\n".join(lines)
+
+
+async def gmail_create_draft(
+    to: Any = "", subject: str = "", body: str = "", cc: Any = "", reply_to_message_id: str = "",
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Taslak oluşturur (gönderilmez); kullanıcı Gmail'de bakıp kendisi gönderebilir."""
+    payload, summary, err = await _compose(to, subject, body, cc, reply_to_message_id, settings)
+    if err:
+        return err
+    data, err = await _request(settings, "POST", f"{GMAIL_BASE}/drafts", json_body={"message": payload})
+    if err:
+        return err
+    return {
+        "ok": True,
+        "draft_id": data.get("id", ""),
+        **summary,
+        "sent": False,
+        "url": "https://mail.google.com/mail/u/0/#drafts",
+    }
+
+
+async def gmail_send(
+    to: Any = "", subject: str = "", body: str = "", cc: Any = "", reply_to_message_id: str = "",
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Maili gönderir. Beyin bunu güvenlik modundan bağımsız olarak her zaman onaya bağlar."""
+    payload, summary, err = await _compose(to, subject, body, cc, reply_to_message_id, settings)
+    if err:
+        return err
+    data, err = await _request(settings, "POST", f"{GMAIL_BASE}/messages/send", json_body=payload)
+    if err:
+        return err
+    return {"ok": True, "message_id": data.get("id", ""), **summary, "sent": True}

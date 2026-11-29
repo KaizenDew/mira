@@ -81,15 +81,67 @@ function Set-EnvValue([string]$Name, [string]$Value) {
     }
 }
 
-if ($envText -notmatch "(?m)^\s*NVIDIA_API_KEY\s*=\s*nvapi-(?!BURAYA)\S+") {
-    Write-Host "`n[?] NVIDIA API anahtarı (ücretsiz: https://build.nvidia.com). Yapıştır ve Enter; atlamak için boş Enter:" -ForegroundColor Yellow
-    $k = (Read-Host "    NVIDIA_API_KEY").Trim()
-    if ($k) { Set-EnvValue "NVIDIA_API_KEY" $k }
+# 4a) Yapay zekâ: istediğin kadar sağlayıcı. İlk girilen ana sağlayıcı olur, diğerleri yedek.
+$providers = @(
+    @{ Id = "anthropic"; Name = "Anthropic Claude";        Url = "https://console.anthropic.com/settings/keys" },
+    @{ Id = "openai";    Name = "OpenAI (ChatGPT)";        Url = "https://platform.openai.com/api-keys" },
+    @{ Id = "gemini";    Name = "Google Gemini (ücretsiz katman, canlı ses ve ekranı görme)"; Url = "https://aistudio.google.com/apikey" },
+    @{ Id = "nvidia";    Name = "NVIDIA NIM (ücretsiz)";   Url = "https://build.nvidia.com" },
+    @{ Id = "groq";      Name = "Groq (çok hızlı)";        Url = "https://console.groq.com/keys" },
+    @{ Id = "openrouter";Name = "OpenRouter (yüzlerce model tek anahtar)"; Url = "https://openrouter.ai/keys" },
+    @{ Id = "deepseek";  Name = "DeepSeek";                Url = "https://platform.deepseek.com/api_keys" },
+    @{ Id = "mistral";   Name = "Mistral AI";              Url = "https://console.mistral.ai/api-keys" },
+    @{ Id = "xai";       Name = "xAI Grok";                Url = "https://console.x.ai" }
+)
+$configured = @()
+foreach ($p in $providers) {
+    $var = ($p.Id.ToUpper()) + "_API_KEY"
+    if ($envText -match "(?m)^\s*$var\s*=\s*(?!nvapi-BURAYA)\S{8,}") { $configured += $p.Id }
 }
-if ($envText -notmatch "(?m)^\s*GEMINI_API_KEY\s*=\s*\S+") {
-    Write-Host "[?] Gemini API anahtarı (canlı sesli sohbet ve ekranı görme için, ücretsiz: https://aistudio.google.com/apikey). Atlamak için boş Enter:" -ForegroundColor Yellow
-    $k = (Read-Host "    GEMINI_API_KEY").Trim()
-    if ($k) { Set-EnvValue "GEMINI_API_KEY" $k }
+Write-Host "`n[?] Yapay zekâ sağlayıcıları. Mira birini ana model, kalanları yedek olarak kullanır (biri düşerse ötekine geçer)." -ForegroundColor Yellow
+if ($configured.Count -gt 0) { Write-Host "    Zaten girilmiş: $($configured -join ', ')" -ForegroundColor Gray }
+for ($i = 0; $i -lt $providers.Count; $i++) { Write-Host ("    {0}) {1}" -f ($i + 1), $providers[$i].Name) }
+Write-Host "    Ayrıca: Ollama (bu bilgisayarda, internetsiz) için 'o' yaz." -ForegroundColor Gray
+$pick = (Read-Host "    Hangilerini ekleyelim? (ör. 1,3 — boş Enter: atla)").Trim()
+$order = @()
+foreach ($tok in ($pick -split "[,\s]+" | Where-Object { $_ })) {
+    if ($tok -eq "o") {
+        Set-EnvValue "OLLAMA_ENABLED" "true"
+        $m = (Read-Host "    Ollama modeli (boş: qwen3:8b)").Trim()
+        if ($m) { Set-EnvValue "OLLAMA_MODEL" $m }
+        $order += "ollama"; continue
+    }
+    $n = 0
+    if (-not [int]::TryParse($tok, [ref]$n) -or $n -lt 1 -or $n -gt $providers.Count) { continue }
+    $p = $providers[$n - 1]
+    Write-Host "    $($p.Name) anahtarı: $($p.Url)" -ForegroundColor Gray
+    $k = (Read-Host "    Anahtarı yapıştır").Trim()
+    if ($k) { Set-EnvValue (($p.Id.ToUpper()) + "_API_KEY") $k; $order += $p.Id }
+}
+if ($order.Count -gt 0 -and ($envText -notmatch "(?m)^\s*AI_PROVIDER\s*=\s*\S+")) { Set-EnvValue "AI_PROVIDER" $order[0] }
+if ($order -contains "anthropic" -and ($envText -notmatch "(?m)^\s*AI_CODE_PROVIDER\s*=\s*\S+")) {
+    $c = (Read-Host "    Kod istekleri Claude'a gitsin mi? (E/h)").Trim().ToLower()
+    if ($c -ne "h") { Set-EnvValue "AI_CODE_PROVIDER" "anthropic" }
+}
+
+# 4b) Yedek: yerel, bulut ya da ikisi birden
+if ($envText -notmatch "(?m)^\s*BACKUP_MODE\s*=\s*\S+") {
+    $cloud = @()
+    if ($env:OneDrive -and (Test-Path $env:OneDrive)) { $cloud += "OneDrive" }
+    foreach ($d in @("$HOME\Google Drive", "$HOME\My Drive")) { if (Test-Path $d) { $cloud += "Google Drive"; break } }
+    if (Test-Path (Join-Path $env:LOCALAPPDATA "Dropbox\info.json")) { $cloud += "Dropbox" }
+    $found = if ($cloud.Count) { "bulunan bulut: " + ($cloud -join ", ") } else { "bulut klasörü bulunamadı; Google'a bağlanırsan doğrudan Google Drive'a yüklenir" }
+    Write-Host "`n[?] Hafıza yedeği nereye alınsın? ($found)" -ForegroundColor Yellow
+    Write-Host "    1) Bu bilgisayar (yerel)"
+    Write-Host "    2) Bulut"
+    Write-Host "    3) İkisi birden (önerilen)"
+    $b = (Read-Host "    Seçim (boş: 3)").Trim()
+    $mode = switch ($b) { "1" { "local" } "2" { "cloud" } default { "both" } }
+    Set-EnvValue "BACKUP_MODE" $mode
+    if ($mode -ne "local" -and $cloud.Count -eq 0) {
+        Set-EnvValue "BACKUP_CLOUD" "gdrive"
+        Write-Host "    Kurulumdan sonra Google'a bağlan (http://127.0.0.1:8765/api/google/login); yedek Drive'daki 'Mira-Yedek' klasörüne gider." -ForegroundColor Gray
+    }
 }
 [IO.File]::WriteAllText($envPath, $envText, (New-Object Text.UTF8Encoding($false)))
 

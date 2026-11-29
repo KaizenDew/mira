@@ -63,6 +63,7 @@ fun SettingsScreen(session: MiraSession, onBack: () -> Unit, onRepair: () -> Uni
     val state by session.state.collectAsStateWithLifecycle()
     val prefs = session.prefs
     var speak by remember { mutableStateOf(prefs.speak) }
+    var live by remember { mutableStateOf(prefs.live) }
     var voice by remember { mutableStateOf(prefs.voice) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
@@ -113,6 +114,22 @@ fun SettingsScreen(session: MiraSession, onBack: () -> Unit, onRepair: () -> Uni
                     Switch(
                         checked = speak,
                         onCheckedChange = { speak = it; session.setSpeak(it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Color(0xFF1C1007)),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Canlı sohbet (Gemini Live)", style = MaterialTheme.typography.bodyLarge)
+                        Hint(
+                            when {
+                                !state.liveAvailable -> "Bilgisayarda Gemini anahtarı yok ya da kota doldu; normal ses kullanılıyor."
+                                else -> "Bir kez \"Hey Mira\" de ya da mikrofona dokun, sonra adını söylemeden konuş. \"Görüşürüz\" deyince ya da sessiz kalınca biter."
+                            }
+                        )
+                    }
+                    Switch(
+                        checked = live,
+                        onCheckedChange = { live = it; prefs.live = it; if (!it) session.stopLive() },
                         colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Color(0xFF1C1007)),
                     )
                 }

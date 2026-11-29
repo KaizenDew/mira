@@ -106,7 +106,7 @@ export default function Transcript({ messages, name, onApprove, onSuggest, routi
         {messages.map((m) => {
           if (m.kind === "approval") return <Approval key={m.id} m={m} onApprove={onApprove} />;
           if (m.role === "note") {
-            const Icon = m.tone === "reminder" ? Bell : AlertTriangle;
+            const Icon = m.tone === "reminder" || m.tone === "interject" ? Bell : AlertTriangle;
             return (
               <div key={m.id} className={`note note-${m.tone}`}>
                 {m.tone !== "muted" && <Icon size={14} />} {m.text}
@@ -116,7 +116,12 @@ export default function Transcript({ messages, name, onApprove, onSuggest, routi
           if (m.role === "user") {
             return (
               <div key={m.id} className="turn turn-user">
-                <p>{m.text}</p>
+                {m.images?.length > 0 && (
+                  <div className="turn-images">
+                    {m.images.map((src, i) => <img key={i} src={src} alt={`Gönderilen görsel ${i + 1}`} />)}
+                  </div>
+                )}
+                {m.text && <p>{m.text}</p>}
               </div>
             );
           }

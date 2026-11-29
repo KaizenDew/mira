@@ -27,7 +27,8 @@ def _person(name, email="", phone=""):
 
 def test_scopes_are_read_only():
     names = [s.rsplit("/", 1)[-1] for s in google.GOOGLE_SCOPES if "contacts" in s or "drive" in s]
-    assert names == ["contacts.readonly", "drive.metadata.readonly"]
+    # drive.file: yalnızca Mira'nın kendi yedek dosyaları (Drive'ın geri kalanı salt okunur)
+    assert names == ["contacts.readonly", "drive.metadata.readonly", "drive.file"]
 
 
 def test_contacts_search_pages_and_returns_only_matches(monkeypatch):

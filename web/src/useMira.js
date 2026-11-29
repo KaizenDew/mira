@@ -187,16 +187,17 @@ export function useMira() {
   }, []);
 
   // ---------- Sohbet ----------
-  const send = useCallback((text) => {
+  const send = useCallback((text, images) => {
     const clean = (text || "").trim();
+    const pics = Array.isArray(images) ? images : [];
     const ws = wsRef.current;
-    if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return false;
+    if ((!clean && !pics.length) || !ws || ws.readyState !== WebSocket.OPEN) return false;
     hushAudio();
     activeIdRef.current = null;
-    setMessages((prev) => [...prev, { id: uid(), role: "user", text: clean }]);
+    setMessages((prev) => [...prev, { id: uid(), role: "user", text: clean, images: pics }]);
     setBusy(true);
     setPhase("thinking");
-    ws.send(JSON.stringify({ type: "chat", text: clean, thinking, speak, voice }));
+    ws.send(JSON.stringify({ type: "chat", text: clean, thinking, speak, voice, ...(pics.length ? { images: pics } : {}) }));
     return true;
   }, [hushAudio, thinking, speak, voice]);
 
@@ -248,7 +249,10 @@ export function useMira() {
       const proto = window.location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${window.location.host}/ws`);
       wsRef.current = ws;
-      ws.onopen = () => setConnected(true);
+      ws.onopen = () => {
+        setConnected(true);
+        ws.send(JSON.stringify({ type: "hello", client: "web" }));
+      };
       ws.onclose = () => {
         setConnected(false);
         if (alive) timer = setTimeout(connect, 2000);
@@ -336,6 +340,17 @@ export function useMira() {
           case "hud_command":
             if (msg.action === "hush") hudCmdRef.current.hush?.();
             else if (msg.action === "mic") hudCmdRef.current.toggleMic?.();
+            break;
+          case "proactive":
+          case "interject":
+          case "handoff":
+            note(msg.type === "handoff" ? `Devralındı: ${msg.text}` : msg.text, msg.type === "interject" ? "interject" : "reminder");
+            if (speakRef.current && msg.audio_b64) enqueue(msg.audio_b64, msg.audio_mime || "audio/mpeg");
+            break;
+          case "browse_status":
+            note(msg.text, "muted");
+            break;
+          case "phone_open":
             break;
           case "reminder_due":
             note(`Hatırlatma: ${msg.text}`, "reminder");

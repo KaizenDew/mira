@@ -3,7 +3,7 @@ import { CornerDownLeft, Search } from "lucide-react";
 
 // Ctrl+K: rutinler, profiller, hazır komutlar ve ayarlar tek yerde. Yazdığın şey hiçbirine
 // uymuyorsa Enter doğrudan Mira'ya gönderir.
-export default function CommandPalette({ open, onClose, mira, onOpenSettings, onToggleTheme }) {
+export default function CommandPalette({ open, onClose, mira, onOpenSettings, onOpenStats, onToggleTheme }) {
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef(null);
@@ -28,12 +28,14 @@ export default function CommandPalette({ open, onClose, mira, onOpenSettings, on
       { group: "Ayar", label: mira.wakeMode ? `"Hey ${mira.config.assistant_name}" modunu kapat` : `"Hey ${mira.config.assistant_name}" modunu aç`, run: () => mira.toggleWake(!mira.wakeMode) },
       { group: "Ayar", label: "Temayı değiştir", run: onToggleTheme },
       { group: "Ayar", label: "Ses ve ayarlar…", run: onOpenSettings },
+      { group: "Ayar", label: "Durum ve kullanım", hint: "araçlar, hatalar, yanıt süresi, yedek", run: onOpenStats },
+      { group: "Ayar", label: "Durum ve kullanım…", hint: "araçlar, hatalar, yanıt süresi, yedek", run: onOpenStats },
       { group: "Ayar", label: "Sohbeti temizle", run: mira.clear },
     ];
     const needle = q.trim().toLocaleLowerCase("tr");
     if (!needle) return list;
     return list.filter((i) => `${i.label} ${i.hint || ""} ${i.group}`.toLocaleLowerCase("tr").includes(needle));
-  }, [mira, q, onOpenSettings, onToggleTheme]);
+  }, [mira, q, onOpenSettings, onOpenStats, onToggleTheme]);
 
   useEffect(() => { setIdx(0); }, [q]);
 

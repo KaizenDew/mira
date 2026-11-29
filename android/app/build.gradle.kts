@@ -14,8 +14,8 @@ android {
         targetSdk = 35
         // Vosk yerel kütüphanesi: yalnızca telefon işlemcileri (APK küçük kalsın)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 6
-        versionName = "1.4"
+        versionCode = 9
+        versionName = "1.7"
     }
 
     buildTypes {

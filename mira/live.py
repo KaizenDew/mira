@@ -609,7 +609,10 @@ class LiveBridge:
                     'Aynı işlemi tekrar deneme; kullanıcıya yapmadığını söyle."}'
                 )
 
-        result_str = await execute_tool(name, args or {}, self.memory, self.settings)
+        if name == "browse_and_open" or name in getattr(self.brain, "extra_tools", {}):
+            result_str = await self.brain._run_tool(name, args or {}, self.send, stay_on_phone, phone_mode.is_phone(self.client))
+        else:
+            result_str = await execute_tool(name, args or {}, self.memory, self.settings)
         if name == "calendar_list_events" and wants_calendar_view(heard) and not stay_on_phone:
             result_str = await open_google_calendar(result_str)
         if is_untrusted_result(name, result_str):

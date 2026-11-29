@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Check, Loader2, Play, X } from "lucide-react";
+import { BackupSection, MemoriesSection, ProactiveSection, ProvidersSection } from "./SmartSettings.jsx";
 
 function Toggle({ checked, onChange, label, hint }) {
   return (
@@ -198,6 +199,11 @@ export default function SettingsDrawer({ open, onClose, mira }) {
           {mira.speechSupported && <ClapSection mira={mira} />}
           <Toggle label="Derin düşünme" hint="Daha yavaş ama daha dikkatli cevaplar" checked={mira.thinking} onChange={mira.setThinking} />
         </section>
+
+        <ProvidersSection />
+        <ProactiveSection name={config.assistant_name} />
+        <MemoriesSection />
+        <BackupSection />
 
         <section>
           <h3>Doğal ses sağlayıcıları</h3>

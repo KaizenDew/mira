@@ -25,10 +25,21 @@ TOOL_RISK: dict[str, str] = {
     "add_reminder": "safe",
     "list_reminders": "safe",
     "save_memory": "safe",
+    "search_conversations": "safe",
+    "backup_data": "safe",
+    "remember": "safe",
+    "recall_memory": "safe",
+    "forget_memory": "confirm",
+    "browse_and_open": "safe",
+    "build_website": "safe",
+    "handoff": "safe",
+    "watch_screen_start": "safe",
+    "watch_screen_stop": "safe",
     "morning_briefing": "safe",
     "gmail_search": "safe",
     "gmail_read": "safe",
     "gmail_labels": "safe",
+    "gmail_create_draft": "safe",
     "youtube_search": "safe",
     "youtube_new_videos": "safe",
     "youtube_liked": "safe",
@@ -87,7 +98,9 @@ TOOL_RISK: dict[str, str] = {
     "delete_profile": "confirm",
     "power_action": "confirm",
     "run_powershell": "confirm",
+    "gmail_send": "confirm",
     "delete_note": "confirm",
+    "forget_conversations": "confirm",
     "write_file": "confirm",
     "copy_file": "confirm",
     "move_file": "confirm",
@@ -541,8 +554,53 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "search_conversations",
+            "description": "Eski sohbetlerde (özetler ve mesajlar) arar. 'Geçen hafta ne konuşmuştuk', 'sana X'ten bahsetmiştim', 'daha önce ne demiştin' gibi sorularda kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Aranacak anahtar kelimeler (ör. 'tatil otel', 'doktor randevusu')"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "En fazla kaç sonuç (1-20, varsayılan 8)"
+                    }
+                },
+                "required": [
+                    "query"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "backup_data",
+            "description": "Mira'nın hafızasını (notlar, hatırlatmalar, bilgiler, sohbet geçmişi) hemen yedekler. Mira bunu zaten günde bir kendiliğinden yapar.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_conversations",
+            "description": "Tüm sohbet geçmişini ve sohbet özetlerini kalıcı olarak siler (notlar, hatırlatmalar ve kayıtlı bilgiler kalır). Yalnızca kullanıcı açıkça 'konuşmalarımızı unut / geçmişi sil' derse.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "gmail_search",
-            "description": "Gmail'de arar ve en yeni mailleri (gönderen, konu, kısa özet) listeler. Salt okunur.",
+            "description": "Gmail'de arar ve en yeni mailleri (gönderen, konu, kısa özet, message_id) listeler.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -573,6 +631,76 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 },
                 "required": [
                     "message_id"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_create_draft",
+            "description": "Gmail'de mail TASLAĞI oluşturur, göndermez. Kullanıcı 'taslak hazırla', 'yaz ama gönderme' derse ya da göndermeyi açıkça istemediyse bunu kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "Alıcı adres(ler)i, virgülle ayrılır. Yanıtta boş bırakılırsa mailin göndereni. Adı bilinip adresi bilinmiyorsa önce contacts_search; adres UYDURMA."
+                    },
+                    "subject": {
+                        "type": "string",
+                        "description": "Konu. Yanıtta boş bırakılırsa 'Re: <eski konu>'."
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "Mailin düz metni (kullanıcının adına, onun üslubuyla; imza olarak yalnızca kullanıcının adını bildiğin biçimde kullan)."
+                    },
+                    "cc": {
+                        "type": "string",
+                        "description": "İsteğe bağlı bilgi (CC) adresleri, virgülle ayrılır."
+                    },
+                    "reply_to_message_id": {
+                        "type": "string",
+                        "description": "Bir maili yanıtlıyorsan onun message_id değeri (gmail_search ile alınır). Yanıt aynı zincire girer."
+                    }
+                },
+                "required": [
+                    "body"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_send",
+            "description": "Maili GÖNDERİR ya da bir maili yanıtlar. Yalnızca kullanıcı açıkça 'gönder' / 'yanıtla' dediğinde kullan; her seferinde kullanıcı onayı istenir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "string",
+                        "description": "Alıcı adres(ler)i, virgülle ayrılır. Yanıtta boş bırakılırsa mailin göndereni. Adı bilinip adresi bilinmiyorsa önce contacts_search; adres UYDURMA."
+                    },
+                    "subject": {
+                        "type": "string",
+                        "description": "Konu. Yanıtta boş bırakılırsa 'Re: <eski konu>'."
+                    },
+                    "body": {
+                        "type": "string",
+                        "description": "Mailin düz metni (kullanıcının adına, onun üslubuyla; imza olarak yalnızca kullanıcının adını bildiğin biçimde kullan)."
+                    },
+                    "cc": {
+                        "type": "string",
+                        "description": "İsteğe bağlı bilgi (CC) adresleri, virgülle ayrılır."
+                    },
+                    "reply_to_message_id": {
+                        "type": "string",
+                        "description": "Bir maili yanıtlıyorsan onun message_id değeri (gmail_search ile alınır). Yanıt aynı zincire girer."
+                    }
+                },
+                "required": [
+                    "body"
                 ]
             }
         }
@@ -1395,5 +1523,189 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "required": ["action"],
             },
         },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": "Kullanıcı hakkında kalıcı bir bilgiyi uzun süreli hafızaya kaydeder ('şunu hatırla', 'unutma', kendisi hakkında söylediği önemli bilgi). Şifre, kart, kimlik numarası gibi gizli bilgileri KAYDETME.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "Tek cümlelik anı, üçüncü şahısla (ör. 'Kullanıcının annesinin doğum günü 12 Mart.')"
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": [
+                            "kişisel",
+                            "tercih",
+                            "ilişki",
+                            "iş",
+                            "sağlık",
+                            "hedef",
+                            "alışkanlık",
+                            "diğer"
+                        ]
+                    },
+                    "importance": {
+                        "type": "integer",
+                        "description": "1-5; 5 = çok temel (ad, aile), 3 = faydalı ayrıntı"
+                    }
+                },
+                "required": [
+                    "text"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "recall_memory",
+            "description": "Uzun süreli hafızada (anılar) arar. 'Benim hakkımda ne biliyorsun', 'X'in adı neydi', 'neyi seviyordum' gibi sorularda kullan. Sorgu boşsa en önemli anıları listeler.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Aranacak kelimeler; boş = en önemli anılar"
+                    }
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "forget_memory",
+            "description": "Uzun süreli hafızadan bir anıyı siler (kullanıcı yanlış olduğunu ya da unutmanı söylerse). Önce recall_memory ile id'yi bul.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "memory_id": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "memory_id"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browse_and_open",
+            "description": "Mira'nın kendi görünmez tarayıcısıyla internette arar, sayfaları kendisi açıp okur, gerekirse bağlantılara tıklar ve isteği EN İYİ karşılayan sayfayı bulup kullanıcının ekranında açar. 'Bana X bul ve aç', 'en uygun fiyatlı Y'yi bul', 'Z'nin resmi sitesini aç', 'şu konudaki en iyi yazıyı aç' gibi bulma + açma isteklerinde kullan. Yalnızca arama sayfası açılsın istenirse open_url kullan.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "goal": {
+                        "type": "string",
+                        "description": "Kullanıcının ne bulmak istediği, ayrıntılarıyla (ör. '1500 TL altı, gürültü engelleyen kablosuz kulaklık')"
+                    },
+                    "open": {
+                        "type": "boolean",
+                        "description": "Bulunan sayfa ekranda açılsın mı (varsayılan true)"
+                    }
+                },
+                "required": [
+                    "goal"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "build_website",
+            "description": "Kullanıcı için web sitesi YAPAR (portfolio, kişisel site, landing page, tanıtım sayfası, özgeçmiş sitesi…), Belgeler > Mira Siteler klasörüne kaydeder ve Chrome'da açar. 'Bana X sitesi yap/oluştur/tasarla', 'React ile site yap' isteklerinde MUTLAKA bunu kullan; sayfayı write_file ile kendin yazmaya çalışma. Varsayılan React (kurulum gerektirmez).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Kısa site adı, klasör adı olur (ör. 'portfolio')"},
+                    "brief": {
+                        "type": "string",
+                        "description": "Sitenin ayrıntılı tarifi: ne sitesi, bölümler, kullanıcının verdiği bilgiler (ad, meslek, projeler), stil/renk istekleri. Kullanıcı ayrıntı vermediyse makul bir yapı öner.",
+                    },
+                    "framework": {"type": "string", "enum": ["react", "html"], "description": "Varsayılan react"},
+                    "open": {"type": "boolean", "description": "Bitince ekranda açılsın mı (varsayılan true)"},
+                },
+                "required": ["brief"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "handoff",
+            "description": "Cihazlar arası devir: o anki işi diğer cihaza aktarır. 'Bunu telefona aktar', 'telefonda devam edeyim', 'bilgisayardan devam', 'müziği telefona geçir', 'bu sayfayı telefonda aç'. Hedef verilmezse isteğin geldiği cihazın tersi seçilir.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "enum": [
+                            "phone",
+                            "pc"
+                        ],
+                        "description": "Aktarılacak cihaz"
+                    },
+                    "what": {
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "page",
+                            "music",
+                            "conversation"
+                        ],
+                        "description": "Ne aktarılsın (varsayılan auto: çalan müzik + son açılan sayfa + sohbet)"
+                    },
+                    "url": {
+                        "type": "string",
+                        "description": "Belirli bir sayfa aktarılacaksa adresi"
+                    }
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "watch_screen_start",
+            "description": "Ekranı arka planda izlemeye başlar ve söylenmeye değer bir şey görünce (hata, uyarı, beklenen olay) kendiliğinden konuşarak araya girer. YALNIZCA kullanıcı açıkça isterse kullan: 'ekranımı izle', 'kod yazarken hata görürsen söyle', 'indirme bitince haber ver'.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "goal": {
+                        "type": "string",
+                        "description": "Neye dikkat edileceği (ör. 'kodumda hata görürsen söyle')"
+                    },
+                    "minutes": {
+                        "type": "integer",
+                        "description": "Kaç dakika izlensin (1-60, varsayılan 20)"
+                    }
+                },
+                "required": [
+                    "goal"
+                ]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "watch_screen_stop",
+            "description": "Ekran izlemeyi durdurur ('izlemeyi bırak', 'ekranıma bakma').",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }
     },
 ]

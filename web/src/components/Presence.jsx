@@ -25,7 +25,7 @@ export default function Presence({ mira }) {
     <aside className="panel presence" aria-label={`${config.assistant_name} durumu`}>
       <div className={`orb-wrap phase-${phase} ${liveState === "on" ? "live-on" : ""}`}>
         <div className="orb-halo">
-          <Orb phase={phase} analyserRef={analyserRef} micLevelRef={micLevelRef} />
+          <Orb phase={phase} analyserRef={analyserRef} micLevelRef={micLevelRef} live={liveState === "on"} />
         </div>
         <p className="phase" aria-live="polite">
           {PHASE_LABEL[phase]}
