@@ -1,0 +1,52 @@
+name: Hata bildirimi / Bug report
+description: Mira beklediğin gibi çalışmıyor / Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Türkçe ya da İngilizce yazabilirsin. **API anahtarlarını, `.env` içeriğini, şifreleri ve kişisel bilgileri (mail, rehber, konum) ekleme.**
+        You can write in Turkish or English. **Do not paste API keys, `.env` contents, passwords or personal data.**
+  - type: textarea
+    id: what
+    attributes:
+      label: Ne oldu? / What happened?
+      description: Mira'ya ne dedin ya da ne yaptın, ne bekliyordun, ne oldu? / What did you say or do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Nasıl tekrarlanır? / Steps to reproduce
+      placeholder: |
+        1. "Hey Mira, sesi yüzde 30 yap" dedim
+        2. ...
+  - type: dropdown
+    id: where
+    attributes:
+      label: Nerede? / Where?
+      multiple: true
+      options:
+        - Bilgisayar, web arayüzü / PC web HUD
+        - Bilgisayar, sesli ("Hey Mira") / PC voice
+        - Android uygulaması / Android app
+        - Uzaktan tarayıcı / Remote browser
+        - Kurulum / Installation
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Yapay zekâ sağlayıcısı ve modeli / AI provider and model
+      placeholder: NVIDIA nemotron-3-ultra, Claude, Ollama ...
+  - type: input
+    id: versions
+    attributes:
+      label: Sürümler / Versions
+      description: Windows sürümü, `git rev-parse --short HEAD`, Android uygulama sürümü ve Android sürümü / Windows version, commit, Android app and OS version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Kayıtlar / Logs
+      description: Sunucu çıktısı ya da `data/tool_calls.log`'dan ilgili satırlar. Kişisel bilgileri sil. / Relevant server output or lines from `data/tool_calls.log`, with personal data removed.
+      render: text

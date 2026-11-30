@@ -122,8 +122,8 @@ def test_memory_store_crud(tmp_path: Path):
     mem.mark_reminder_done(rem["id"])
     assert mem.get_due_reminders("2026-11-25T12:00:00") == []
 
-    mem.save_fact("isim", "Recep")
-    assert mem.list_facts()[0]["value"] == "Recep"
+    mem.save_fact("isim", "Deniz")
+    assert mem.list_facts()[0]["value"] == "Deniz"
 
     assert len(mem.list_routines()) >= 3
     mem.save_routine("Oyun Modu", "Sesi %70 yap ve Discord'u aç")
@@ -145,7 +145,7 @@ def test_memory_store_crud(tmp_path: Path):
 
 def test_sentence_buffer_and_file_tools(tmp_path: Path):
     sb = SentenceBuffer(min_chars=15)
-    out = sb.push("Merhaba Recep, nasılsın? ") + sb.push("Bugün hava çok güzel. ```py\nprint(1)\n``` Son cümle")
+    out = sb.push("Merhaba Deniz, nasılsın? ") + sb.push("Bugün hava çok güzel. ```py\nprint(1)\n``` Son cümle")
     tail = sb.flush()
     assert len(out) >= 2
     assert "print(1)" not in " ".join(out)

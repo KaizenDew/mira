@@ -1,0 +1,21 @@
+name: Öneri / Feature request
+description: Mira'nın yapabilmesini istediğin bir şey / Something you would like Mira to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Ne yapmak istiyorsun? / What do you want to do?
+      description: Çözmek istediğin sorunu anlat; nasıl çözüleceğini değil. / Describe the problem, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Örnek komut / Example command
+      placeholder: '"Hey Mira, ..."'
+  - type: textarea
+    id: risk
+    attributes:
+      label: Riskli mi? / Could it be risky?
+      description: Bilgisayarda kalıcı değişiklik yapıyor, dışarıya bir şey gönderiyor ya da geri alınamıyor mu? / Does it change the machine, send data out, or do something that cannot be undone?

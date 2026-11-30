@@ -1,6 +1,8 @@
-# MIRA — Jarvis Tarzı Kişisel AI Asistan
+# MIRA — Sesli Kişisel Yapay Zekâ Asistanı
 
-**NVIDIA Nemotron 3 Ultra** (`nvidia/nemotron-3-ultra-550b-a55b`) ile çalışan, seni duyabilen, Türkçe konuşabilen, bilgisayarını kontrol eden ve ekranını görebilen kişisel masaüstü asistanı.
+*[English](README.en.md)*
+
+Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kontrol eden ve ekranını görebilen kişisel masaüstü asistanı. Varsayılan olarak ücretsiz **NVIDIA Nemotron 3 Ultra** ile çalışır; Claude, OpenAI, Gemini, Ollama ve diğer sağlayıcılarla da kullanılabilir.
 
 ## Özellikler
 - **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira **cümle cümle canlı Türkçe sesle** (`edge-tts`, Emel/Ahmet seçilebilir) cevap versin. `Esc` veya **Sustur** butonuyla anında susturabilirsin.
@@ -30,8 +32,15 @@
 
 ## Güvenlik Notları
 Bir güvenlik açığı bulursan lütfen herkese açık *issue* açma; nasıl gizlice bildireceğin **[SECURITY.md](SECURITY.md)**'de.
-- Mira yalnızca `127.0.0.1` üzerinde dinler ve **yalnızca kendi HUD adresinden** (`http://127.0.0.1:8765`, `http://localhost:8765` ve Vite için `:5173`) gelen WebSocket bağlantılarını ve değişiklik yapan istekleri kabul eder. Böylece tarayıcıda açık olan başka bir web sitesi Mira'ya bağlanıp araç çalıştıramaz; DNS rebinding'e karşı da `Host` başlığı denetlenir.
-- Bilgisayarın dışından gelen her istek `MIRA_ACCESS_KEY` erişim anahtarını göstermek zorundadır. Web arayüzü bu yüzden yalnızca bilgisayarın kendisinden açılır.
+- Web arayüzü `127.0.0.1:8765` üzerinde dinler ve **yalnızca kendi HUD adresinden** (`http://127.0.0.1:8765`, `http://localhost:8765` ve Vite için `:5173`) gelen WebSocket bağlantılarını ve değişiklik yapan istekleri kabul eder. Böylece tarayıcıda açık olan başka bir web sitesi Mira'ya bağlanıp araç çalıştıramaz; DNS rebinding'e karşı da `Host` başlığı denetlenir.
+- Telefon için ev ağına açılan tek kapı HTTPS `LAN_HTTPS_PORT`'tur (varsayılan `8766`). Bilgisayarın dışından gelen her istek `MIRA_ACCESS_KEY` erişim anahtarını (telefon) ya da Mira'nın şifresiyle açılmış oturumu (uzaktan tarayıcı) göstermek zorundadır; bilgisayarın kendisinden açılan arayüz şifre sormaz.
+
+### Uzaktan erişimi açmadan önce
+Mira PowerShell çalıştırabilen, dosya yazabilen, mail gönderebilen ve telefonu kontrol edebilen bir asistan. Evin dışından erişimi açarsan anahtarı ya da şifreyi ele geçiren kişi bunların hepsini isteyebilir:
+- `MIRA_ACCESS_KEY` için uzun ve rastgele bir değer kullan ([android/README.md](android/README.md)'deki tek satırlık komutla üretilir), kimseyle paylaşma; telefonu kaybedersen anahtarı değiştir.
+- Tarayıcı şifresi uzun olsun ve başka bir yerde kullandığın şifre olmasın.
+- Bağlantıyı yalnızca **Cloudflare Tunnel** ile aç ([UZAK-ERISIM.md](UZAK-ERISIM.md)); modemde port açma, `8765`'i internete yönlendirme.
+- `SECURITY_MODE`'u `balanced` bırak: uzaktan gelen istekte de riskli işler onay ister. `autonomous` modda onaylar kapanır.
 - Telefonda asistan olarak kullanmak için Android uygulaması ve kurulum adımları: **[android/README.md](android/README.md)**.
 - Evin dışından (telefon ya da herhangi bir tarayıcı) girişli erişim: **[UZAK-ERISIM.md](UZAK-ERISIM.md)** (Cloudflare Tunnel; telefon anahtarla, tarayıcı şifreyle).
 - `data/tool_calls.log` her araç çağrısını kaydeder; uzun metin/komut argümanları kısaltılır ve dosya 2 MB'ı geçince `tool_calls.log.1` olarak döndürülür.
@@ -68,6 +77,9 @@ Proje hiçbir cihaza özel dosya yolu barındırmaz; `.env`, `.venv/` ve `data/`
 Paket sürümleri `constraints.txt`'te sabittir: bir paketi yükseltmek istersen yükselt, testleri çalıştır, geçerse `.\.venv\Scripts\python -m pip freeze` çıktısıyla bu dosyayı güncelle.
 
 Yeni bir araç eklerken tanımı `mira/tools/schemas/` altındaki konu dosyasına, risk sınıfı `mira/tools/schemas/__init__.py`'deki `TOOL_RISK`'e, çalıştırıcısı `mira/tools/__init__.py`'ye eklenir.
+
+Katkı vermek istersen önce **[CONTRIBUTING.md](CONTRIBUTING.md)**'yi oku; sürümler arası değişiklikler **[CHANGELOG.md](CHANGELOG.md)**'de.
+
 React HUD'u canlı yenileme (hot reload) ile geliştirmek için ayrı bir terminalde:
 ```powershell
 cd web

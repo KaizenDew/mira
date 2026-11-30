@@ -1,0 +1,60 @@
+# MIRA — Voice-First Personal AI Assistant
+
+*[Türkçe](README.md)*
+
+Mira is a personal desktop assistant that listens to you, speaks Turkish, controls your Windows PC and your Android phone, and can see your screen. By default it runs on the free **NVIDIA Nemotron 3 Ultra** model; Claude, OpenAI, Gemini, Groq, OpenRouter, DeepSeek, Mistral, xAI, Ollama (offline) and any OpenAI-compatible endpoint also work.
+
+> **Language note:** Mira's interface, voice commands and most documentation are in Turkish. The code and its comments are mostly Turkish too. Contributions that add other languages are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Features
+- **Voice and text:** say *"Hey Mira"* (offline wake word on PC and phone) and get spoken answers sentence by sentence. Live conversation mode lets you keep talking without repeating the wake word; with a Gemini key it uses Gemini Live.
+- **PC control:** open apps, volume and per-app volume, brightness, windows, media keys, clipboard, files and PDFs, system status.
+- **Phone control:** the Android app works like a voice assistant: media volume, ringer mode, Do Not Disturb, brightness, screen timeout, flashlight, music playback, alarms and timers, camera, find my phone, opening apps and settings panels (Wi-Fi, Bluetooth and so on; Android lets the user flip those switches), message drafts and calls with confirmation.
+- **Sees the screen:** *"look at my screen, what is this error?"*, or watch the screen live during a Gemini Live session.
+- **Memory:** notes, reminders, long-term facts it learns from conversations, summaries of past chats. Passwords and card numbers are never stored.
+- **Google:** Gmail (drafts, sending with confirmation), Calendar, Contacts, Drive backups.
+- **Spotify and YouTube:** play songs, playlists and liked songs through the Spotify Web API or the desktop app.
+- **Its own browser:** searches the web, reads pages, clicks links, and opens the best result on your screen.
+- **Skills:** teach it in chat (*"when I say movie time, set volume to 60%"*) and it repeats the steps when you say the phrase.
+- **Hand-off between devices:** *"send this to my phone"* moves the playing music or open page.
+- **Balanced safety:** safe actions run automatically; risky ones (PowerShell, writing files, closing apps, sending mail, calling) ask for approval first.
+
+## Requirements
+- **Windows 10 or 11.** PC control (audio, windows, Spotify app, clipboard) relies on Windows APIs, so Mira currently runs only on Windows.
+- Python 3.12 and Node.js LTS (the installer sets them up with `winget`).
+- An API key for at least one AI provider, e.g. a free `NVIDIA_API_KEY` from [build.nvidia.com](https://build.nvidia.com).
+- Optional: Android 10+ phone for the phone app.
+
+## Quick install
+1. `git clone https://github.com/KaizenDew/mira.git`
+2. Double-click **`Kur.bat`**. It installs Python/Node if missing, creates `.venv`, installs pinned packages (`requirements.txt` with `constraints.txt`), builds the web UI, asks for your API keys and writes them to `.env`, adds a desktop shortcut and starts Mira.
+3. Your browser opens the **Mira HUD** at `http://127.0.0.1:8765`.
+
+Run `Kur.bat` again to update. Manual setup: `.\setup.ps1`, fill in `.env` (see `.env.example`), then `.\start.ps1`.
+
+The Android app is built from source with `.\android\build.ps1`; see [android/README.md](android/README.md). Each install signs the APK with its own key, and the phone updates itself from your PC afterwards.
+
+## Security
+Mira can run PowerShell, write files, send mail and control your phone, so treat access to it like access to your computer.
+- The web UI listens on `127.0.0.1:8765` and only accepts WebSocket connections and state-changing requests from its own origin, so other websites open in your browser cannot drive it. The `Host` header is checked against DNS rebinding.
+- The only port opened to your home network is the HTTPS `LAN_HTTPS_PORT` (default `8766`) for the phone. Every request from outside the PC must present `MIRA_ACCESS_KEY` (phone) or a session opened with Mira's password (remote browser).
+- For access from outside your home, use Cloudflare Tunnel as described in [UZAK-ERISIM.md](UZAK-ERISIM.md). Do not forward ports on your router. Use a long random access key and a unique password.
+- Keep `SECURITY_MODE=balanced` so risky actions always ask for approval. `autonomous` turns approvals off.
+- Report vulnerabilities privately, not in public issues: see [SECURITY.md](SECURITY.md).
+
+## Development
+```powershell
+.\.venv\Scripts\pytest -q
+.\.venv\Scripts\ruff check .
+cd web; npm test; npm run build
+```
+- Python server: `mira/` (FastAPI). The LLM tool loop lives in `mira/brain.py`.
+- Tool definitions: `mira/tools/schemas/` (one file per topic); risk classes in `mira/tools/schemas/__init__.py` (`TOOL_RISK`); implementations are registered in `mira/tools/__init__.py`.
+- Web HUD: `web/` (React + Vite). `npm run dev` serves it on `:5173` with hot reload.
+- Android app: `android/` (Kotlin, Jetpack Compose, offline Vosk wake word).
+- CI (GitHub Actions) runs pytest, ruff, the web tests and the Android unit tests on every push.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [CHANGELOG.md](CHANGELOG.md) for notable changes.
+
+## License
+[MIT](LICENSE).
