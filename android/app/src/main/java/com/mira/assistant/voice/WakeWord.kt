@@ -198,16 +198,23 @@ class WakeWord(
 
     private fun verified(json: String): Boolean {
         val (hey, mira) = candidate(json) ?: return false
-        val start = (((hey.optDouble("start") - VERIFY_BEFORE) * RATE).toLong() - dropped).coerceIn(0, heardLen.toLong()).toInt()
-        val end = (((mira.optDouble("end") + VERIFY_AFTER) * RATE).toLong() - dropped).coerceIn(start.toLong(), heardLen.toLong()).toInt()
-        val pad = RATE / 5
-        val seg = ShortArray(pad + (end - start) + pad)
-        System.arraycopy(heard, start, seg, pad, end - start)
-        val text = try {
+        val heardTexts = mutableListOf<String>()
+        try {
             val free = Recognizer(loadModel(context), RATE.toFloat())
             try {
-                free.acceptWaveForm(seg, seg.size)
-                JSONObject(free.finalResult).optString("text")
+                // Arka planda konuşma varken tek kesim gerçek "Hey Mira"yı kaçırıyordu: birkaç kesimden biri yeter
+                for ((before, after) in VERIFY_WINDOWS) {
+                    val start = (((hey.optDouble("start") - before) * RATE).toLong() - dropped).coerceIn(0, heardLen.toLong()).toInt()
+                    val end = (((mira.optDouble("end") + after) * RATE).toLong() - dropped).coerceIn(start.toLong(), heardLen.toLong()).toInt()
+                    val pad = RATE / 5
+                    val seg = ShortArray(pad + (end - start) + pad)
+                    System.arraycopy(heard, start, seg, pad, end - start)
+                    free.reset()
+                    free.acceptWaveForm(seg, seg.size)
+                    val text = JSONObject(free.finalResult).optString("text")
+                    if (miraLike(text)) return true
+                    heardTexts += text
+                }
             } finally {
                 free.close()
             }
@@ -215,8 +222,7 @@ class WakeWord(
             Log.w(TAG, "doğrulama yapılamadı", e)
             return false
         }
-        if (miraLike(text)) return true
-        Log.i(TAG, "Hey Mira'ya benzeyen ses doğrulanmadı: $text")
+        Log.i(TAG, "Hey Mira'ya benzeyen ses doğrulanmadı: ${heardTexts.joinToString(" / ")}")
         return false
     }
 
@@ -279,6 +285,8 @@ class WakeWord(
         private const val MIN_CONF = 0.3
         private const val VERIFY_BEFORE = 0.25 // "hey"den önce alınan ses (sn)
         private const val VERIFY_AFTER = 0.35 // "mira"dan sonra alınan ses (sn)
+        // mira/desktop_voice.py VERIFY_WINDOWS ile aynı: (önce, sonra) saniye
+        private val VERIFY_WINDOWS = listOf(VERIFY_BEFORE to VERIFY_AFTER, 0.1 to 0.2, 0.4 to 0.6, 0.0 to 0.5)
         private const val BUFFER_SAMPLES = RATE * 20 // en fazla 20 sn ses tutulur
         private val MIRA_LIKE = setOf(
             "mira", "meera", "mirror", "myra", "meta", "nita", "mirra", "amira", "mera", "miro", "mirah", "nira",

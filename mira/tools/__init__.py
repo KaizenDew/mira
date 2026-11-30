@@ -5,9 +5,10 @@ import inspect
 import json
 import time
 import traceback
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from mira import backup, phone_control
 from mira.config import Settings

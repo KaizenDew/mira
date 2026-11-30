@@ -20,7 +20,6 @@ import socket
 import ssl
 import subprocess
 from pathlib import Path
-
 from urllib.parse import urlencode, urlsplit
 
 import uvicorn
@@ -134,7 +133,7 @@ class RemoteAccess:
         return urlsplit(self.url).hostname or ""
 
     @classmethod
-    def from_env(cls) -> "RemoteAccess | None":
+    def from_env(cls) -> RemoteAccess | None:
         """MIRA_PUBLIC_URL https ile başlamıyorsa uzak erişim kapalıdır."""
         remote = cls(
             os.getenv("MIRA_PUBLIC_URL", ""),

@@ -16,12 +16,13 @@ import base64
 import json
 import logging
 import os
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Awaitable, Callable
+from typing import Any
 
 from mira import model_health, phone_mode
-from mira.screen_watch import ScreenWatcher
 from mira.brain import open_google_calendar, result_ok, route_music_call, wants_calendar_view
+from mira.screen_watch import ScreenWatcher
 from mira.tools import (
     TOOL_SCHEMAS,
     approval_text,

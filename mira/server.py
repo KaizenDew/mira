@@ -16,17 +16,16 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from mira import app_update, backup, cloud_backup, handoff, live, proactive, providers, recall, screen_coach
-from mira.tools import web as web_tools
+from mira import app_update, backup, cloud_backup, handoff, live, phone_control, proactive, providers, recall, screen_coach
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
+from mira.phone_control import PhoneControl
 from mira.remote_access import RemoteAccessMiddleware
 from mira.scheduler import ReminderScheduler
-from mira import phone_control
-from mira.phone_control import PhoneControl
 from mira.security import SAFE_METHODS, OriginPolicy
 from mira.tools import google
+from mira.tools import web as web_tools
 from mira.tools.media import media_control
 from mira.tools.spotify import (
     build_pkce_auth_url,
@@ -35,7 +34,6 @@ from mira.tools.spotify import (
     spotify_status,
 )
 from mira.tools.system import get_system_status, launch_work_profile
-from mira.web_login import COOKIE_NAME, SESSION_SECONDS, WebLogin, client_key
 from mira.voice import (
     ELEVENLABS_VOICES,
     GEMINI_VOICES,
@@ -44,6 +42,7 @@ from mira.voice import (
     synthesize_speech_audio,
     synthesize_speech_b64,
 )
+from mira.web_login import COOKIE_NAME, SESSION_SECONDS, WebLogin, client_key
 
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 log = logging.getLogger("mira.server")
@@ -858,7 +857,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             )
             try:
                 return await asyncio.wait_for(fut, timeout=APPROVAL_TIMEOUT_SECONDS)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await ws.send_json({"type": "approval_timeout", "id": call_id})
                 return False
             finally:

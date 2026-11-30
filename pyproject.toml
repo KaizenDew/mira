@@ -1,0 +1,15 @@
+# Araç ayarları (proje paket olarak kurulmaz; bağımlılıklar requirements.txt + constraints.txt'te).
+# Denetim: .venv\Scripts\ruff check .   Biçim kontrolü pytest.ini'de değil, burada tutulur.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 160
+extend-exclude = ["web", "android", "data", "backups"]
+
+[tool.ruff.lint]
+# Gerçek hata yakalayan kurallar: sözdizimi, tanımsız/kullanılmayan adlar, bugbear'in güvenli kısmı
+select = ["E9", "F", "B006", "B008", "B015", "B018", "B023", "B904", "UP", "I"]
+ignore = ["UP007", "UP045"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B018", "F841", "F811"]  # F811: paylaşılan pytest fixture'ları içe aktarılıp parametre olarak kullanılır

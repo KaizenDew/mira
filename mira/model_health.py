@@ -8,7 +8,7 @@ hem gereksiz hata demek; bu modül bir model listesinden sıradaki sağlıklı m
 from __future__ import annotations
 
 import time
-from typing import Iterable
+from collections.abc import Iterable
 
 _dead: set[str] = set()  # 404/410: bu oturumda bir daha deneme
 _cooldown: dict[str, float] = {}  # 429/503/zaman aşımı: bu zamana kadar deneme

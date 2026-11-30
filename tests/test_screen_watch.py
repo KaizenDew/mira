@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 from types import SimpleNamespace as NS
 
 import pytest
@@ -12,8 +11,7 @@ from PIL import Image
 
 from mira import screen_watch
 from mira.screen_watch import ScreenWatcher, changed, encode_frame
-from tests.test_live import FakeConnect, Harness, ORIGIN, _app, _until, call, content, msg, TURN_DONE  # noqa: F401
-from tests.test_live import _fresh_health, fake_tools  # noqa: F401  (paylaşılan fixture'lar)
+from tests.test_live import ORIGIN, TURN_DONE, FakeConnect, Harness, _app, _fresh_health, _until, call, content, fake_tools, msg  # noqa: F401, F811  (paylaşılan fixture'lar)
 
 
 # ---------------- kare üretimi ----------------

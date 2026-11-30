@@ -2,31 +2,32 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import httpx
 from openai import AsyncOpenAI
 
-import logging
-
 from mira import browser_agent, handoff, model_health, phone_mode, providers, recall, site_builder, skills
-from mira.tools import media
-from mira.tools import spotify as spotify_tools
 from mira.config import Settings
 from mira.memory import MemoryStore
-from mira.tools import google, web
 from mira.tools import (
     TOOL_SCHEMAS,
     approval_text,
     execute_tool,
+    google,
     is_untrusted_result,
     log_brain_tool,
+    media,
     needs_confirmation,
     needs_confirmation_after_untrusted,
+    web,
 )
+from mira.tools import spotify as spotify_tools
 
 # Akış sırasında iki parça arasında en fazla bu kadar beklenir; varsayılan 10 dakika takılmaya yol açıyordu
 MODEL_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
@@ -257,6 +258,22 @@ def result_ok(result_str: str) -> bool:
     except (TypeError, ValueError):
         return False
     return isinstance(val, dict) and val.get("ok") is True
+
+
+# Aynı argümanla art arda çalışması anlamlı araçlar (ör. iki kez "sonraki şarkı", ekran/durum yeniden okuma)
+REPEATABLE_TOOLS = frozenset(
+    {
+        "send_hotkey", "media_control", "spotify_control", "phone_control", "ghost_type_r", "analyze_screen",
+        "get_system_status", "list_windows", "spotify_status", "spotify_now_playing", "get_clipboard", "list_audio_apps",
+    }
+)
+
+
+def _call_key(name: str, args: dict | None) -> str:
+    try:
+        return name + json.dumps(args or {}, sort_keys=True, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return name + repr(args)
 
 
 def _parse_tool_args(raw: str) -> tuple[dict[str, Any] | None, str]:
@@ -700,6 +717,7 @@ class MiraBrain:
         # Telefondan geldi ve kullanıcı bilgisayarı söylemedi: bilgisayarda hiçbir şey açılmaz
         stay_on_phone = phone and not phone_mode.wants_pc(route_text)
         opened_on_phone: set[str] = set()  # bu istekte telefonda açılan uygulamalar (her biri bir kere)
+        done_calls: dict[str, str] = {}  # bu istekte çalışmış (araç, argüman) -> sonuç; aynı çağrı tekrar çalışmaz
 
         for _ in range(self.settings.max_tool_rounds):
             tool_choice_mode = "required" if forced_retry else "auto"
@@ -903,7 +921,15 @@ class MiraBrain:
                     and "calendar" in str((parsed_args or {}).get("target", "")).lower()
                 )
                 teaching_skip = teaching and tc["name"] not in skills.TEACHING_TOOLS
-                if teaching_skip:
+                call_key = _call_key(tc["name"], parsed_args)
+                previous = done_calls.get(call_key) if tc["name"] not in REPEATABLE_TOOLS else None
+                if previous is not None:
+                    # Model aynı işi aynı istekte ikinci kez çağırdı (ör. open_app iki kere): yeniden çalıştırma
+                    result_str = json.dumps(
+                        {"ok": True, "duplicate": True, "note": "Bu işlem bu istekte zaten yapıldı; tekrar çalıştırılmadı.", "previous_result": previous[:1500]},
+                        ensure_ascii=False,
+                    )
+                elif teaching_skip:
                     result_str = json.dumps(
                         {"ok": True, "skipped": True, "note": "Kullanıcı öğretiyor; adımlar şimdi çalıştırılmadı. save_routine ile kaydet."},
                         ensure_ascii=False,
@@ -932,6 +958,8 @@ class MiraBrain:
                         result_str = await self._run_tool(tc["name"], parsed_args, on_event, stay_on_phone, phone)
                 else:
                     result_str = await self._run_tool(tc["name"], parsed_args, on_event, stay_on_phone, phone)
+                if previous is None and not (arg_error or blocked_msg or teaching_skip) and '"rejected_by_user"' not in result_str:
+                    done_calls.setdefault(call_key, result_str)
 
                 if show_calendar and not calendar_opened and tc["name"] == "calendar_list_events":
                     if stay_on_phone:

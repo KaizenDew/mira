@@ -37,11 +37,13 @@ Bir güvenlik açığı bulursan lütfen herkese açık *issue* açma; nasıl gi
 - `data/tool_calls.log` her araç çağrısını kaydeder; uzun metin/komut argümanları kısaltılır ve dosya 2 MB'ı geçince `tool_calls.log.1` olarak döndürülür.
 
 ## Hızlı Kurulum (Windows) — tek tıkla
+**Gereksinim:** Windows 10 ya da 11. Bilgisayar kontrolü (ses, pencereler, Spotify uygulaması, pano) Windows API'lerine dayandığı için Mira şimdilik yalnızca Windows'ta çalışır; telefon uygulaması Android 10+ ister.
+
 1. Projeyi bilgisayara al: `git clone https://github.com/KaizenDew/mira.git` (ya da GitHub'dan ZIP indirip aç).
    Git yoksa yalnızca `kur.ps1` ve `Kur.bat` dosyalarını bir klasöre koyman da yeter; proje `%USERPROFILE%\mira` klasörüne indirilir.
 2. **`Kur.bat`'a çift tıkla.** Kurulum şunları kendisi yapar:
    - Eksikse **Python 3.12**, **Node.js LTS** (ve gerekirse Git) programlarını `winget` ile kurar,
-   - `.venv` sanal ortamını ve paketleri (`requirements.txt`) kurar, web arayüzünü derler (`npm ci` + `npm run build`),
+   - `.venv` sanal ortamını ve paketleri (`requirements.txt`, test edilmiş sürümler `constraints.txt`) kurar, web arayüzünü derler (`npm ci` + `npm run build`),
    - `NVIDIA_API_KEY` ([build.nvidia.com](https://build.nvidia.com), ücretsiz) ve isteğe bağlı `GEMINI_API_KEY` ([aistudio.google.com/apikey](https://aistudio.google.com/apikey), canlı sohbet ve ekranı görme için) anahtarlarını sorup `.env`'ye yazar,
    - Masaüstüne **Mira** kısayolu koyar ve Windows açılışında otomatik başlasın mı diye sorar (varsayılan: hayır; sonradan açmak için `.\autostart.ps1`, kapatmak için `.\autostart.ps1 -Off`),
    - Mira'yı başlatır; tarayıcı `http://127.0.0.1:8765` adresinde **Mira HUD**'u açar.
@@ -59,7 +61,13 @@ Proje hiçbir cihaza özel dosya yolu barındırmaz; `.env`, `.venv/` ve `data/`
 ## Testleri Çalıştırma & React Geliştirme Modu
 ```powershell
 .\.venv\Scripts\pytest -v
+.\.venv\Scripts\ruff check .
 ```
+`ruff` kod denetimidir (ayarlar `pyproject.toml`'da; kurulu değilse `.\.venv\Scripts\pip install ruff`). Aynı denetim, testler ve Android birim testleri her push'ta GitHub Actions'ta da çalışır.
+
+Paket sürümleri `constraints.txt`'te sabittir: bir paketi yükseltmek istersen yükselt, testleri çalıştır, geçerse `.\.venv\Scripts\python -m pip freeze` çıktısıyla bu dosyayı güncelle.
+
+Yeni bir araç eklerken tanımı `mira/tools/schemas/` altındaki konu dosyasına, risk sınıfı `mira/tools/schemas/__init__.py`'deki `TOOL_RISK`'e, çalıştırıcısı `mira/tools/__init__.py`'ye eklenir.
 React HUD'u canlı yenileme (hot reload) ile geliştirmek için ayrı bir terminalde:
 ```powershell
 cd web

@@ -79,7 +79,7 @@ class AccessVerifier:
         self._jwks = jwks_client
 
     @classmethod
-    def from_env(cls) -> "AccessVerifier | None":
+    def from_env(cls) -> AccessVerifier | None:
         team, aud = os.getenv("CF_ACCESS_TEAM_DOMAIN", "").strip(), os.getenv("CF_ACCESS_AUD", "").strip()
         return cls(team, aud) if team and aud else None
 
@@ -149,7 +149,7 @@ class RemoteAccessMiddleware:
             await send({"type": "http.response.start", "status": 303, "headers": [(b"location", b"/login"), (b"content-length", b"0")]})
             await send({"type": "http.response.body", "body": b""})
             return
-        body = '{"error": "Erişim anahtarı gerekli"}'.encode("utf-8")
+        body = '{"error": "Erişim anahtarı gerekli"}'.encode()
         await send(
             {
                 "type": "http.response.start",

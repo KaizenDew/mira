@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from mira.config import Settings
 from mira.tools import spotify
 from mira.tools.spotify import SPOTIFY_SCOPES, SpotifyAPIClient
 

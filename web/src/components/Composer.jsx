@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, ImagePlus, Mic, MicOff, Square, X } from "lucide-react";
 import { MAX_IMAGES, imageFilesFrom, prepareImage } from "../images.js";
 
+// Dokunmatik ekranda klavye kısayolu ipucu gereksiz ve dar ekranda yazı kutusuna sığmıyor
+const TOUCH = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+
 export default function Composer({ onSend, onCancel, busy, connected, listening, speechSupported, onToggleMic, name }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState([]);
@@ -129,7 +132,7 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
               ? "Dinliyorum…"
               : images.length
                 ? "Görselle ilgili ne sormak istersin?"
-                : `${name}'ya bir şey söyle…  ( / ile odaklan )`
+                : `${name}'ya bir şey söyle…${TOUCH ? "" : "  ( / ile odaklan )"}`
             : "Sunucuya bağlanılıyor…"
         }
         onChange={(e) => setText(e.target.value)}

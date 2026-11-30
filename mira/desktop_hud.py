@@ -697,7 +697,7 @@ class ScreenGlow:
         self.perimeter = 2 * W + 2 * H
         self.line = perimeter_strip(self.perimeter)
 
-    def _colors(self, strip: "_Strip", offset: int) -> Image.Image:
+    def _colors(self, strip: _Strip, offset: int) -> Image.Image:
         # Renk, kenar boyunca saat yönünde ilerleyen konuma göre seçilir: üst -> sağ -> alt -> sol
         W, H, T = self.W, self.H, self.T
         start = {"top": 0, "right": W + T, "bottom": W + H, "left": 2 * W + H + T}[strip.name]

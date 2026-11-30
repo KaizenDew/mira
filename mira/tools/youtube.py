@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mira.config import Settings
@@ -83,7 +83,7 @@ async def youtube_new_videos(days: int = 3, max_results: int = 10, settings: Set
     channels = [s["snippet"]["resourceId"]["channelId"] for s in subs if s.get("snippet", {}).get("resourceId")]
     if not channels:
         return {"ok": True, "count": 0, "videos": [], "note": "Abone olduğun kanal bulunamadı."}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     gate = asyncio.Semaphore(10)
 
     async def uploads(channel_id: str) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:

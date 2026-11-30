@@ -99,3 +99,14 @@ def test_wake_words_need_hey_then_mira_with_confidence():
     assert wake_words(_result(("hey", 1.0), ("mira", 0.1))) is None
     assert wake_words(_result(("mira", 1.0), ("hey", 1.0))) is None
     assert wake_words("bozuk") is None
+
+
+def test_verify_windows_cut_wider_and_narrower_segments():
+    from mira import desktop_voice as dv
+
+    audio = bytes(range(256)) * 250  # 32000 bayt = 1 sn
+    hey, mira = {"start": 0.4}, {"end": 0.6}
+    sizes = {len(dv.verify_segment(audio, 0, hey, mira, before=b, after=a)) for b, a in dv.VERIFY_WINDOWS}
+    assert len(sizes) == len(dv.VERIFY_WINDOWS)  # her pencere farklı bir kesim
+    assert dv.VERIFY_WINDOWS[0] == (dv.VERIFY_BEFORE, dv.VERIFY_AFTER)
+    assert dv.verify_segment(audio, 0, hey, mira) == dv.verify_segment(audio, 0, hey, mira, dv.VERIFY_BEFORE, dv.VERIFY_AFTER)

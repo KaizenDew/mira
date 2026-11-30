@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -107,7 +107,7 @@ def test_reminder_at_local_time_and_errors(tmp_path):
 def test_reminder_with_timezone_is_stored_as_local_time(tmp_path):
     """Hatırlatmalar yerel saatle karşılaştırılır; '...Z' gibi saat dilimli değer yerel saate çevrilmeli."""
     mem = MemoryStore(tmp_path / "m.db")
-    utc = datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc)
+    utc = datetime(2026, 11, 25, 11, 30, tzinfo=UTC)
     stored = personal.add_reminder_smart(mem, "x", remind_at="2026-11-25T11:30:00Z")["reminder"]["remind_at"]
     assert stored == utc.astimezone().replace(tzinfo=None).isoformat(timespec="seconds")
     assert "+" not in stored and "Z" not in stored
@@ -283,3 +283,37 @@ def test_desktop_hud_keeps_its_place_on_any_monitor():
     fake = SimpleNamespace(p=SimpleNamespace(w=300, h=80))
     assert hud.DesktopHud._on_a_monitor(fake, 100, 10) is True  # ana ekran
     assert hud.DesktopHud._on_a_monitor(fake, -99999, 10) is False  # artık bağlı olmayan ekran
+
+
+def test_search_text_falls_through_empty_backends(monkeypatch):
+    import sys
+    import types
+
+    from mira.tools import web
+
+    tried = []
+
+    class FakeDDGS:
+        def text(self, query, region, backend, max_results):
+            tried.append(backend)
+            if backend in {"google", "bing"}:
+                raise RuntimeError("No results found.")
+            return [{"title": "T", "href": "https://x.example", "body": "b"}]
+
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    assert web.search_text("q", 3)[0]["href"] == "https://x.example"
+    assert tried == ["google", "bing", "yandex"]
+
+
+def test_search_text_empty_when_every_backend_is_empty(monkeypatch):
+    import sys
+    import types
+
+    from mira.tools import web
+
+    class FakeDDGS:
+        def text(self, *a, **k):
+            raise RuntimeError("No results found.")
+
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    assert web.search_text("q") == []

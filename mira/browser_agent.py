@@ -14,11 +14,11 @@ Kurallar:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import urllib.parse
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 from bs4 import BeautifulSoup

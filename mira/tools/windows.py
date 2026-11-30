@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
 import platform
 import subprocess
 import time
+from ctypes import wintypes
 from typing import Any
-
 
 from mira.tools import _winproc
 

@@ -69,7 +69,7 @@ class _FakeStream:
         try:
             return next(self._iter)
         except StopIteration:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
 
 class _FakeCompletions:
@@ -382,7 +382,9 @@ def test_history_note_absent_without_history(tmp_path: Path):
 
 def test_spotify_system_components(tmp_path: Path):
     import asyncio
+
     from PIL import Image, ImageDraw
+
     from mira.tools.spotify import (
         _matches_expected,
         build_pkce_auth_url,
@@ -431,3 +433,27 @@ def test_spotify_system_components(tmp_path: Path):
     with TestClient(app) as client:
         st = client.get("/api/spotify/status").json()
         assert st["ok"] is True and st["api_connected"] is False
+
+
+def test_same_tool_call_twice_in_one_turn_runs_once(tmp_path: Path):
+    """Model aynı notu iki turda iki kez eklemek isterse ikincisi çalışmaz, modele 'zaten yapıldı' döner."""
+    import asyncio
+    import json as _json
+
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+    call = lambda idx: [_Chunk([_Choice(_Delta(tool_calls=[_ToolCallDelta(0, idx, _FnDelta("add_note", '{"title":"A","content":"bir"}'))]))])]
+    fake = _FakeOpenAI([call("n1"), call("n2"), [_Chunk([_Choice(_Delta(content="Notu ekledim."))])]])
+    brain = MiraBrain(cfg, mem, client=fake)
+    events = []
+
+    async def on_event(ev):
+        events.append(ev)
+
+    async def on_confirm(*_):
+        return True
+
+    asyncio.run(brain.chat("Not al: bir", on_event, on_confirm))
+    assert len(mem.list_notes()) == 1
+    results = [e for e in events if e.get("type") == "tool_result"]
+    assert any(_json.loads(e["result"]).get("duplicate") for e in results if isinstance(e.get("result"), str))

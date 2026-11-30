@@ -8,13 +8,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from test_mira import _FakeOpenAI, _make_settings
 
 from mira.brain import MiraBrain
 from mira.memory import MemoryStore
 from mira.server import create_app
 from mira.web_login import COOKIE_NAME, Throttle, WebLogin
-
-from test_mira import _FakeOpenAI, _make_settings
 
 PASSWORD = "uzun-ve-gizli-sifre"
 PUBLIC = "https://mira.example.com"

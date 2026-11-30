@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import re
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from mira import skills
-
 
 # Sohbet geçmişinde tutulan en fazla mesaj; modele yalnızca son ~20'si gider, gerisi dosyayı şişiriyordu
 MAX_MESSAGES = 2000

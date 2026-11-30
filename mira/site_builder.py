@@ -11,8 +11,9 @@ tıklayınca da açılır.
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 SITES_DIR = Path.home() / "Documents" / "Mira Siteler"
 MAX_TOKENS = 16000

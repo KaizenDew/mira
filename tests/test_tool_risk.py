@@ -124,3 +124,12 @@ def test_brain_asks_before_a_locking_hotkey(tmp_path, monkeypatch):
     brain = _brain(tmp_path, monkeypatch, rounds)
     assert _ask(brain, "bilgisayarı kilitle tuşuna bas", {}) == ["send_hotkey"]
     assert _ask(brain, "videoyu durdur tuşuna bas", {}) == []
+
+
+def test_schema_modules_have_unique_tools_with_risk_classes():
+    """Araç tanımları konu dosyalarına bölündü: aynı ad iki dosyada olmasın, her aracın risk sınıfı olsun."""
+    from mira.tools.schemas import TOOL_RISK, TOOL_SCHEMAS
+
+    names = [t["function"]["name"] for t in TOOL_SCHEMAS]
+    assert len(names) == len(set(names))
+    assert set(names) <= set(TOOL_RISK), set(names) - set(TOOL_RISK)

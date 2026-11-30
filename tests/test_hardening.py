@@ -8,15 +8,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from test_mira import _Choice, _Chunk, _Delta, _FakeOpenAI, _FnDelta, _make_settings, _ToolCallDelta
 
 from mira.brain import MiraBrain, _parse_tool_args, claims_action, expects_action
 from mira.memory import MemoryStore
 from mira.security import OriginPolicy
 from mira.server import create_app
-from mira.tools import TOOL_HANDLERS, TOOL_RISK, TOOL_SCHEMAS, execute_tool
-from mira.tools import vision
-
-from test_mira import _Choice, _Chunk, _Delta, _FakeOpenAI, _FnDelta, _make_settings, _ToolCallDelta
+from mira.tools import TOOL_HANDLERS, TOOL_RISK, TOOL_SCHEMAS, execute_tool, vision
 
 
 # ---- Araç kaydı tutarlılığı ----
@@ -233,7 +231,9 @@ def test_spotify_window_helpers_use_raw_window_list(monkeypatch):
     fake = [{"hwnd": 0, "title": "Spotify Premium", "process": "Spotify.exe", "pid": 1, "state": "normal", "bounds": {}}]
     monkeypatch.setattr(windows, "_enumerate_windows", lambda: fake)
     monkeypatch.setattr(spotify.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(spotify, "_is_spotify_running", lambda: True)
+    from mira.tools import spotify_desktop
+
+    monkeypatch.setattr(spotify_desktop, "_is_spotify_running", lambda: True)  # pencere yardımcıları artık orada
 
     assert spotify._ensure_spotify_desktop_open(0.1) == (True, False)
     # hwnd 0 için GetWindowRect başarısız olur; önemli olan çökmeden None dönmesi
@@ -282,7 +282,6 @@ def test_spotify_note_is_honest_when_other_song_plays():
 
 
 def test_gemini_tts_sends_only_the_text(monkeypatch):
-    import httpx
 
     from mira import voice
 

@@ -4,30 +4,42 @@ import asyncio
 import ipaddress
 import socket
 import urllib.parse
-import webbrowser
 from typing import Any
 
 import httpx
 from bs4 import BeautifulSoup
 
+# ddgs'in "auto" modu birkaç motoru rastgele dener ve hepsi boş dönünce "No results found" verir;
+# 2026-11'de DuckDuckGo/Brave/Mojeek çoğu istekte boş dönüyordu. Motorlar sırayla tek tek denenir.
+SEARCH_BACKENDS = ("google", "bing", "yandex", "yahoo", "duckduckgo", "brave", "mojeek")
 
-def _ddg_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
+
+def search_text(query: str, max_results: int = 5, region: str = "tr-tr") -> list[dict[str, str]]:
+    """Ham ddgs sonuçları (title/href/body). Sonuç veren ilk motorda durur; hiçbiri vermezse boş liste."""
     try:
         from ddgs import DDGS  # paketin yeni adı
     except ImportError:  # eski kurulumlar için geriye dönük
         from duckduckgo_search import DDGS
 
-    results: list[dict[str, str]] = []
-    with DDGS() as ddgs:
-        for item in ddgs.text(query, region="tr-tr", max_results=max_results) or []:
-            results.append(
-                {
-                    "title": item.get("title", ""),
-                    "url": item.get("href", ""),
-                    "snippet": item.get("body", ""),
-                }
-            )
-    return results
+    last: Exception | None = None
+    for backend in SEARCH_BACKENDS:
+        try:
+            items = list(DDGS().text(query, region=region, backend=backend, max_results=max_results) or [])
+        except Exception as exc:  # "No results found", zaman aşımı, engel...
+            last = exc
+            continue
+        if items:
+            return items
+    if last and "no results" not in str(last).lower():
+        raise last
+    return []
+
+
+def _ddg_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
+    return [
+        {"title": item.get("title", ""), "url": item.get("href", ""), "snippet": item.get("body", "")}
+        for item in search_text(query, max_results)
+    ]
 
 
 async def web_search(query: str, max_results: int = 5) -> dict[str, Any]:

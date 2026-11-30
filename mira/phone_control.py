@@ -18,7 +18,8 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from typing import Any, Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 SendTo = Callable[[str, dict[str, Any]], Awaitable[int]]
 
@@ -157,7 +158,7 @@ class PhoneControl:
                 }
             try:
                 reply = await asyncio.wait_for(fut, timeout=self._timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return {"ok": False, "error": "Telefon komuta cevap vermedi (uygulama eski sürüm olabilir)."}
         finally:
             self._pending.pop(cid, None)

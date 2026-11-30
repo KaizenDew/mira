@@ -55,7 +55,7 @@ if (-not (Test-Path ".venv")) {
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 Write-Host "[*] Python bağımlılıkları kuruluyor (requirements.txt)..." -ForegroundColor Cyan
 & $venvPy -m pip install --upgrade pip -q
-& $venvPy -m pip install -r requirements.txt
+& $venvPy -m pip install -r requirements.txt -c constraints.txt
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[X] Python paketleri kurulamadı (internet bağlantısını kontrol edip tekrar çalıştır)." -ForegroundColor Red
     exit 1

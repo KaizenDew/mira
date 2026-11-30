@@ -34,8 +34,9 @@ import time
 import urllib.request
 import zipfile
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from mira.config import PROJECT_ROOT, load_settings
 
@@ -99,6 +100,9 @@ MIRA_LIKE = frozenset({
 MIRA_ENDINGS = ("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nida", "nita", "meta")
 VERIFY_BEFORE = 0.25  # "hey"den önce alınan ses (sn)
 VERIFY_AFTER = 0.35  # "mira"dan sonra alınan ses (sn)
+# Arka planda konuşma/video varken tek pencere gerçek "Hey Mira"yı sık kaçırıyordu (15'te 9). Şüpheli an
+# birkaç farklı kesimle çözülür, biri "mira"ya benzerse yeter: 15'te 12, yanlış uyanma yine 0 (2026-11-30).
+VERIFY_WINDOWS = ((VERIFY_BEFORE, VERIFY_AFTER), (0.1, 0.2), (0.4, 0.6), (0.0, 0.5))
 WAKE_BUFFER_SECONDS = 20.0  # tanıyıcıya verilen sesin en fazla bu kadarı tutulur
 
 
@@ -106,10 +110,12 @@ def mira_like(free_text: str) -> bool:
     return any(w in MIRA_LIKE or w.endswith(MIRA_ENDINGS) for w in (free_text or "").lower().split())
 
 
-def verify_segment(audio: bytes, dropped_samples: int, hey: dict, mira: dict) -> bytes:
+def verify_segment(
+    audio: bytes, dropped_samples: int, hey: dict, mira: dict, before: float = VERIFY_BEFORE, after: float = VERIFY_AFTER
+) -> bytes:
     """Tanıyıcıya verilen sesten (baştan atılan örnek sayısıyla) "hey ... mira" kısmını keser."""
-    start = max(0, int((float(hey["start"]) - VERIFY_BEFORE) * RATE_IN) - dropped_samples)
-    end = max(start, int((float(mira["end"]) + VERIFY_AFTER) * RATE_IN) - dropped_samples)
+    start = max(0, int((float(hey["start"]) - before) * RATE_IN) - dropped_samples)
+    end = max(start, int((float(mira["end"]) + after) * RATE_IN) - dropped_samples)
     return audio[start * 2 : end * 2]
 
 
@@ -151,14 +157,18 @@ class WakeDetector:
             return False
         from vosk import KaldiRecognizer
 
-        seg = verify_segment(bytes(self.audio), self.dropped, *found)
-        free = KaldiRecognizer(self.model, RATE_IN)
+        audio = bytes(self.audio)
         silence = bytes(2 * int(0.2 * RATE_IN))
-        free.AcceptWaveform(silence + seg + silence)
-        text = json.loads(free.FinalResult()).get("text", "")
-        if mira_like(text):
-            return True
-        log.info("Hey Mira'ya benzeyen ses doğrulanmadı (duyulan: %r)", text)
+        heard = []
+        for before, after in VERIFY_WINDOWS:
+            seg = verify_segment(audio, self.dropped, *found, before=before, after=after)
+            free = KaldiRecognizer(self.model, RATE_IN)
+            free.AcceptWaveform(silence + seg + silence)
+            text = json.loads(free.FinalResult()).get("text", "")
+            if mira_like(text):
+                return True
+            heard.append(text)
+        log.info("Hey Mira'ya benzeyen ses doğrulanmadı (duyulan: %r)", " / ".join(heard))
         return False
 
 
