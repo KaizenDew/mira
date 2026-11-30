@@ -1,18 +1,66 @@
 {
   "mcpServers": {
-    "notlar": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Kullanici/Documents/Notlar"],
+    "exa": {
+      "url": "https://mcp.exa.ai/mcp",
       "trust": "read_only"
+    },
+    "tarayici": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--browser",
+        "msedge",
+        "--headless",
+        "--isolated",
+        "--output-dir",
+        "data/playwright-mcp"
+      ],
+      "timeout": 120,
+      "tools": [
+        "browser_navigate",
+        "browser_navigate_back",
+        "browser_snapshot",
+        "browser_click",
+        "browser_type",
+        "browser_fill_form",
+        "browser_press_key",
+        "browser_select_option",
+        "browser_wait_for",
+        "browser_tabs",
+        "browser_close"
+      ],
+      "autoApprove": [
+        "browser_navigate",
+        "browser_navigate_back",
+        "browser_snapshot",
+        "browser_wait_for",
+        "browser_tabs",
+        "browser_close"
+      ]
     },
     "deepwiki": {
       "url": "https://mcp.deepwiki.com/mcp",
-      "autoApprove": ["read_wiki_structure", "read_wiki_contents", "ask_wiki_question"]
+      "autoApprove": [
+        "read_wiki_structure",
+        "read_wiki_contents",
+        "ask_wiki_question"
+      ]
     },
-    "uzak-ornek": {
-      "url": "https://ornek.com/mcp",
-      "headers": { "Authorization": "Bearer ${UZAK_ORNEK_ANAHTARI}" },
-      "disabled": true
+    "context7": {
+      "url": "https://mcp.context7.com/mcp",
+      "trust": "read_only"
+    },
+    "mslearn": {
+      "url": "https://learn.microsoft.com/api/mcp",
+      "trust": "read_only"
+    },
+    "cloudflare-docs": {
+      "url": "https://docs.mcp.cloudflare.com/mcp",
+      "trust": "read_only",
+      "tools": [
+        "search_cloudflare_documentation"
+      ]
     }
   },
   "maxTools": 40

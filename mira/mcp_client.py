@@ -470,21 +470,34 @@ class McpManager:
     def tool(self, name: str) -> McpTool | None:
         return self._tools.get(name)
 
+    def _auto_approved(self, t: McpTool) -> bool:
+        st = self._servers.get(t.server)
+        return bool(st and t.name in st.config.auto_approve)
+
     def risk(self, name: str) -> str:
-        """Onaysız ('safe') çalışan MCP araçları: kullanıcının autoApprove listesine yazdıkları ya da
-        read_only güveni verilen sunucunun salt okuma dediği araçlar. Sunucunun yıkıcı dediği araç hep onay ister."""
+        """Onaysız ('safe') çalışan MCP araçları:
+        - kullanıcının autoApprove listesine açıkça yazdıkları (sunucunun işaretinden bağımsız; bazı sunucular,
+          ör. Playwright, okuma dışındaki her aracı 'yıkıcı' işaretler),
+        - read_only güveni verilen sunucunun salt okuma deyip yıkıcı demediği araçlar."""
         t = self._tools.get(name)
         st = self._servers.get(t.server) if t else None
-        if t is None or st is None or t.destructive:
+        if t is None or st is None:
             return "confirm"
-        if t.name in st.config.auto_approve:
+        if self._auto_approved(t):
             return "safe"
-        return "safe" if st.config.trust == "read_only" and t.read_only else "confirm"
+        return "safe" if st.config.trust == "read_only" and t.read_only and not t.destructive else "confirm"
+
+    def safe_after_untrusted(self, name: str) -> bool:
+        """Dışarıdan gelen metin okunduktan sonra onaysız kalabilecekler: yalnızca onaysız ve salt okuma olanlar.
+        autoApprove'daki bir sayfa açma aracı bile o noktada onay ister; sayfadaki gizli bir talimat
+        onu veri taşıyan bir adrese gönderemesin."""
+        t = self._tools.get(name)
+        return t is not None and t.read_only and not t.destructive and self.risk(name) == "safe"
 
     def always_confirm(self, name: str) -> bool:
-        """Sunucunun açıkça 'yıkıcı' dediği araçlar 'autonomous' modda bile onay ister."""
+        """Sunucunun açıkça 'yıkıcı' dediği araçlar 'autonomous' modda bile onay ister (autoApprove'dakiler hariç)."""
         t = self._tools.get(name)
-        return t is None or t.destructive
+        return t is None or (t.destructive and not self._auto_approved(t))
 
     async def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         t = self._tools.get(name)

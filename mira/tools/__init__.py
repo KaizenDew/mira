@@ -55,7 +55,7 @@ def is_untrusted_result(tool_name: str, result: str) -> bool:
 
 def needs_confirmation_after_untrusted(tool_name: str) -> bool:
     if mcp.is_tool(tool_name):
-        return mcp.risk(tool_name) != "safe"  # kullanıcının güvendiği salt okuma araçları serbest
+        return not mcp.safe_after_untrusted(tool_name)  # yalnızca onaysız salt okuma araçları serbest
     return tool_name not in _ALLOWED_AFTER_UNTRUSTED
 
 

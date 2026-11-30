@@ -12,6 +12,7 @@ __pycache__/
 
 # Yerel veritabanı ve geçici medya dosyaları
 data/
+.playwright-mcp/
 *.db
 *.db-journal
 *.mp3

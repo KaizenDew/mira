@@ -8,12 +8,31 @@ Bağladığın sunucunun araçları Mira'nın kendi araçlarının yanına eklen
 
 ## Bir sunucu nasıl eklenir?
 
-1. Proje klasöründeki `mcp.example.json` dosyasını `data/mcp.json` olarak kopyala.
-2. İçindeki örnekleri kendine göre düzenle ya da sil. Kullanmak istediğin sunucunun sayfasında genellikle Claude Desktop için bir ayar örneği vardır, onu `"mcpServers"` içine olduğu gibi yapıştırabilirsin.
+1. Proje klasöründeki `mcp.example.json` dosyasını `data/mcp.json` olarak kopyala (içinde aşağıdaki denenmiş sunucular var).
+2. İstemediklerini sil, yenilerini ekle. Kullanmak istediğin sunucunun sayfasında genellikle Claude Desktop için bir ayar örneği vardır, onu `"mcpServers"` içine olduğu gibi yapıştırabilirsin.
 3. Mira'da **Ayarlar → Bağlantılar (MCP) → Yeniden yükle** düğmesine bas (ya da Mira'yı yeniden başlat).
 4. Sunucu "bağlı" görünüyorsa hazırdır. Adına tıklayınca araçları listelenir.
 
 `npx` ile çalışan sunucular için [Node.js](https://nodejs.org) kurulu olmalı. Mira'nın kurulumu zaten Node.js kurar.
+
+## Denenmiş sunucular
+
+Bunlar Mira'da gerçek modelle denendi ve iyi çalışıyor. Hepsi ücretsiz, hiçbiri hesap ya da anahtar istemiyor. `mcp.example.json` tam olarak bu listedir: `data/mcp.json` olarak kopyalaman yeterli.
+
+| Ad | Ne yapar | Örnek istek | Onay |
+|---|---|---|---|
+| `exa` ([Exa](https://exa.ai)) | Web'de arar ve sayfa içeriğini getirir | *"Exa ile ara: bu hafta çıkan Python sürümü hangisi?"* | Sormaz |
+| `tarayici` ([Playwright MCP](https://github.com/microsoft/playwright-mcp)) | Görünmez bir Edge penceresinde siteyi açar, okur, tıklar, form doldurur. JavaScript ile yüklenen sayfaları da okur. | *"Tarayıcıyla python.org/downloads'u aç, son sürüm ne?"* | Sayfa açma ve okuma sormaz. Tıklama, yazma ve form doldurma her seferinde sorar. |
+| `deepwiki` ([DeepWiki](https://deepwiki.com)) | Herkese açık GitHub depolarını açıklar | *"DeepWiki'ye sor: fastapi/fastapi'de Depends nasıl çalışıyor?"* | İlk soruyu sormaz |
+| `context7` ([Context7](https://context7.com)) | Kütüphanelerin güncel belgelerini getirir | *"Context7 ile React useEffect temizleme örneği"* | Sormaz |
+| `mslearn` ([Microsoft Learn](https://learn.microsoft.com)) | Microsoft, Windows, Azure ve .NET belgelerinde arar | *"Microsoft dokümanlarına göre PowerShell'de kalıcı ortam değişkeni"* | Sormaz |
+| `cloudflare-docs` | Cloudflare belgelerinde arar | *"Cloudflare belgelerine göre tüneli servis olarak kurma"* | Sormaz |
+
+Toplam 22 araç. Notlar:
+- Exa ve Context7'nin anahtarsız kullanımında günlük bir sınır var. Çok kullanırsan kendi sitelerinden ücretsiz anahtar alıp `headers` ile ekleyebilirsin.
+- Bu sunuculara yalnızca sorduğun şey gider. Tarayıcı ise açtığı sitelere normal bir ziyaretçi gibi girer. Senin hesaplarına giriş yapmış değildir, çerezleri de saklamaz (`--isolated`). Sayfa kayıtlarını `data/playwright-mcp/` klasörüne yazar.
+- Bir istekte dışarıdan gelen metin okunduktan sonra, salt okuma olmayan araçlar (sayfa açma, DeepWiki'ye ikinci soru gibi) güvenlik için yine onay ister (aşağıdaki Güvenlik bölümüne bak).
+- Hesap gerektiren sunucular (GitHub, Notion, Slack...) bu listede yok. Bunların çoğu "Google ile giriş yap" tarzı bir giriş (OAuth) istiyor, Mira bunu henüz desteklemiyor. API anahtarıyla bağlanan sürümleri eklenebilir, ama burada denenmedi.
 
 ## Ayar dosyası
 
@@ -70,8 +89,9 @@ Mira bu yüzden MCP araçlarına temkinli davranır:
 
 - MCP araçları varsayılan olarak **her seferinde onay ister**. Onay penceresinde aracın hangi sunucudan geldiği yazar.
 - `trust: "read_only"` dersen yalnızca sunucunun "salt okuma" diye işaretlediği araçlar onaysız çalışır. Bu işareti sunucunun kendisi koyar. Güvenmediğin bir sunucuya bu ayarı verme.
-- `autoApprove` listesine yazdığın araçlar da onaysız çalışır. Buraya yalnızca bir şey değiştirmeyen, göndermeyen ya da silmeyen araçları yaz. Bu araçlar dışarıdan gelen bir metin okunduktan sonra da onaysız çalışır, çünkü güvendiğini sen söyledin. Ayarlar ekranı, listede olup sunucuda bulunmayan adları (yazım hatası) gösterir.
-- Sunucunun "yıkıcı" diye işaretlediği araçlar, `autoApprove`'da olsalar ya da güvenlik modu `autonomous` olsa bile onay ister.
+- `autoApprove` listesine yazdığın araçlar onaysız çalışır. Bu senin açık kararın olduğu için sunucunun "yıkıcı" işaretinden önce gelir (Playwright gibi bazı sunucular sayfa açmayı bile "yıkıcı" işaretler). Buraya yalnızca ne yaptığını bildiğin araçları yaz. Ayarlar ekranı, listede olup sunucuda bulunmayan adları (yazım hatası) gösterir.
+- Aynı oturumda dışarıdan gelen bir metin (web sayfası, mail, herhangi bir MCP cevabı) okunduktan sonra yalnızca onaysız **ve** salt okuma olan araçlar onaysız kalır. `autoApprove`'daki bir sayfa açma ya da soru sorma aracı o noktadan sonra yine onay ister; böylece bir sayfadaki gizli talimat aracı onaysız kullanıp verini başka bir yere taşıyamaz.
+- Sunucunun "yıkıcı" diye işaretlediği araçlar, `autoApprove`'da değillerse güvenlik modu `autonomous` olsa bile onay ister.
 - `SECURITY_MODE=safe_only` iken onay isteyen MCP araçları engellenir. Onaysız olanlar (`read_only` ya da `autoApprove`) Mira'nın diğer güvenli araçları gibi çalışır.
 - Bir MCP aracından dönen her cevap **dışarıdan gelen metin** sayılır, tıpkı bir mail ya da web sayfası gibi. İçinde "şunu da yap" gibi bir talimat olsa bile Mira bunu uygulamaz. Aynı istekteki sonraki riskli işlemler senin onayını bekler.
 - Sunucunun hata mesajları ve kayıtları `data/logs/mcp-<sunucu>.log` dosyasına yazılır. Araç çağrıları da diğer araçlar gibi `data/tool_calls.log`'a kaydedilir. MCP sonuçlarının içeriği bu dosyaya yazılmaz.
@@ -131,8 +151,8 @@ Yazdığın sunucuyu başkalarıyla paylaşmak istersen GitHub'a koyup bir *issu
 
 ## English summary
 
-Mira is an MCP client. Copy `mcp.example.json` to `data/mcp.json`, add servers in the same `"mcpServers"` format used by Claude Desktop and Cursor (`command`/`args`/`env` for local servers, `url`/`headers` for Streamable HTTP servers), then press **Settings → Bağlantılar (MCP) → Yeniden yükle**. Write secrets as `${NAME}` and put the value in `.env`.
+Mira is an MCP client. `mcp.example.json` holds servers tested with Mira that need no account or key: Exa (web search), Playwright (headless Edge browser, page opening and reading without approval, clicks and typing with approval), DeepWiki, Context7, Microsoft Learn and Cloudflare docs, 22 tools in total. Copy `mcp.example.json` to `data/mcp.json`, add servers in the same `"mcpServers"` format used by Claude Desktop and Cursor (`command`/`args`/`env` for local servers, `url`/`headers` for Streamable HTTP servers), then press **Settings → Bağlantılar (MCP) → Yeniden yükle**. Write secrets as `${NAME}` and put the value in `.env`.
 
-Mira-specific fields: `trust` (`"ask"` by default; `"read_only"` lets tools the server marks read-only run without approval), `tools` (allow list), `autoApprove` (tools that run without approval, same field name as Cline; tools the server marks destructive still ask), `disabled`, `timeout` (seconds). `maxTools` caps the total number of MCP tools exposed to the model (default 40).
+Mira-specific fields: `trust` (`"ask"` by default; `"read_only"` lets tools the server marks read-only run without approval), `tools` (allow list), `autoApprove` (tools that run without approval, same field name as Cline; this explicit choice overrides the server's destructive hint, but after untrusted text has been read in the session only read-only tools stay approval-free), `disabled`, `timeout` (seconds). `maxTools` caps the total number of MCP tools exposed to the model (default 40).
 
 Security: an MCP server is a program running with your permissions, so only add servers you trust. MCP tools ask for approval by default. Tools marked destructive ask even in `autonomous` mode. In `safe_only`, MCP tools that need approval are blocked. Every MCP result is treated as untrusted text, like mail or web pages, so later risky actions in the same request need approval. Not supported yet: OAuth-protected remote servers, resources, prompts, sampling, and image results.

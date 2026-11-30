@@ -189,16 +189,19 @@ def test_ask_trust_makes_even_read_only_tools_confirm(live_manager):
 def test_auto_approve_list(live_manager):
     from mira import tools
 
-    # echo salt okuma işareti taşımıyor ama kullanıcı onaysız çalışsın dedi; wipe yıkıcı, listede olsa da onay ister
-    mgr = live_manager({"demo": demo(autoApprove=["echo", "wipe", "yazim_hatasi"])})
+    # echo salt okuma işareti taşımıyor, wipe yıkıcı işaretli; kullanıcı ikisinin de onaysız çalışmasını istedi
+    mgr = live_manager({"demo": demo(autoApprove=["echo", "wipe", "add", "yazim_hatasi"])})
 
     async def check():
         assert mgr.risk("mcp_demo_echo") == "safe"
         assert tools.needs_confirmation("mcp_demo_echo", "balanced") == (False, "")
-        assert not tools.needs_confirmation_after_untrusted("mcp_demo_echo")
-        assert mgr.risk("mcp_demo_wipe") == "confirm"
-        assert tools.needs_confirmation("mcp_demo_wipe", "autonomous") == (True, "")
-        assert mgr.risk("mcp_demo_add") == "confirm"  # listede yok, trust da "ask"
+        assert mgr.risk("mcp_demo_wipe") == "safe"  # açık kullanıcı kararı sunucunun işaretinden önce gelir
+        assert tools.needs_confirmation("mcp_demo_wipe", "autonomous") == (False, "")
+        # Dışarıdan metin okunduktan sonra yalnızca salt okuma olanlar onaysız kalır
+        assert tools.needs_confirmation_after_untrusted("mcp_demo_echo")
+        assert tools.needs_confirmation_after_untrusted("mcp_demo_wipe")
+        assert not tools.needs_confirmation_after_untrusted("mcp_demo_add")
+        assert mgr.risk("mcp_demo_boom") == "confirm"  # listede yok, trust da "ask"
         assert tools.needs_confirmation("mcp_demo_echo", "safe_only")[1] == ""  # onaysız araç safe_only'de de çalışır
         assert mgr.status()["servers"][0]["unknown_auto_approve"] == ["yazim_hatasi"]
 
