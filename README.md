@@ -42,7 +42,7 @@
    - Eksikse **Python 3.12**, **Node.js LTS** (ve gerekirse Git) programlarını `winget` ile kurar,
    - `.venv` sanal ortamını ve paketleri (`requirements.txt`) kurar, web arayüzünü derler (`npm ci` + `npm run build`),
    - `NVIDIA_API_KEY` ([build.nvidia.com](https://build.nvidia.com), ücretsiz) ve isteğe bağlı `GEMINI_API_KEY` ([aistudio.google.com/apikey](https://aistudio.google.com/apikey), canlı sohbet ve ekranı görme için) anahtarlarını sorup `.env`'ye yazar,
-   - Masaüstüne **Mira** kısayolu koyar ve Windows açılışında otomatik başlatmayı açar (kapatmak için `.\autostart.ps1 -Off`),
+   - Masaüstüne **Mira** kısayolu koyar ve Windows açılışında otomatik başlasın mı diye sorar (varsayılan: hayır; sonradan açmak için `.\autostart.ps1`, kapatmak için `.\autostart.ps1 -Off`),
    - Mira'yı başlatır; tarayıcı `http://127.0.0.1:8765` adresinde **Mira HUD**'u açar.
 3. Sonradan güncellemek için `Kur.bat`'ı tekrar çalıştırman yeter (`git pull` + paketler + derleme). Başlatmadan kurmak için: `Kur.bat -NoStart`.
 

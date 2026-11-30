@@ -1,6 +1,6 @@
 ﻿# Mira — yeni bir Windows bilgisayara (ör. evdeki) tek tıkla kurulum.
 # Kur.bat'a çift tıkla. Eksikse Git, Python 3.12 ve Node.js LTS'i winget ile kurar, projeyi hazırlar,
-# API anahtarlarını sorar, masaüstüne kısayol koyar ve Mira'yı başlatır. Tekrar çalıştırmak güvenlidir (günceller).
+# API anahtarlarını sorar, masaüstüne kısayol koyar, açılışta başlatmayı sorar ve Mira'yı başlatır. Tekrar çalıştırmak güvenlidir (günceller).
 #   Kur.bat -NoStart         kurulumdan sonra başlatma
 #   Kur.bat -Dir D:\mira     proje bu dosyanın yanında değilse nereye indirileceği
 param([switch]$NoStart, [string]$Dir = (Join-Path $HOME "mira"))
@@ -145,7 +145,7 @@ if ($envText -notmatch "(?m)^\s*BACKUP_MODE\s*=\s*\S+") {
 }
 [IO.File]::WriteAllText($envPath, $envText, (New-Object Text.UTF8Encoding($false)))
 
-# ---- 5) Kısayollar: masaüstü + Windows açılışında otomatik başlatma
+# ---- 5) Kısayollar: masaüstü + (istenirse) Windows açılışında otomatik başlatma
 $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 $startArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $root 'start.ps1')`""
 $shell = New-Object -ComObject WScript.Shell
@@ -158,11 +158,22 @@ $lnk.Description = "Mira asistanı"
 $lnk.Save()
 Write-Host "[+] Masaüstüne 'Mira' kısayolu kondu." -ForegroundColor Green
 
-& (Join-Path $root "autostart.ps1")
+# Açılışta başlatma yalnızca kullanıcı isterse açılır. Daha önce açıldıysa (güncelleme) sormadan yenilenir.
+$startupLink = Join-Path ([Environment]::GetFolderPath("Startup")) "Mira.lnk"
+if (Test-Path $startupLink) {
+    & (Join-Path $root "autostart.ps1")
+} else {
+    $a = (Read-Host "`n[?] Windows açılınca Mira otomatik başlasın mı? (e/H)").Trim().ToLower()
+    if ($a -in @("e", "evet", "y", "yes")) {
+        & (Join-Path $root "autostart.ps1")
+    } else {
+        Write-Host "    Otomatik başlatma kapalı. Sonra açmak için: .\autostart.ps1" -ForegroundColor Gray
+    }
+}
 
 # ---- 6) Başlat
 Write-Host "`n[+] Kurulum tamam. Mira: $root" -ForegroundColor Green
-Write-Host "    Kapatmak/açmak: masaüstündeki 'Mira' kısayolu; açılışta başlamasın istersen: .\autostart.ps1 -Off" -ForegroundColor Gray
+Write-Host "    Kapatmak/açmak: masaüstündeki 'Mira' kısayolu. Açılışta başlatma: .\autostart.ps1 (aç) / .\autostart.ps1 -Off (kapat)" -ForegroundColor Gray
 Write-Host "    Çoklu ekran: Mira hangi ekranda çalışıyorsan onu görür; 'iki ekrana da bak' ya da '2. ekrana bak' diyebilirsin." -ForegroundColor Gray
 if (-not $NoStart) {
     Write-Host "[*] Mira başlatılıyor, tarayıcı birazdan açılacak..." -ForegroundColor Cyan
