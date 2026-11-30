@@ -12,11 +12,12 @@ from typing import Any
 
 from mira import backup, phone_control
 from mira.config import Settings
+from mira.mcp_client import manager as mcp
 from mira.memory import MemoryStore
 from mira.tools import automation, files, gdrive, google, health, media, personal, spotify, system, vision, web, windows, youtube
 from mira.tools.schemas import TOOL_RISK, TOOL_SCHEMAS
 
-__all__ = ["TOOL_RISK", "TOOL_SCHEMAS", "TOOL_HANDLERS", "execute_tool", "needs_confirmation"]
+__all__ = ["TOOL_RISK", "TOOL_SCHEMAS", "TOOL_HANDLERS", "all_tool_schemas", "execute_tool", "needs_confirmation"]
 
 Args = dict[str, Any]
 Handler = Callable[[Args, MemoryStore, Settings], Any]
@@ -39,13 +40,22 @@ _PRIVATE_LOG_TOOLS = {"health_activity", "health_heart", "health_sleep", "health
 _WEB_TOOLS = {"browse_and_open", "fetch_webpage"}
 
 
+def all_tool_schemas() -> list[dict[str, Any]]:
+    """Modele verilen araçlar: Mira'nın kendi araçları + bağlı MCP sunucularının araçları."""
+    extra = mcp.schemas()
+    return [*TOOL_SCHEMAS, *extra] if extra else TOOL_SCHEMAS
+
+
 def is_untrusted_result(tool_name: str, result: str) -> bool:
-    if tool_name in _MAIL_TOOLS or tool_name in _WEB_TOOLS:
+    # MCP sunucuları başkalarının yazdığı programlardır; dönen metin talimat taşıyabilir
+    if tool_name in _MAIL_TOOLS or tool_name in _WEB_TOOLS or mcp.is_tool(tool_name):
         return True
     return tool_name == "morning_briefing" and '"unread_mail"' in result
 
 
 def needs_confirmation_after_untrusted(tool_name: str) -> bool:
+    if mcp.is_tool(tool_name):
+        return mcp.risk(tool_name) != "safe"  # kullanıcının güvendiği salt okuma araçları serbest
     return tool_name not in _ALLOWED_AFTER_UNTRUSTED
 
 
@@ -56,6 +66,8 @@ _LOG_MAX_BYTES = 2 * 1024 * 1024
 
 def tool_risk(tool_name: str, args: Args | None = None) -> str:
     """Aracın risk seviyesi; bazı araçlarda argümana göre yükselir (ör. kilitleyen kısayol)."""
+    if mcp.is_tool(tool_name):
+        return mcp.risk(tool_name)
     risk = TOOL_RISK.get(tool_name, "confirm")
     if tool_name == "send_hotkey" and media.hotkey_is_risky(str((args or {}).get("keys", ""))):
         return "confirm"
@@ -75,7 +87,7 @@ def needs_confirmation(tool_name: str, security_mode: str, args: Args | None = N
         return False, ""
     if security_mode == "safe_only":
         return False, "Güvenlik modu 'safe_only' olduğu için bu işlem engellendi."
-    if tool_name in ALWAYS_CONFIRM:
+    if tool_name in ALWAYS_CONFIRM or (mcp.is_tool(tool_name) and mcp.always_confirm(tool_name)):
         return True, ""
     if security_mode == "autonomous":
         return False, ""
@@ -89,6 +101,8 @@ def approval_text(tool_name: str, arguments: str) -> str:
         return google.describe_event_deletion(args.get("event_ids") or args.get("event_id"))
     if tool_name == "gmail_send":
         return google.describe_mail(arguments)
+    if (t := mcp.tool(tool_name)) is not None:
+        return f"{t.server} MCP sunucusu · {t.name}\n{arguments}"
     return arguments
 
 
@@ -356,7 +370,9 @@ async def execute_tool(name: str, raw_args: str | dict[str, Any], memory: Memory
     handler = TOOL_HANDLERS.get(name)
     started = time.perf_counter()
     try:
-        if handler is None:
+        if handler is None and mcp.is_tool(name):
+            res = await mcp.call(name, args)
+        elif handler is None:
             res: Any = {"ok": False, "error": f"Bilinmeyen araç: {name}"}
         else:
             res = handler(args, memory, settings)

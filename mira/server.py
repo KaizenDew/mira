@@ -7,6 +7,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -19,6 +20,7 @@ from pydantic import BaseModel, Field
 from mira import app_update, backup, cloud_backup, handoff, live, phone_control, proactive, providers, recall, screen_coach
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
+from mira.mcp_client import manager as mcp_manager
 from mira.memory import MemoryStore
 from mira.phone_control import PhoneControl
 from mira.remote_access import RemoteAccessMiddleware
@@ -332,9 +334,16 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     async def prune_job() -> None:
         await asyncio.to_thread(memory.prune_stats)
 
+    mcp_path = os.getenv("MCP_CONFIG", "").strip()
+    mcp_manager.configure(
+        Path(mcp_path).expanduser() if mcp_path else cfg.data_dir / "mcp.json", cfg.data_dir / "logs"
+    )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         scheduler.start()
+        # MCP sunucuları arka planda açılır; yavaş bir sunucu Mira'nın açılışını bekletmez
+        mcp_start = asyncio.create_task(mcp_manager.start())
         scheduler.every(10 * 60, summarize_job, "summarize_history", first_delay=90)
         scheduler.every(60 * 60, backup_job, "backup_data", first_delay=120)
         scheduler.every(24 * 60 * 60, prune_job, "prune_stats", first_delay=300)
@@ -345,6 +354,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             yield
         finally:
             await coach.stop()
+            if not mcp_start.done():
+                mcp_start.cancel()
+            await mcp_manager.stop()
             scheduler.shutdown()
             if warm and not warm.done():
                 warm.cancel()
@@ -689,6 +701,26 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.post("/api/providers/{pid}/test")
     async def api_providers_test(pid: str):
         return await providers.test(pid)
+
+    # ---- MCP bağlantıları (başkalarının yazdığı araç sunucuları)
+    @app.get("/api/mcp")
+    async def api_mcp():
+        return mcp_manager.status()
+
+    @app.post("/api/mcp/reload")
+    async def api_mcp_reload():
+        await mcp_manager.reload()
+        return mcp_manager.status()
+
+    @app.post("/api/mcp/{name}/{action}")
+    async def api_mcp_toggle(name: str, action: str):
+        if action not in {"enable", "disable"}:
+            return JSONResponse({"ok": False, "error": "Geçersiz işlem."}, status_code=400)
+        try:
+            await mcp_manager.set_enabled(name, action == "enable")
+        except (OSError, ValueError) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return mcp_manager.status()
 
     # ---- Uzun süreli anılar
     @app.get("/api/memories")

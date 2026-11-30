@@ -25,6 +25,7 @@ Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kon
 - **Beceriler:** Sohbette *"Film zamanı dediğimde sesi %60 yap"* diyerek öğretirsin; sözü söylediğinde adımlar uygulanır. Sol panelden tek tıkla da çalışır (*Günaydın*, *Çalışma Modu*, *Sistem Kontrolü* ve öğrettiklerin).
 - **Alkışla Uyandırma:** Ayarlar'dan açınca iki kez alkışlamak "Hey Mira" yerine geçer; ses yalnızca tarayıcıda ölçülür (HUD sekmesi açık kalmalı).
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
+- **Yeni Yetenekler (MCP):** Claude Desktop ve Cursor'da kullanılan hazır MCP sunucularını (dosyalar, GitHub, akıllı ev…) `data/mcp.json`'a ekleyerek Mira'ya yeni araçlar kazandırırsın; kod yazmak gerekmez. Araçları varsayılan olarak onay ister. Nasıl yapılacağı ve kendi sunucunu yazmak: **[MCP.md](MCP.md)**.
 - **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 
 ## Neler Yapabilir?
@@ -43,6 +44,7 @@ Mira PowerShell çalıştırabilen, dosya yazabilen, mail gönderebilen ve telef
 - `SECURITY_MODE`'u `balanced` bırak: uzaktan gelen istekte de riskli işler onay ister. `autonomous` modda onaylar kapanır.
 - Telefonda asistan olarak kullanmak için Android uygulaması ve kurulum adımları: **[android/README.md](android/README.md)**.
 - Evin dışından (telefon ya da herhangi bir tarayıcı) girişli erişim: **[UZAK-ERISIM.md](UZAK-ERISIM.md)** (Cloudflare Tunnel; telefon anahtarla, tarayıcı şifreyle).
+- MCP sunucuları bilgisayarında senin yetkinle çalışan programlardır; yalnızca güvendiklerini ekle. Araçları onay ister ve döndürdükleri metin talimat olarak uygulanmaz ([MCP.md](MCP.md)).
 - `data/tool_calls.log` her araç çağrısını kaydeder; uzun metin/komut argümanları kısaltılır ve dosya 2 MB'ı geçince `tool_calls.log.1` olarak döndürülür.
 
 ## Dış Servisler ve Sınırları

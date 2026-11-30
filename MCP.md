@@ -1,0 +1,136 @@
+# Mira'ya Yeni Yetenek Eklemek (MCP)
+
+*English summary at the bottom.*
+
+Mira, **MCP (Model Context Protocol)** sunucularına bağlanabilir. MCP, yapay zekâ asistanlarına araç eklemek için kullanılan açık bir standarttır. Claude Desktop, Cursor ve VS Code gibi uygulamalar da aynı sunucuları kullanır, yani hazırda yazılmış yüzlerce sunucu var: dosyalar, GitHub, veritabanları, akıllı ev, not uygulamaları...
+
+Bağladığın sunucunun araçları Mira'nın kendi araçlarının yanına eklenir. *"Notlar klasöründe geçen haftaki toplantı dosyasını bul"* gibi bir şey istediğinde Mira uygun aracı kendisi seçer. Kod yazman gerekmez.
+
+## Bir sunucu nasıl eklenir?
+
+1. Proje klasöründeki `mcp.example.json` dosyasını `data/mcp.json` olarak kopyala.
+2. İçindeki örnekleri kendine göre düzenle ya da sil. Kullanmak istediğin sunucunun sayfasında genellikle Claude Desktop için bir ayar örneği vardır, onu `"mcpServers"` içine olduğu gibi yapıştırabilirsin.
+3. Mira'da **Ayarlar → Bağlantılar (MCP) → Yeniden yükle** düğmesine bas (ya da Mira'yı yeniden başlat).
+4. Sunucu "bağlı" görünüyorsa hazırdır. Adına tıklayınca araçları listelenir.
+
+`npx` ile çalışan sunucular için [Node.js](https://nodejs.org) kurulu olmalı. Mira'nın kurulumu zaten Node.js kurar.
+
+## Ayar dosyası
+
+```json
+{
+  "mcpServers": {
+    "notlar": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Kullanici/Documents/Notlar"],
+      "trust": "read_only"
+    },
+    "uzak-sunucu": {
+      "url": "https://ornek.com/mcp",
+      "headers": { "Authorization": "Bearer ${UZAK_SUNUCU_ANAHTARI}" },
+      "tools": ["search", "get_item"]
+    }
+  },
+  "maxTools": 40
+}
+```
+
+Her sunucu için:
+
+| Alan | Ne işe yarar |
+|---|---|
+| `command`, `args` | Bilgisayarında çalışan bir sunucuyu başlatan komut. |
+| `env` | Sunucuya verilen ortam değişkenleri (ör. bir API anahtarı). |
+| `cwd` | Komutun çalışacağı klasör (isteğe bağlı). |
+| `url`, `headers` | İnternetteki bir sunucunun adresi ve istekle giden başlıklar. `command` ile `url`'den yalnızca biri yazılır. |
+| `trust` | `"ask"` (varsayılan): her araç onay ister. `"read_only"`: sunucunun yalnızca okuma yaptığını söylediği araçlar onaysız çalışır, diğerleri yine onay ister. |
+| `tools` | Yalnızca bu araçlar açılır. Yazmazsan sunucunun bütün araçları açılır. |
+| `disabled` | `true` ise sunucu başlatılmaz. Ayarlar ekranındaki düğme bunu değiştirir. |
+| `timeout` | Bir araç çağrısı için beklenecek en uzun süre, saniye (varsayılan 60). |
+
+`maxTools`, Mira'ya eklenecek MCP araçlarının toplam sınırıdır (varsayılan 40). Model her mesajda bütün araçların tanımını okur. Araç sayısı arttıkça cevaplar yavaşlar ve model yanlış aracı seçmeye başlar. Sınır aşılınca fazlası kapatılır ve Ayarlar'da gösterilir. En iyisi `tools` ile yalnızca kullandığın araçları açmak.
+
+### Şifre ve anahtarlar
+
+Anahtarları `mcp.json`'a doğrudan yazma. Yerine `${AD}` yaz ve değeri `.env` dosyasına ekle:
+
+```
+# .env
+UZAK_SUNUCU_ANAHTARI=buraya-anahtar
+```
+
+`${AD}` yazımı `env`, `args`, `url` ve `headers` içinde çalışır. `.env`'de olmayan bir ad yazarsan sunucu açılmaz ve Ayarlar'da hangi adın eksik olduğu yazar.
+
+## Güvenlik
+
+**Bir MCP sunucusu, bilgisayarında senin yetkinle çalışan bir programdır.** Bir uygulama kurmak gibidir: yalnızca güvendiğin, kaynağını bildiğin sunucuları ekle.
+
+Mira bu yüzden MCP araçlarına temkinli davranır:
+
+- MCP araçları varsayılan olarak **her seferinde onay ister**. Onay penceresinde aracın hangi sunucudan geldiği yazar.
+- `trust: "read_only"` dersen yalnızca sunucunun "salt okuma" diye işaretlediği araçlar onaysız çalışır. Bu işareti sunucunun kendisi koyar. Güvenmediğin bir sunucuya bu ayarı verme.
+- Sunucunun "yıkıcı" diye işaretlediği araçlar, güvenlik modu `autonomous` olsa bile onay ister.
+- `SECURITY_MODE=safe_only` iken MCP araçlarının hepsi engellenir.
+- Bir MCP aracından dönen her cevap **dışarıdan gelen metin** sayılır, tıpkı bir mail ya da web sayfası gibi. İçinde "şunu da yap" gibi bir talimat olsa bile Mira bunu uygulamaz. Aynı istekteki sonraki riskli işlemler senin onayını bekler.
+- Sunucunun hata mesajları ve kayıtları `data/logs/mcp-<sunucu>.log` dosyasına yazılır. Araç çağrıları da diğer araçlar gibi `data/tool_calls.log`'a kaydedilir. MCP sonuçlarının içeriği bu dosyaya yazılmaz.
+
+Hangi verinin nereye gittiği: MCP aracına verilen bilgiler o sunucuya gider. İnternetteki bir sunucuysa bilgisayarından çıkar. Ayrıntı: [GIZLILIK.md](GIZLILIK.md).
+
+## Kendi sunucunu yazmak
+
+Mira'nın yapamadığı bir şeyi eklemek istiyorsan küçük bir MCP sunucusu yazabilirsin. Python ile yazılmış en kısa örnek:
+
+```python
+# hava_sunucum.py
+from mcp.server.mcpserver import MCPServer
+from mcp_types import ToolAnnotations
+
+server = MCPServer("hava")
+
+
+@server.tool(annotations=ToolAnnotations(read_only_hint=True))
+def sicaklik(sehir: str) -> str:
+    """Bir şehrin şu anki sıcaklığını söyler."""
+    return f"{sehir}: 21 derece"  # burada gerçek bir servise sorabilirsin
+
+
+if __name__ == "__main__":
+    server.run()
+```
+
+Fonksiyonun açıklaması (`"""..."""`) modele aracın ne işe yaradığını anlatır. Türkçe ve açık yaz. Sonra `data/mcp.json`'a ekle:
+
+```json
+"hava": {
+  "command": "C:/Users/Kullanici/Mira/.venv/Scripts/python.exe",
+  "args": ["C:/Users/Kullanici/hava_sunucum.py"],
+  "trust": "read_only"
+}
+```
+
+Gerçek bir örnek için [tests/fixtures/mcp_demo_server.py](tests/fixtures/mcp_demo_server.py) dosyasına bak. Mira'nın testleri bu sunucuyu kullanır. Başka diller (TypeScript, Go, C#...) için resmi kitaplıklar: <https://modelcontextprotocol.io>.
+
+Yazdığın sunucuyu başkalarıyla paylaşmak istersen GitHub'a koyup bir *issue* ile haber verebilirsin. İyi çalışan sunucuları bu sayfada listeleyebiliriz.
+
+## Şimdilik desteklenmeyenler
+
+- Google ya da GitHub girişi gibi **OAuth ile bağlanan** internet sunucuları. Şimdilik yalnızca `headers` içine yazılan bir anahtarla bağlanan sunucular çalışır.
+- MCP'nin araçlar dışındaki özellikleri: kaynaklar (*resources*), hazır komutlar (*prompts*) ve sunucunun Mira'nın yapay zekâsına soru sorması (*sampling*).
+- Araçların döndürdüğü görseller modele gösterilmez, yalnızca metin kullanılır.
+
+## Sorun giderme
+
+- **"Program bulunamadı":** `command`'daki program kurulu değil ya da PATH'te yok. `npx` için Node.js'i kur, sonra Mira'yı yeniden başlat.
+- **"Sunucu zamanında açılmadı":** `npx` sunucuyu ilk seferde indirir, bu biraz sürebilir. **Yeniden yükle**'ye bas.
+- **"`.env` dosyasında eksik":** `${AD}` ile andığın değişkeni `.env`'ye ekle.
+- Daha fazla ayrıntı için `data/logs/mcp-<sunucu>.log` dosyasına bak.
+
+---
+
+## English summary
+
+Mira is an MCP client. Copy `mcp.example.json` to `data/mcp.json`, add servers in the same `"mcpServers"` format used by Claude Desktop and Cursor (`command`/`args`/`env` for local servers, `url`/`headers` for Streamable HTTP servers), then press **Settings → Bağlantılar (MCP) → Yeniden yükle**. Write secrets as `${NAME}` and put the value in `.env`.
+
+Mira-specific fields: `trust` (`"ask"` by default; `"read_only"` lets tools the server marks read-only run without approval), `tools` (allow list), `disabled`, `timeout` (seconds). `maxTools` caps the total number of MCP tools exposed to the model (default 40).
+
+Security: an MCP server is a program running with your permissions, so only add servers you trust. MCP tools ask for approval by default. Tools marked destructive ask even in `autonomous` mode, and all MCP tools are blocked in `safe_only`. Every MCP result is treated as untrusted text, like mail or web pages, so later risky actions in the same request need approval. Not supported yet: OAuth-protected remote servers, resources, prompts, sampling, and image results.

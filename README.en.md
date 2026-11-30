@@ -17,6 +17,7 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 - **Its own browser:** searches the web, reads pages, clicks links, and opens the best result on your screen.
 - **Skills:** teach it in chat (*"when I say movie time, set volume to 60%"*) and it repeats the steps when you say the phrase.
 - **Hand-off between devices:** *"send this to my phone"* moves the playing music or open page.
+- **New abilities through MCP:** connect existing MCP servers (the same ones Claude Desktop and Cursor use: files, GitHub, smart home…) by adding them to `data/mcp.json`. No code needed; their tools ask for approval by default. See [MCP.md](MCP.md) (English summary at the bottom).
 - **Balanced safety:** safe actions run automatically; risky ones (PowerShell, writing files, closing apps, sending mail, calling) ask for approval first.
 
 ## Requirements
@@ -40,6 +41,7 @@ Mira can run PowerShell, write files, send mail and control your phone, so treat
 - The only port opened to your home network is the HTTPS `LAN_HTTPS_PORT` (default `8766`) for the phone. Every request from outside the PC must present `MIRA_ACCESS_KEY` (phone) or a session opened with Mira's password (remote browser).
 - For access from outside your home, use Cloudflare Tunnel as described in [UZAK-ERISIM.md](UZAK-ERISIM.md). Do not forward ports on your router. Use a long random access key and a unique password.
 - Keep `SECURITY_MODE=balanced` so risky actions always ask for approval. `autonomous` turns approvals off.
+- MCP servers are programs that run with your permissions; only add ones you trust. Their tools ask for approval and their output is never treated as instructions.
 - Report vulnerabilities privately, not in public issues: see [SECURITY.md](SECURITY.md).
 - What stays on your PC and what is sent to which service (AI provider, speech, search): see [GIZLILIK.md](GIZLILIK.md) (English summary at the bottom).
 

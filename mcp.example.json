@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "notlar": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Kullanici/Documents/Notlar"],
+      "trust": "read_only"
+    },
+    "uzak-ornek": {
+      "url": "https://ornek.com/mcp",
+      "headers": { "Authorization": "Bearer ${UZAK_ORNEK_ANAHTARI}" },
+      "disabled": true
+    }
+  },
+  "maxTools": 40
+}

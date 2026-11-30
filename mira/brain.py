@@ -16,7 +16,7 @@ from mira import browser_agent, handoff, model_health, phone_mode, providers, re
 from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.tools import (
-    TOOL_SCHEMAS,
+    all_tool_schemas,
     approval_text,
     execute_tool,
     google,
@@ -727,7 +727,7 @@ class MiraBrain:
                 task,
                 {
                     "messages": messages,
-                    "tools": TOOL_SCHEMAS,
+                    "tools": all_tool_schemas(),
                     "tool_choice": tool_choice_mode,
                     "temperature": 0.6,
                     "top_p": 0.95,

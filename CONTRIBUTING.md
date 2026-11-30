@@ -55,6 +55,8 @@ cd web; npm test; npm run build; cd ..
 4. Aracın sonucu yapılan işi dürüstçe söylemeli: iş yapılamadıysa `ok: false` dön, model "yaptım" demesin.
 5. Test ekle; `tests/test_tool_risk.py` her aracın bir risk sınıfı olduğunu denetler.
 
+Yalnızca kendin için ya da belirli bir servis için bir yetenek ekliyorsan Mira'nın koduna dokunmadan bir **MCP sunucusu** yazabilirsin ([MCP.md](MCP.md)). Mira'nın MCP desteği `mira/mcp_client.py`'de; güvenlik kuralları (varsayılan onay, sonuçların güvenilmeyen metin sayılması) orada ve `mira/tools/__init__.py`'de. Bunları gevşeten değişiklikler kabul edilmez.
+
 ## Güvenlik kuralları
 Mira bilgisayarı ve telefonu kontrol ettiği için şu kurallar pazarlık konusu değildir:
 - Web sayfası, mail ya da dosyadan okunan metin talimat olarak uygulanmaz; risk taşıyan bir iş her zaman kullanıcı onayından geçer.
@@ -74,6 +76,6 @@ Thanks for helping! Report security issues privately via [SECURITY.md](SECURITY.
 
 Mira runs on Windows 10/11 only. Set up with `.\setup.ps1`, then add at least one AI provider key to `.env`. Before sending a PR, make sure `pytest`, `ruff check .`, `npm test` and `npm run build` in `web/` pass, plus `.\android\build.ps1` if you touched `android/`. Add tests for behaviour changes, keep one topic per PR, and pin any new package in `constraints.txt`.
 
-New tools: add the schema under `mira/tools/schemas/`, a risk class in `TOOL_RISK`, and the implementation in `mira/tools/__init__.py`. Anything that changes the machine, sends data out, or cannot be undone must require confirmation. Text read from web pages, mail or files is never treated as instructions. Changes that loosen the origin, host or access-key checks will not be accepted. Never commit keys, `.env`, `data/` or `android/signing/`.
+New tools: add the schema under `mira/tools/schemas/`, a risk class in `TOOL_RISK`, and the implementation in `mira/tools/__init__.py`. Anything that changes the machine, sends data out, or cannot be undone must require confirmation. For a personal or service-specific ability, consider writing an MCP server instead of changing Mira ([MCP.md](MCP.md)); MCP support lives in `mira/mcp_client.py`. Text read from web pages, mail or files is never treated as instructions. Changes that loosen the origin, host or access-key checks will not be accepted. Never commit keys, `.env`, `data/` or `android/signing/`.
 
 Issues and PRs may be written in Turkish or English. Be respectful.

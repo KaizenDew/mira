@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PHASE_LABEL, TOOL_LABELS, prettyArgs, toolLabel } from "../src/labels.js";
 
-// Python tarafındaki araç adları (mira/tools/schemas.py içindeki TOOL_RISK sözlüğü)
-const schemas = readFileSync(new URL("../../mira/tools/schemas.py", import.meta.url), "utf8");
+// Python tarafındaki araç adları (mira/tools/schemas/__init__.py içindeki TOOL_RISK sözlüğü)
+const schemas = readFileSync(new URL("../../mira/tools/schemas/__init__.py", import.meta.url), "utf8");
 const riskBlock = schemas.slice(schemas.indexOf("TOOL_RISK"), schemas.indexOf("}", schemas.indexOf("TOOL_RISK")));
 const pythonTools = [...riskBlock.matchAll(/"([a-z0-9_]+)":\s*"(?:safe|confirm)"/g)].map((m) => m[1]);
 
@@ -21,6 +21,10 @@ test("arayüzde artık var olmayan araç adı kalmadı", () => {
 
 test("bilinmeyen araç kendi adıyla görünür", () => {
   assert.equal(toolLabel("yeni_arac"), "yeni_arac");
+});
+
+test("MCP araçları sunucu adıyla okunur görünür", () => {
+  assert.equal(toolLabel("mcp_github_search_repositories"), "MCP · github search repositories");
 });
 
 test("prettyArgs argümanları satır satır yazar, bozuk veride çökmez", () => {

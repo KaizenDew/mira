@@ -104,7 +104,9 @@ export const TOOL_LABELS = {
   system_repair: "Sistem onarımı",
 };
 
-export const toolLabel = (name) => TOOL_LABELS[name] || name;
+// MCP araçları "mcp_<sunucu>_<araç>" adıyla gelir; arayüzde "MCP · sunucu araç" diye görünür
+export const toolLabel = (name) =>
+  TOOL_LABELS[name] || (typeof name === "string" && name.startsWith("mcp_") ? `MCP · ${name.slice(4).replace(/_/g, " ")}` : name);
 
 export const PHASE_LABEL = {
   idle: "Hazır",

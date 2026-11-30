@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Check, Loader2, Play, X } from "lucide-react";
-import { BackupSection, MemoriesSection, ProactiveSection, ProvidersSection } from "./SmartSettings.jsx";
+import { BackupSection, McpSection, MemoriesSection, ProactiveSection, ProvidersSection } from "./SmartSettings.jsx";
 
 function Toggle({ checked, onChange, label, hint }) {
   return (
@@ -233,6 +233,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
         </section>
 
         <SpotifySection />
+        <McpSection />
 
         <section>
           <h3>Hakkında</h3>

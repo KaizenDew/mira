@@ -24,7 +24,7 @@ from mira import model_health, phone_mode
 from mira.brain import open_google_calendar, result_ok, route_music_call, wants_calendar_view
 from mira.screen_watch import ScreenWatcher
 from mira.tools import (
-    TOOL_SCHEMAS,
+    all_tool_schemas,
     approval_text,
     execute_tool,
     is_untrusted_result,
@@ -119,7 +119,7 @@ class LiveUnavailable(Exception):
 def function_declarations() -> list[dict[str, Any]]:
     """Mira'nın OpenAI biçimindeki araç tanımlarını Gemini'nin JSON Schema biçimine çevirir."""
     decls = []
-    for tool in TOOL_SCHEMAS:
+    for tool in all_tool_schemas():
         fn = tool["function"]
         if fn["name"] in _HIDDEN_IN_LIVE:
             continue

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Loader2, Pin, Trash2 } from "lucide-react";
+import { Check, Loader2, Pin, RefreshCw, Trash2 } from "lucide-react";
 
 const post = (url, body, method = "POST") =>
   fetch(url, {
@@ -227,6 +227,80 @@ export function MemoriesSection() {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+const MCP_STATUS = { ready: "bağlı", starting: "açılıyor", error: "hata", disabled: "kapalı", off: "durdu" };
+
+/** MCP bağlantıları: başkalarının yazdığı araç sunucuları (data/mcp.json) */
+export function McpSection() {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [open, setOpen] = useState("");
+  // Eski bir sunucu /api/mcp'yi bilmez (404): bölüm o zaman hiç görünmez
+  const load = () => fetch("/api/mcp").then((r) => r.json()).then((d) => setSt(d && Array.isArray(d.servers) ? d : null)).catch(() => setSt(null));
+  useEffect(() => { load(); }, []);
+  if (!st) return null;
+
+  const act = async (key, url) => {
+    setBusy(key);
+    const res = await post(url);
+    setBusy("");
+    if (res.servers) setSt(res);
+    else setSt({ ...st, errors: [res.error || "İşlem yapılamadı."] });
+  };
+
+  return (
+    <section>
+      <h3>Bağlantılar (MCP)</h3>
+      <p className="muted">
+        Hazır MCP sunucularıyla Mira'ya yeni yetenekler eklenir (GitHub, Notion, akıllı ev…). Sunucular <code>{st.config_path || "data/mcp.json"}</code> dosyasına yazılır.
+        Bir MCP sunucusu bilgisayarında program çalıştırır: yalnızca güvendiklerini ekle. Araçları onay ister.
+      </p>
+      {!st.config_exists && <p className="muted">Henüz sunucu yok. Örnek için <code>mcp.example.json</code> ve <code>MCP.md</code> dosyalarına bak.</p>}
+      {st.servers.length > 0 && (
+        <ul className="memory-list">
+          {st.servers.map((s) => (
+            <li key={s.name} style={{ flexWrap: "wrap" }}>
+              <span className="memory-cat">{MCP_STATUS[s.status] || s.status}</span>
+              <span className="memory-text">
+                <button type="button" className="btn-link" onClick={() => setOpen(open === s.name ? "" : s.name)} title={s.target}>
+                  <b>{s.name}</b>
+                </button>{" "}
+                <small className="muted">
+                  {s.status === "ready" ? `${s.tools.length} araç` : ""}
+                  {s.hidden_tools ? ` · ${s.hidden_tools} tanesi sınır yüzünden kapalı` : ""}
+                  {s.trust === "read_only" ? " · okuma araçları onaysız" : ""}
+                </small>
+                {s.error && <small className="muted" role="alert"><br />{s.error}</small>}
+              </span>
+              <label className="toggle" title={s.status === "disabled" ? "Aç" : "Kapat"}>
+                <input
+                  type="checkbox"
+                  checked={s.status !== "disabled"}
+                  disabled={!!busy}
+                  onChange={(e) => act(s.name, `/api/mcp/${encodeURIComponent(s.name)}/${e.target.checked ? "enable" : "disable"}`)}
+                  aria-label={`${s.name} sunucusunu aç/kapat`}
+                />
+                <i aria-hidden="true" />
+              </label>
+              {open === s.name && s.tools.length > 0 && (
+                <small className="muted" style={{ flexBasis: "100%" }}>
+                  {s.tools.map((t) => `${t.name}${t.risk === "safe" ? " (onaysız)" : t.risk === "hidden" ? " (kapalı)" : ""}`).join(", ")}
+                </small>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="voice-row">
+        <button type="button" className="btn btn-quiet" disabled={!!busy} onClick={() => act("reload", "/api/mcp/reload")}>
+          {busy === "reload" ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />} Yeniden yükle
+        </button>
+        <small className="muted">{st.active_tools} / {st.max_tools} araç etkin</small>
+      </div>
+      {(st.errors || []).map((e) => <p key={e} className="muted" role="alert">{e}</p>)}
     </section>
   );
 }
