@@ -13,6 +13,8 @@ __pycache__/
 # Yerel veritabanı ve geçici medya dosyaları
 data/
 .playwright-mcp/
+# Kullanıcının kendi eklentileri (örnekler ve rehber depoda kalır)
+eklentiler/*.py
 *.db
 *.db-journal
 *.mp3

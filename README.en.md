@@ -17,6 +17,7 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 - **Its own browser:** searches the web, reads pages, clicks links, and opens the best result on your screen.
 - **Skills:** teach it in chat (*"when I say movie time, set volume to 60%"*) and it repeats the steps when you say the phrase.
 - **Hand-off between devices:** *"send this to my phone"* moves the playing music or open page.
+- **Your own plugins:** drop a single Python file into `eklentiler/` to add a tool, e.g. "mc aç" opens Minecraft and joins your last world. See [eklentiler/README.md](eklentiler/README.md).
 - **New abilities through MCP:** connect existing MCP servers (the same ones Claude Desktop and Cursor use: files, GitHub, smart home…) by adding them to `data/mcp.json`. No code needed; their tools ask for approval by default. See [MCP.md](MCP.md) (English summary at the bottom).
 - **Balanced safety:** safe actions run automatically; risky ones (PowerShell, writing files, closing apps, sending mail, calling) ask for approval first.
 

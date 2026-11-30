@@ -25,6 +25,7 @@ test("bilinmeyen araç kendi adıyla görünür", () => {
 
 test("MCP araçları sunucu adıyla okunur görünür", () => {
   assert.equal(toolLabel("mcp_github_search_repositories"), "MCP · github search repositories");
+  assert.equal(toolLabel("ek_minecraft_ac"), "Eklenti · minecraft ac");
 });
 
 test("prettyArgs argümanları satır satır yazar, bozuk veride çökmez", () => {

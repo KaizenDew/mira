@@ -106,7 +106,9 @@ export const TOOL_LABELS = {
 
 // MCP araçları "mcp_<sunucu>_<araç>" adıyla gelir; arayüzde "MCP · sunucu araç" diye görünür
 export const toolLabel = (name) =>
-  TOOL_LABELS[name] || (typeof name === "string" && name.startsWith("mcp_") ? `MCP · ${name.slice(4).replace(/_/g, " ")}` : name);
+  TOOL_LABELS[name] ||
+  (typeof name === "string" && name.startsWith("mcp_") ? `MCP · ${name.slice(4).replace(/_/g, " ")}` : null) ||
+  (typeof name === "string" && name.startsWith("ek_") ? `Eklenti · ${name.slice(3).replace(/_/g, " ")}` : name);
 
 export const PHASE_LABEL = {
   idle: "Hazır",

@@ -25,6 +25,7 @@ Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kon
 - **Beceriler:** Sohbette *"Film zamanı dediğimde sesi %60 yap"* diyerek öğretirsin; sözü söylediğinde adımlar uygulanır. Sol panelden tek tıkla da çalışır (*Günaydın*, *Çalışma Modu*, *Sistem Kontrolü* ve öğrettiklerin).
 - **Alkışla Uyandırma:** Ayarlar'dan açınca iki kez alkışlamak "Hey Mira" yerine geçer; ses yalnızca tarayıcıda ölçülür (HUD sekmesi açık kalmalı).
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
+- **Kendi Eklentin:** `eklentiler/` klasörüne tek bir Python dosyası bırakarak Mira'ya kendi aracını eklersin; örneğin *"mc aç"* deyince Minecraft'ı açıp son dünyana girmek. Nasıl yazılacağı: **[eklentiler/README.md](eklentiler/README.md)**.
 - **Yeni Yetenekler (MCP):** Claude Desktop ve Cursor'da kullanılan hazır MCP sunucularını (dosyalar, GitHub, akıllı ev…) `data/mcp.json`'a ekleyerek Mira'ya yeni araçlar kazandırırsın; kod yazmak gerekmez. Araçları varsayılan olarak onay ister. Nasıl yapılacağı ve kendi sunucunu yazmak: **[MCP.md](MCP.md)**.
 - **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 

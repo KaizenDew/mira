@@ -231,6 +231,60 @@ export function MemoriesSection() {
   );
 }
 
+/** Eklentiler: eklentiler/ klasöründeki Python dosyalarıyla eklenen araçlar */
+export function PluginsSection() {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const load = () => fetch("/api/eklentiler").then((r) => r.json()).then((d) => setSt(d && Array.isArray(d.plugins) ? d : null)).catch(() => setSt(null));
+  useEffect(() => { load(); }, []);
+  if (!st) return null;
+
+  const act = async (key, url) => {
+    setBusy(key);
+    setMsg("");
+    const res = await post(url);
+    setBusy("");
+    if (res.plugins) setSt(res);
+    if (res.ok === false) setMsg(res.error || "İşlem yapılamadı.");
+  };
+
+  return (
+    <section>
+      <h3>Eklentiler</h3>
+      <p className="muted">
+        <code>eklentiler</code> klasörüne bıraktığın Python dosyaları Mira'ya yeni araç ekler (ör. "mc aç" deyince oyunu başlatmak). Nasıl yazılacağı:{" "}
+        <code>eklentiler/README.md</code>. Eklentiler bilgisayarında senin yetkinle çalışır: yalnızca güvendiklerini koy.
+      </p>
+      {st.plugins.length === 0 && <p className="muted">Henüz eklenti yok.</p>}
+      {st.plugins.length > 0 && (
+        <ul className="memory-list">
+          {st.plugins.map((p) => (
+            <li key={p.name} style={{ flexWrap: "wrap" }}>
+              <span className="memory-cat">{p.status === "ok" ? "yüklü" : "hata"}</span>
+              <span className="memory-text">
+                <b>{p.name}</b>{" "}
+                <small className="muted">{p.tools.map((t) => `${t.name}${t.onay ? "" : " (onaysız)"}`).join(", ")}</small>
+                {p.error && <small className="muted" role="alert"><br />{p.error}</small>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="voice-row">
+        <button type="button" className="btn btn-quiet" disabled={!!busy} onClick={() => act("reload", "/api/eklentiler/reload")}>
+          {busy === "reload" ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />} Yeniden yükle
+        </button>
+        <button type="button" className="btn btn-quiet" disabled={!!busy} onClick={() => act("open", "/api/eklentiler/open")}>
+          Klasörü aç
+        </button>
+        <small className="muted">{st.active_tools} araç</small>
+      </div>
+      {msg && <p className="muted" role="alert">{msg}</p>}
+    </section>
+  );
+}
+
 const MCP_STATUS = { ready: "bağlı", starting: "açılıyor", error: "hata", disabled: "kapalı", off: "durdu" };
 
 /** MCP bağlantıları: başkalarının yazdığı araç sunucuları (data/mcp.json) */

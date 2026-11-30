@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from mira import app_update, backup, cloud_backup, handoff, live, phone_control, proactive, providers, recall, screen_coach
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
+from mira.eklenti import yonetici as eklenti_yonetici
 from mira.mcp_client import manager as mcp_manager
 from mira.memory import MemoryStore
 from mira.phone_control import PhoneControl
@@ -339,9 +340,13 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         Path(mcp_path).expanduser() if mcp_path else cfg.data_dir / "mcp.json", cfg.data_dir / "logs"
     )
 
+    plugin_dir = os.getenv("EKLENTI_DIR", "").strip()
+    eklenti_yonetici.configure(Path(plugin_dir).expanduser() if plugin_dir else PROJECT_ROOT / "eklentiler")
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         scheduler.start()
+        await eklenti_yonetici.load_async()
         # MCP sunucuları arka planda açılır; yavaş bir sunucu Mira'nın açılışını bekletmez
         mcp_start = asyncio.create_task(mcp_manager.start())
         scheduler.every(10 * 60, summarize_job, "summarize_history", first_delay=90)
@@ -701,6 +706,28 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.post("/api/providers/{pid}/test")
     async def api_providers_test(pid: str):
         return await providers.test(pid)
+
+    # ---- Eklentiler (eklentiler/ klasöründeki Python dosyaları)
+    @app.get("/api/eklentiler")
+    async def api_plugins():
+        return eklenti_yonetici.status()
+
+    @app.post("/api/eklentiler/reload")
+    async def api_plugins_reload():
+        await eklenti_yonetici.load_async()
+        return eklenti_yonetici.status()
+
+    @app.post("/api/eklentiler/open")
+    async def api_plugins_open():
+        folder = eklenti_yonetici.folder
+        if folder is None:
+            return JSONResponse({"ok": False, "error": "Eklenti klasörü ayarlı değil."}, status_code=400)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))  # type: ignore[attr-defined]  # yalnızca Windows
+        except (OSError, AttributeError) as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, **eklenti_yonetici.status()}
 
     # ---- MCP bağlantıları (başkalarının yazdığı araç sunucuları)
     @app.get("/api/mcp")

@@ -4,6 +4,7 @@ Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
 *Notable user-facing changes. Mira does not have numbered PC releases yet; entries are grouped by date. The Android app version is shown in brackets.*
 
 ## Yayınlanmadı / Unreleased
+- Eklentiler: `eklentiler/` klasörüne bırakılan Python dosyaları Mira'ya yeni araç ekler; Ayarlar'da **Eklentiler** bölümü ve örnek Minecraft eklentisi var. Rehber: [eklentiler/README.md](eklentiler/README.md).
 - MCP desteği: `data/mcp.json`'a eklenen MCP sunucularının araçları Mira'da kullanılabilir. Araçlar varsayılan olarak onay ister; onaysız çalışacaklar `autoApprove` ile seçilebilir. Ayarlar'da **Bağlantılar (MCP)** bölümü var. Rehber: [MCP.md](MCP.md).
 - İngilizce README, katkı rehberi, issue ve PR şablonları eklendi; README'deki güvenlik bölümü uzaktan erişim için genişletildi.
 
