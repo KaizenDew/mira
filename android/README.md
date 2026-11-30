@@ -78,6 +78,34 @@ kaynaktan yüklemeye izin ver" ister; izni verip geri dönünce kurulum kendili�
 Ayarlar > Uygulama'dan elle de denetlenebilir. Yani yeni sürüm için yalnızca bilgisayarda
 `.\android\build.ps1` çalıştırman yeterli.
 
+### GitHub için yayın APK'sı (yalnızca proje sahibi)
+
+GitHub Releases'a konan hazır APK, bilgisayarın hata ayıklama anahtarıyla değil, şifreli ayrı bir
+**yayın anahtarıyla** imzalanır. Kendi derlediğin APK'lar bundan etkilenmez: normal
+`.\android\build.ps1` her zaman `mira.keystore` ile imzalar.
+
+**1. Anahtarı bir kez oluştur.** Proje klasöründe çalıştır. Komut şifreyi iki kez sorar: şifreyi
+sen belirle, en az 12 karakter olsun (yazarken ekranda görünmez).
+
+```powershell
+& "$((Get-ChildItem "$env:LOCALAPPDATA\Programs\mira-build-tools\jdk" -Directory -Filter "jdk-17*" | Select-Object -First 1).FullName)\bin\keytool.exe" -genkeypair -v -keystore android\signing\release.keystore -alias mira -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=KaizenDew, O=Mira"
+```
+
+**2. Anahtarı ve şifresini iki ayrı yerde yedekle** (ör. USB bellek ve şifre yöneticisi).
+`android\signing\` Git'e girmez. Bu anahtar kaybolursa GitHub'dan kuran herkes uygulamayı silip
+yeniden kurmak zorunda kalır; çalınırsa başkası "Mira güncellemesi" diye sahte APK imzalayabilir.
+
+**3. Yayın APK'sını derle.** Şifre sorulur, yalnızca bu derleme sırasında bellekte durur.
+
+```powershell
+.\android\build.ps1 -Release
+```
+
+Sonuç `android\dist\Mira-<sürüm>.apk` ve yanında `.sha256` özet dosyasıdır; ikisini de GitHub
+Release'e yükle. APK bilgisayarın telefona sunduğu güncelleme klasöründen taşınır, çünkü farklı
+imzalı olduğu için telefonun onu kurması reddedilirdi. Kendi telefonuna yeniden güncelleme sunmak
+için ardından bir kez normal `.\android\build.ps1` çalıştır.
+
 ## 3. Telefonda
 
 1. APK'yı kur ve Mira'yı aç.

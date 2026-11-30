@@ -1,4 +1,7 @@
 # Mira Android uygulamasini derler. Araclar %LOCALAPPDATA% altinda aranir.
+#   .\build.ps1            kendi telefonun icin (bilgisayarin sabit anahtariyla imzalanir)
+#   .\build.ps1 -Release   GitHub'a konacak APK (yayin anahtariyla imzalanir, sifre sorulur)
+param([switch]$Release)
 $ErrorActionPreference = "Stop"
 $tools = Join-Path $env:LOCALAPPDATA "Programs\mira-build-tools"
 $jdk = Get-ChildItem (Join-Path $tools "jdk") -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -38,6 +41,25 @@ if (-not (Test-Path $signing)) {
     }
 }
 
+# Yayin anahtari (GitHub APK'lari): sifre yalnizca bu derlemenin ortam degiskeninde durur, dosyaya yazilmaz.
+# Normal derlemede kullanilmaz; boylece kendi telefonuna giden APK hep ayni sabit anahtarla imzali kalir.
+$clearPassword = $false
+if ($Release) {
+    $releaseKey = if ($env:MIRA_RELEASE_KEYSTORE) { $env:MIRA_RELEASE_KEYSTORE } else { Join-Path $PSScriptRoot "signing\release.keystore" }
+    if (-not (Test-Path $releaseKey)) {
+        throw "Yayin anahtari bulunamadi: $releaseKey. Olusturmak icin android\README.md > 'GitHub icin yayin APK'si' bolumune bak."
+    }
+    if (-not $env:MIRA_RELEASE_PASSWORD) {
+        $secure = Read-Host "Yayin anahtarinin sifresi" -AsSecureString
+        $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try { $env:MIRA_RELEASE_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        $clearPassword = $true
+    }
+} else {
+    Remove-Item Env:MIRA_RELEASE_PASSWORD -ErrorAction SilentlyContinue
+}
+
 $env:JAVA_HOME = $jdk.FullName
 $env:ANDROID_HOME = $sdk
 # Bazi Windows kurulumlarinda Java, kullanici klasorundeki yerel soketlere baglanamiyor
@@ -56,5 +78,35 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Derleme basarisiz." }
 } finally {
     $self.PriorityClass = $priority
+    if ($clearPassword) { Remove-Item Env:MIRA_RELEASE_PASSWORD -ErrorAction SilentlyContinue }
 }
-Write-Host "APK: $(Join-Path $PSScriptRoot 'app\build\outputs\apk\release\app-release.apk')"
+
+$out = Join-Path $PSScriptRoot "app\build\outputs\apk\release"
+if (-not $Release) {
+    Write-Host "APK: $(Join-Path $out 'app-release.apk')"
+    return
+}
+
+# Yayin APK'si android\dist\ altina tasinir: bilgisayarin telefona sundugu guncelleme klasorunde
+# kalirsa telefon farkli imzali bu dosyayi kurmaya calisir ve reddeder.
+$ErrorActionPreference = "Stop"
+$meta = Get-Content (Join-Path $out "output-metadata.json") -Raw | ConvertFrom-Json
+$version = $meta.elements[0].versionName
+$dist = Join-Path $PSScriptRoot "dist"
+New-Item -ItemType Directory -Force $dist | Out-Null
+$apk = Join-Path $dist "Mira-$version.apk"
+Move-Item (Join-Path $out "app-release.apk") $apk -Force
+Remove-Item (Join-Path $out "output-metadata.json")
+$hash = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLower()
+Set-Content "$apk.sha256" "$hash  Mira-$version.apk" -Encoding ascii
+
+$apksigner = Get-ChildItem (Join-Path $sdk "build-tools") -Directory | Sort-Object { [version]$_.Name } -Descending |
+    ForEach-Object { Join-Path $_.FullName "apksigner.bat" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($apksigner) {
+    $ErrorActionPreference = "Continue"
+    & $apksigner verify --print-certs $apk | Select-String "certificate DN|SHA-256" | ForEach-Object { Write-Host "  $_" }
+    if ($LASTEXITCODE -ne 0) { throw "APK imzasi dogrulanamadi." }
+}
+Write-Host "Yayin APK'si: $apk"
+Write-Host "SHA-256: $hash"
+Write-Host "Not: telefonuna guncelleme sunmak icin sonra normal .\build.ps1 ile bir kez daha derle."

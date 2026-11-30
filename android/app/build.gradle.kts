@@ -5,6 +5,15 @@ plugins {
 }
 
 val signingFile = rootProject.file("signing/mira.keystore")
+// GitHub'da yayınlanan APK'lar için ayrı, şifreli yayın anahtarı. Yalnızca `build.ps1 -Release`
+// şifreyi ortam değişkeniyle verdiğinde kullanılır; şifre hiçbir dosyaya yazılmaz.
+val releaseKeyFile = System.getenv("MIRA_RELEASE_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::file)
+    ?: rootProject.file("signing/release.keystore")
+val releasePassword = System.getenv("MIRA_RELEASE_PASSWORD").orEmpty()
+val useReleaseKey = releasePassword.isNotEmpty()
+if (useReleaseKey && !releaseKeyFile.exists()) {
+    throw GradleException("Yayın anahtarı bulunamadı: $releaseKeyFile")
+}
 val buildCode = ((System.currentTimeMillis() - 1_767_225_600_000L) / 60_000L).toInt().coerceAtLeast(10)
 
 android {
@@ -33,6 +42,14 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (useReleaseKey) {
+            create("githubRelease") {
+                storeFile = releaseKeyFile
+                storePassword = releasePassword
+                keyAlias = "mira"
+                keyPassword = releasePassword
+            }
+        }
     }
 
     buildTypes {
@@ -41,7 +58,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (signingFile.exists()) signingConfigs.getByName("mira") else signingConfigs.getByName("debug")
+            signingConfig = when {
+                useReleaseKey -> signingConfigs.getByName("githubRelease")
+                signingFile.exists() -> signingConfigs.getByName("mira")
+                else -> signingConfigs.getByName("debug")
+            }
         }
     }
 

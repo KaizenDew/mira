@@ -33,3 +33,6 @@ backups/
 
 # Telefon uygulamasının imza anahtarı (sakla, paylaşma)
 android/signing/
+
+# GitHub için derlenen yayın APK'ları (build.ps1 -Release); Releases sayfasına yüklenir, repoya girmez
+android/dist/
