@@ -45,6 +45,7 @@ Her sunucu için:
 | `url`, `headers` | İnternetteki bir sunucunun adresi ve istekle giden başlıklar. `command` ile `url`'den yalnızca biri yazılır. |
 | `trust` | `"ask"` (varsayılan): her araç onay ister. `"read_only"`: sunucunun yalnızca okuma yaptığını söylediği araçlar onaysız çalışır, diğerleri yine onay ister. |
 | `tools` | Yalnızca bu araçlar açılır. Yazmazsan sunucunun bütün araçları açılır. |
+| `autoApprove` | Onay sormadan çalışacak araçların listesi (ör. `["ask_wiki_question"]`). Sunucu araçlarını "salt okuma" diye işaretlemiyorsa ama sen aracın hiçbir şeyi değiştirmediğini biliyorsan kullan. Adı Cline'daki aynı alanla ortaktır. |
 | `disabled` | `true` ise sunucu başlatılmaz. Ayarlar ekranındaki düğme bunu değiştirir. |
 | `timeout` | Bir araç çağrısı için beklenecek en uzun süre, saniye (varsayılan 60). |
 
@@ -69,8 +70,9 @@ Mira bu yüzden MCP araçlarına temkinli davranır:
 
 - MCP araçları varsayılan olarak **her seferinde onay ister**. Onay penceresinde aracın hangi sunucudan geldiği yazar.
 - `trust: "read_only"` dersen yalnızca sunucunun "salt okuma" diye işaretlediği araçlar onaysız çalışır. Bu işareti sunucunun kendisi koyar. Güvenmediğin bir sunucuya bu ayarı verme.
-- Sunucunun "yıkıcı" diye işaretlediği araçlar, güvenlik modu `autonomous` olsa bile onay ister.
-- `SECURITY_MODE=safe_only` iken MCP araçlarının hepsi engellenir.
+- `autoApprove` listesine yazdığın araçlar da onaysız çalışır. Buraya yalnızca bir şey değiştirmeyen, göndermeyen ya da silmeyen araçları yaz. Bu araçlar dışarıdan gelen bir metin okunduktan sonra da onaysız çalışır, çünkü güvendiğini sen söyledin. Ayarlar ekranı, listede olup sunucuda bulunmayan adları (yazım hatası) gösterir.
+- Sunucunun "yıkıcı" diye işaretlediği araçlar, `autoApprove`'da olsalar ya da güvenlik modu `autonomous` olsa bile onay ister.
+- `SECURITY_MODE=safe_only` iken onay isteyen MCP araçları engellenir. Onaysız olanlar (`read_only` ya da `autoApprove`) Mira'nın diğer güvenli araçları gibi çalışır.
 - Bir MCP aracından dönen her cevap **dışarıdan gelen metin** sayılır, tıpkı bir mail ya da web sayfası gibi. İçinde "şunu da yap" gibi bir talimat olsa bile Mira bunu uygulamaz. Aynı istekteki sonraki riskli işlemler senin onayını bekler.
 - Sunucunun hata mesajları ve kayıtları `data/logs/mcp-<sunucu>.log` dosyasına yazılır. Araç çağrıları da diğer araçlar gibi `data/tool_calls.log`'a kaydedilir. MCP sonuçlarının içeriği bu dosyaya yazılmaz.
 
@@ -131,6 +133,6 @@ Yazdığın sunucuyu başkalarıyla paylaşmak istersen GitHub'a koyup bir *issu
 
 Mira is an MCP client. Copy `mcp.example.json` to `data/mcp.json`, add servers in the same `"mcpServers"` format used by Claude Desktop and Cursor (`command`/`args`/`env` for local servers, `url`/`headers` for Streamable HTTP servers), then press **Settings → Bağlantılar (MCP) → Yeniden yükle**. Write secrets as `${NAME}` and put the value in `.env`.
 
-Mira-specific fields: `trust` (`"ask"` by default; `"read_only"` lets tools the server marks read-only run without approval), `tools` (allow list), `disabled`, `timeout` (seconds). `maxTools` caps the total number of MCP tools exposed to the model (default 40).
+Mira-specific fields: `trust` (`"ask"` by default; `"read_only"` lets tools the server marks read-only run without approval), `tools` (allow list), `autoApprove` (tools that run without approval, same field name as Cline; tools the server marks destructive still ask), `disabled`, `timeout` (seconds). `maxTools` caps the total number of MCP tools exposed to the model (default 40).
 
-Security: an MCP server is a program running with your permissions, so only add servers you trust. MCP tools ask for approval by default. Tools marked destructive ask even in `autonomous` mode, and all MCP tools are blocked in `safe_only`. Every MCP result is treated as untrusted text, like mail or web pages, so later risky actions in the same request need approval. Not supported yet: OAuth-protected remote servers, resources, prompts, sampling, and image results.
+Security: an MCP server is a program running with your permissions, so only add servers you trust. MCP tools ask for approval by default. Tools marked destructive ask even in `autonomous` mode. In `safe_only`, MCP tools that need approval are blocked. Every MCP result is treated as untrusted text, like mail or web pages, so later risky actions in the same request need approval. Not supported yet: OAuth-protected remote servers, resources, prompts, sampling, and image results.

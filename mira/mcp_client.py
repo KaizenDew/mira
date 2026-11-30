@@ -15,7 +15,8 @@ Cursor'daki "mcpServers" ile aynıdır, internette bulunan ayar kopyalanıp yap�
     }
 
 Mira'ya eklenen alanlar: "trust" ("ask" varsayılan; "read_only" ise sunucunun salt okuma dediği araçlar
-onaysız çalışır), "tools" (yalnızca bu araçlar açılır), "disabled", "timeout" (saniye). `${AD}` değerleri
+onaysız çalışır), "tools" (yalnızca bu araçlar açılır), "autoApprove" (bu araçlar onay sormaz; Cline'daki
+alanla aynı ad), "disabled", "timeout" (saniye). `${AD}` değerleri
 .env dosyasından okunur; böylece şifreler bu dosyaya yazılmaz.
 
 Güvenlik: bir MCP sunucusu bilgisayarda kod çalıştıran bir programdır. Araçları varsayılan olarak onay
@@ -60,6 +61,7 @@ class ServerConfig:
     headers: dict[str, str] = field(default_factory=dict)
     trust: str = "ask"
     tools: list[str] | None = None
+    auto_approve: list[str] = field(default_factory=list)  # kullanıcının onaysız çalışmasına izin verdiği araçlar
     disabled: bool = False
     timeout: float = DEFAULT_TIMEOUT
 
@@ -134,6 +136,9 @@ def parse_server(name: str, raw: Any) -> ServerConfig:
     tools = raw.get("tools")
     if tools is not None and (not isinstance(tools, list) or not all(isinstance(t, str) for t in tools)):
         raise ConfigError(f"'{name}': 'tools' araç adlarından oluşan bir liste olmalı.")
+    auto_approve = raw.get("autoApprove") or []
+    if not isinstance(auto_approve, list) or not all(isinstance(t, str) for t in auto_approve):
+        raise ConfigError(f"'{name}': 'autoApprove' araç adlarından oluşan bir liste olmalı.")
     try:
         timeout = float(raw.get("timeout") or DEFAULT_TIMEOUT)
     except (TypeError, ValueError):
@@ -148,6 +153,7 @@ def parse_server(name: str, raw: Any) -> ServerConfig:
         headers=_str_map(raw.get("headers"), "'headers'", name),
         trust=trust,
         tools=tools,
+        auto_approve=auto_approve,
         disabled=bool(raw.get("disabled", False)),
         timeout=max(5.0, min(timeout, 600.0)),
     )
@@ -465,12 +471,15 @@ class McpManager:
         return self._tools.get(name)
 
     def risk(self, name: str) -> str:
-        """'safe' yalnızca kullanıcı sunucuya read_only güveni verdiyse ve sunucu aracı salt okuma dediyse."""
+        """Onaysız ('safe') çalışan MCP araçları: kullanıcının autoApprove listesine yazdıkları ya da
+        read_only güveni verilen sunucunun salt okuma dediği araçlar. Sunucunun yıkıcı dediği araç hep onay ister."""
         t = self._tools.get(name)
-        if t is None:
+        st = self._servers.get(t.server) if t else None
+        if t is None or st is None or t.destructive:
             return "confirm"
-        st = self._servers.get(t.server)
-        return "safe" if st and st.config.trust == "read_only" and t.read_only and not t.destructive else "confirm"
+        if t.name in st.config.auto_approve:
+            return "safe"
+        return "safe" if st.config.trust == "read_only" and t.read_only else "confirm"
 
     def always_confirm(self, name: str) -> bool:
         """Sunucunun açıkça 'yıkıcı' dediği araçlar 'autonomous' modda bile onay ister."""
@@ -508,6 +517,10 @@ class McpManager:
                         for t in st.tools
                     ],
                     "hidden_tools": st.hidden_tools,
+                    # autoApprove'da yazılı ama sunucuda olmayan adlar (yazım hatası olabilir)
+                    "unknown_auto_approve": [n for n in cfg.auto_approve if n not in {t.name for t in st.tools}]
+                    if st.status == "ready"
+                    else [],
                 }
             )
         return {

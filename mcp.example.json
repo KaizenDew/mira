@@ -5,6 +5,10 @@
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Kullanici/Documents/Notlar"],
       "trust": "read_only"
     },
+    "deepwiki": {
+      "url": "https://mcp.deepwiki.com/mcp",
+      "autoApprove": ["read_wiki_structure", "read_wiki_contents", "ask_wiki_question"]
+    },
     "uzak-ornek": {
       "url": "https://ornek.com/mcp",
       "headers": { "Authorization": "Bearer ${UZAK_ORNEK_ANAHTARI}" },

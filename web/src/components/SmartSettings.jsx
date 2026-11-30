@@ -274,6 +274,9 @@ export function McpSection() {
                   {s.trust === "read_only" ? " · okuma araçları onaysız" : ""}
                 </small>
                 {s.error && <small className="muted" role="alert"><br />{s.error}</small>}
+                {(s.unknown_auto_approve || []).length > 0 && (
+                  <small className="muted" role="alert"><br />autoApprove'da bu sunucuda olmayan araç: {s.unknown_auto_approve.join(", ")}</small>
+                )}
               </span>
               <label className="toggle" title={s.status === "disabled" ? "Aç" : "Kapat"}>
                 <input

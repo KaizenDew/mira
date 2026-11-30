@@ -186,6 +186,30 @@ def test_ask_trust_makes_even_read_only_tools_confirm(live_manager):
     run_with(mgr, check)
 
 
+def test_auto_approve_list(live_manager):
+    from mira import tools
+
+    # echo salt okuma işareti taşımıyor ama kullanıcı onaysız çalışsın dedi; wipe yıkıcı, listede olsa da onay ister
+    mgr = live_manager({"demo": demo(autoApprove=["echo", "wipe", "yazim_hatasi"])})
+
+    async def check():
+        assert mgr.risk("mcp_demo_echo") == "safe"
+        assert tools.needs_confirmation("mcp_demo_echo", "balanced") == (False, "")
+        assert not tools.needs_confirmation_after_untrusted("mcp_demo_echo")
+        assert mgr.risk("mcp_demo_wipe") == "confirm"
+        assert tools.needs_confirmation("mcp_demo_wipe", "autonomous") == (True, "")
+        assert mgr.risk("mcp_demo_add") == "confirm"  # listede yok, trust da "ask"
+        assert tools.needs_confirmation("mcp_demo_echo", "safe_only")[1] == ""  # onaysız araç safe_only'de de çalışır
+        assert mgr.status()["servers"][0]["unknown_auto_approve"] == ["yazim_hatasi"]
+
+    run_with(mgr, check)
+
+
+def test_auto_approve_must_be_a_list():
+    with pytest.raises(ConfigError):
+        parse_server("x", {"command": "a", "autoApprove": "echo"})
+
+
 def test_tool_filter_and_limit(live_manager):
     mgr = live_manager({"a": demo(tools=["add", "echo"]), "b": demo()}, maxTools=3)
 
