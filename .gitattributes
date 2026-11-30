@@ -1,0 +1,24 @@
+# Satır sonları: depoda her metin dosyası LF olarak saklanır; Git, bilgisayara çıkarırken
+# işletim sistemine uygun hale getirir. Böylece Windows ve Mac/Linux'tan gelen katkılarda
+# değişmemiş dosyalar "değişti" görünmez.
+* text=auto
+
+# Windows komut dosyaları CRLF ister: LF ile cmd.exe etiketleri ve satırları yanlış okuyabilir.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# İkili dosyalar: satır sonu dönüştürmesi ve metin farkı uygulanmaz.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.mp3 binary
+*.wav binary
+*.zip binary
+*.apk binary
+*.jar binary
+*.keystore binary
+*.jks binary
+*.db binary

@@ -45,6 +45,15 @@ Mira PowerShell çalıştırabilen, dosya yazabilen, mail gönderebilen ve telef
 - Evin dışından (telefon ya da herhangi bir tarayıcı) girişli erişim: **[UZAK-ERISIM.md](UZAK-ERISIM.md)** (Cloudflare Tunnel; telefon anahtarla, tarayıcı şifreyle).
 - `data/tool_calls.log` her araç çağrısını kaydeder; uzun metin/komut argümanları kısaltılır ve dosya 2 MB'ı geçince `tool_calls.log.1` olarak döndürülür.
 
+## Dış Servisler ve Sınırları
+Mira bazı özellikler için başka şirketlerin servislerini kullanır. Bunlar Mira'nın elinde değildir; değişebilir, sınırlanabilir ya da kapanabilir:
+- **Türkçe ses (`edge-tts`):** Microsoft Edge'in sesli okuma servisini kullanan, Microsoft'un **resmi olarak sunmadığı** ücretsiz bir yöntemdir. Bir gün çalışmayı bırakabilir. O durumda Ayarlar'dan Gemini sesleri, ElevenLabs (`ELEVENLABS_API_KEY`) ya da kendi ses sunucun (`LOCAL_TTS_URL`) seçilebilir.
+- **Web araması (`ddgs`):** DuckDuckGo sonuçlarını resmi bir API olmadan okur. Çok sık aramada geçici olarak sınırlanabilir.
+- **Yapay zekâ sağlayıcıları:** Ücretsiz katmanların (NVIDIA, Gemini, Groq) günlük ya da dakikalık sınırları vardır. Biri dolunca Mira sıradaki sağlayıcıya geçer, bu yüzden birden fazla anahtar girmek iyi olur.
+- **Google (Gmail, Takvim, Drive...):** Herkes kendi Google Cloud projesini ve OAuth istemcisini açar (`GOOGLE_CLIENT_ID`). Proje "Testing" durumundayken kendi hesabını *test kullanıcısı* olarak eklemen gerekir ve Google bu durumda bağlantıyı **7 günde bir** yeniden istemeye başlar. Giriş ekranında "Google bu uygulamayı doğrulamadı" uyarısı görmen normaldir: uygulama senin kendi projendir.
+- **Spotify:** Kendi Spotify geliştirici uygulamanı açarsın (`SPOTIFY_CLIENT_ID`). Geliştirme modundaki uygulamada kendi hesabını kullanıcı olarak eklemen gerekebilir.
+- Hangi servise hangi verinin gittiği: **[GIZLILIK.md](GIZLILIK.md)**.
+
 ## Hızlı Kurulum (Windows) — tek tıkla
 **Gereksinim:** Windows 10 ya da 11. Bilgisayar kontrolü (ses, pencereler, Spotify uygulaması, pano) Windows API'lerine dayandığı için Mira şimdilik yalnızca Windows'ta çalışır; telefon uygulaması Android 10+ ister.
 

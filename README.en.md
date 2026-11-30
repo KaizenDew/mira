@@ -43,6 +43,14 @@ Mira can run PowerShell, write files, send mail and control your phone, so treat
 - Report vulnerabilities privately, not in public issues: see [SECURITY.md](SECURITY.md).
 - What stays on your PC and what is sent to which service (AI provider, speech, search): see [GIZLILIK.md](GIZLILIK.md) (English summary at the bottom).
 
+## Third-party services and their limits
+Some features rely on other companies' services, which Mira does not control and which may change, be rate limited or shut down:
+- **Turkish voice (`edge-tts`)** uses Microsoft Edge's read-aloud service through an **unofficial** method. If it stops working, switch to Gemini voices, ElevenLabs (`ELEVENLABS_API_KEY`) or your own TTS server (`LOCAL_TTS_URL`) in Settings.
+- **Web search (`ddgs`)** reads DuckDuckGo results without an official API and may be throttled under heavy use.
+- **AI providers' free tiers** (NVIDIA, Gemini, Groq) have daily or per-minute limits. Mira falls back to the next provider, so adding more than one key helps.
+- **Google** (Gmail, Calendar, Drive...): you create your own Google Cloud project and OAuth client (`GOOGLE_CLIENT_ID`). While the project is in "Testing", add your account as a *test user*. Google then asks you to reconnect **every 7 days**. The "Google hasn't verified this app" screen is expected: the app is your own project.
+- **Spotify**: you create your own Spotify developer app (`SPOTIFY_CLIENT_ID`). In development mode you may need to add your account as a user.
+
 ## Development
 ```powershell
 .\.venv\Scripts\pytest -q
