@@ -1,0 +1,97 @@
+# Gizlilik: Verilerin Nereye Gidiyor?
+
+Mira seni dinleyebilen, ekranını görebilen, maillerini okuyabilen bir asistan. Bu sayfa hangi verinin bilgisayarında kaldığını, hangisinin ne zaman ve kime gittiğini anlatır.
+
+*English summary at the bottom.*
+
+## Kısaca
+
+- **Mira'nın bir sunucusu yok.** Proje sahibi dahil kimse senin verini görmez. Mira tamamen senin bilgisayarında çalışır.
+- **İz sürme yok.** Kullanım istatistiği, reklam ya da analiz servisi yok.
+- **Hafızan bilgisayarında kalır.** Notlar, hatırlatıcılar, sohbet geçmişi ve öğrendiği bilgiler `data/` klasöründe durur.
+- **Bir şey sorduğunda, cevaplamak için gereken kısım seçtiğin yapay zekâ sağlayıcısına gider.** Bu, Mira'nın çalışabilmesi için şart. Hangi sağlayıcıyı kullanacağını sen seçersin.
+- **Tamamen internetsiz kullanmak istersen** Ollama'yı seç: bu durumda konuşmaların bilgisayarından çıkmaz (ses ve web araması gibi özellikler yine internet kullanır, aşağıya bak).
+
+## Bilgisayarında kalanlar
+
+Hepsi `data/` klasöründe (ya da `.env`'deki `DATA_DIR` ile seçtiğin yerde) durur:
+
+| Dosya | İçinde ne var |
+|---|---|
+| `memory.db` | Sohbet geçmişi ve özetleri, notlar, hatırlatıcılar, öğrendiği kalıcı bilgiler, beceriler |
+| `tool_calls.log` | Hangi aracın ne zaman çalıştığı (uzun metinler kısaltılır; sağlık ve rehber bilgisi yazılmaz) |
+| `google_token.json`, `spotify_token.json` | Google ve Spotify bağlantı jetonları |
+| `web_login.json` | Tarayıcı şifrenin özeti (şifrenin kendisi saklanmaz) |
+| `vosk-wake/`, `vosk-tr/` | "Hey Mira"yı internetsiz tanıyan ses modelleri |
+
+`.env` dosyasında da API anahtarların durur. `.env` ve `data/` hiçbir zaman GitHub'a gönderilmez (`.gitignore`).
+
+**Ekran görüntüleri diske kaydedilmez.** Bellekte alınır, yapay zekâya gönderilir ve atılır.
+
+**Silmek istersen:** *"Konuşmalarımızı unut"* dersen (onayla) sohbet geçmişi ve özetler silinir. Ayarlar → Hafıza'dan tek tek bilgi silebilirsin. Her şeyi silmek için Mira'yı kapatıp `data/` klasörünü sil.
+
+## Dışarıya gidenler
+
+### Yapay zekâ sağlayıcısı (Claude, OpenAI, Gemini, NVIDIA, Groq, OpenRouter, DeepSeek, Mistral, xAI ya da kendi adresin)
+
+Her mesajında sağlayıcıya şunlar gider:
+
+- Yazdığın ya da söylediğin mesaj ve sohbetin son kısmı
+- Hafızadaki kalıcı bilgilerinden o mesajla ilgili olanlar (ör. "kızının adı Elif")
+- Mira'nın o mesaj için çalıştırdığı araçların sonuçları: okuduğu mail, dosya, web sayfası, takvim etkinliği vb.
+- *"Ekranıma bak"* dediğinde ekran görüntüsü
+
+Arka planda eski sohbetler özetlenirken ve konuşmalardan kalıcı bilgi çıkarılırken de sohbet metni sağlayıcıya gider. Bu iş için ayrı bir sağlayıcı seçebilirsin (`AI_SUMMARY_PROVIDER`), örneğin internetsiz çalışan Ollama.
+
+Sağlayıcının bu verileri nasıl sakladığı ve modellerini eğitmek için kullanıp kullanmadığı **o sağlayıcının kendi politikasına bağlıdır.** Özellikle ücretsiz katmanlarda (ör. Gemini ücretsiz kotası) veriler hizmeti geliştirmek için kullanılabilir. Kullandığın sağlayıcının gizlilik politikasını oku.
+
+### Canlı sohbet ve canlı ekran (Gemini Live)
+
+Gemini anahtarı girdiysen canlı sohbette **sesin** Google'a gider. *"Ekranıma bak"* dediğinde **ekran görüntüleri** de gider (yalnızca ekran değişince yeni kare gönderilir). Açık olduğu sürece arayüzde kırmızı **Ekranı görüyor** göstergesi yanar. Görüntüler kaydedilmez.
+
+### Mira'nın sesi (Microsoft Edge sesleri)
+
+Mira'nın Türkçe cevapları `edge-tts` ile sese çevrilir. Bunun için **Mira'nın söyleyeceği cevap metni** Microsoft'un sesli okuma servisine gider. Senin sesin gitmez. ElevenLabs anahtarı girdiysen cevap metni ElevenLabs'e gider.
+
+### Seni duyma (konuşmayı yazıya çevirme)
+
+- **"Hey Mira" uyandırma sözü:** Bilgisayarda ve telefonda tamamen internetsiz algılanır (Vosk). Uyandırma sözünü bekleyen ses hiçbir yere gönderilmez.
+- **Alkışla uyandırma:** Ses yalnızca tarayıcıda ölçülür, hiçbir yere gönderilmez.
+- **Tarayıcıdan konuşunca:** Konuşma, tarayıcının kendi konuşma tanıma servisiyle yazıya çevrilir. Chrome ve Edge bunun için sesi genellikle Google'ın ya da Microsoft'un sunucularına gönderir.
+- **Telefonda konuşunca:** Telefonun konuşma tanıma servisi kullanılır (çoğu Android telefonda Google).
+- **Bilgisayarda tarayıcısız konuşunca:** Gemini Live varsa ses Google'a gider. Yoksa konuşma bilgisayarda, internetsiz yazıya çevrilir (Vosk).
+
+### Bağladığın hesaplar
+
+- **Google (Gmail, Takvim, Görevler, Drive, YouTube, Kişiler, Health):** Mira bu verileri yalnızca sen istediğinde ya da kendiliğinden haber verme (`PROACTIVE`) açıksa okur. Okuduğu içerik cevap için yapay zekâ sağlayıcısına gider (yukarıya bak). Google'a bağlanmak için kendi Google geliştirici hesabını kullanırsın, araya başka kimse girmez.
+- **Spotify:** Çalan şarkı ve çalma listeleri için Spotify'a bağlanır.
+
+### Diğer internet istekleri
+
+- **Web araması ve sayfa okuma:** Aradığın sözcükler DuckDuckGo'ya, açtığı sayfalar o sitelere gider.
+- **Hava durumu:** Şehir adı `wttr.in` servisine gider.
+- **Müzik arama:** Şarkı adı Apple'ın iTunes arama servisine ve YouTube'a gidebilir.
+- **Ses modelleri:** İlk kullanımda Vosk modelleri `alphacephei.com`'dan bir kez indirilir.
+
+### Telefon ve uzaktan erişim
+
+- **Aynı Wi-Fi'de:** Telefonla bilgisayar arasındaki trafik şifreli (HTTPS) gider, internete çıkmaz.
+- **Evin dışından (Cloudflare Tunnel):** Açtıysan trafik Cloudflare üzerinden geçer. Bağlantı şifrelidir, ama Cloudflare bir ara nokta olarak trafiği görebilecek konumdadır. Kapalıyken (varsayılan) hiçbir şey Cloudflare'e gitmez.
+
+### Yedekler
+
+Bulut yedeği seçtiysen hafıza yedeği OneDrive, Google Drive ya da Dropbox'a gider. Bağlantı jetonları ve tarayıcı şifresi varsayılan olarak yedeğe girmez.
+
+## Önerilerim
+
+- Hassas bir şey konuşacaksan (sağlık, para, iş sırları) kullandığın sağlayıcının politikasını bildiğinden emin ol, ya da Ollama kullan.
+- Ekranı görme açıkken ekranda şifre ya da özel bir belge bırakma.
+- Mira şifre ve kart numarası gibi bilgileri hafızasına kaydetmez. Yine de bunları ona söyleme.
+
+---
+
+## English summary
+
+Mira has **no server of its own and no telemetry**: nobody, including the maintainer, sees your data. Memory, notes, chat history and tokens stay in the local `data/` folder. Screenshots are never written to disk.
+
+What leaves your computer: your messages, relevant memory facts, tool results (mail, files, web pages, calendar) and screenshots you ask about go to the **AI provider you choose**. Background summaries also go to a provider (configurable via `AI_SUMMARY_PROVIDER`). How that data is stored or used for training depends on the provider's own policy, especially on free tiers. Gemini Live sends your voice, plus screen frames when screen sharing is on. Mira's spoken replies are sent as text to Microsoft's Edge text-to-speech service. The "Hey Mira" wake word is detected fully offline (Vosk). Browser and phone dictation use the browser's or phone's speech service, usually Google or Microsoft. Web searches go to DuckDuckGo, weather lookups to wttr.in, and music searches to iTunes and YouTube. Remote access, if you enable it, goes through Cloudflare. With Ollama selected, conversations stay on your computer.

@@ -41,6 +41,7 @@ Mira can run PowerShell, write files, send mail and control your phone, so treat
 - For access from outside your home, use Cloudflare Tunnel as described in [UZAK-ERISIM.md](UZAK-ERISIM.md). Do not forward ports on your router. Use a long random access key and a unique password.
 - Keep `SECURITY_MODE=balanced` so risky actions always ask for approval. `autonomous` turns approvals off.
 - Report vulnerabilities privately, not in public issues: see [SECURITY.md](SECURITY.md).
+- What stays on your PC and what is sent to which service (AI provider, speech, search): see [GIZLILIK.md](GIZLILIK.md) (English summary at the bottom).
 
 ## Development
 ```powershell

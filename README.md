@@ -31,7 +31,7 @@ Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kon
 Örnek komutların ve hangilerinin test edildiğinin listesi: **[KOMUTLAR.md](KOMUTLAR.md)**.
 
 ## Güvenlik Notları
-Bir güvenlik açığı bulursan lütfen herkese açık *issue* açma; nasıl gizlice bildireceğin **[SECURITY.md](SECURITY.md)**'de.
+Bir güvenlik açığı bulursan lütfen herkese açık *issue* açma; nasıl gizlice bildireceğin **[SECURITY.md](SECURITY.md)**'de. Hangi verinin bilgisayarında kaldığını, hangisinin hangi servise gittiğini **[GIZLILIK.md](GIZLILIK.md)** anlatır.
 - Web arayüzü `127.0.0.1:8765` üzerinde dinler ve **yalnızca kendi HUD adresinden** (`http://127.0.0.1:8765`, `http://localhost:8765` ve Vite için `:5173`) gelen WebSocket bağlantılarını ve değişiklik yapan istekleri kabul eder. Böylece tarayıcıda açık olan başka bir web sitesi Mira'ya bağlanıp araç çalıştıramaz; DNS rebinding'e karşı da `Host` başlığı denetlenir.
 - Telefon için ev ağına açılan tek kapı HTTPS `LAN_HTTPS_PORT`'tur (varsayılan `8766`). Bilgisayarın dışından gelen her istek `MIRA_ACCESS_KEY` erişim anahtarını (telefon) ya da Mira'nın şifresiyle açılmış oturumu (uzaktan tarayıcı) göstermek zorundadır; bilgisayarın kendisinden açılan arayüz şifre sormaz.
 
