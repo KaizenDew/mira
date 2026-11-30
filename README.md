@@ -65,3 +65,6 @@ cd web
 npm run dev
 ```
 Tarayıcıda `http://localhost:5173` açılır ve `/api` ile `/ws` isteklerini otomatik olarak Python sunucusuna (`8765`) yönlendirir.
+
+## Lisans
+Mira [MIT Lisansı](LICENSE) ile açık kaynaktır: kodu kullanabilir, değiştirebilir, dağıtabilir ve satabilirsin; tek şart, `LICENSE` dosyasındaki telif satırını ve lisans metnini korumaktır. Yazılım "olduğu gibi" verilir, hiçbir garanti içermez.
