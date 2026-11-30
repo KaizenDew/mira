@@ -29,6 +29,7 @@
 Örnek komutların ve hangilerinin test edildiğinin listesi: **[KOMUTLAR.md](KOMUTLAR.md)**.
 
 ## Güvenlik Notları
+Bir güvenlik açığı bulursan lütfen herkese açık *issue* açma; nasıl gizlice bildireceğin **[SECURITY.md](SECURITY.md)**'de.
 - Mira yalnızca `127.0.0.1` üzerinde dinler ve **yalnızca kendi HUD adresinden** (`http://127.0.0.1:8765`, `http://localhost:8765` ve Vite için `:5173`) gelen WebSocket bağlantılarını ve değişiklik yapan istekleri kabul eder. Böylece tarayıcıda açık olan başka bir web sitesi Mira'ya bağlanıp araç çalıştıramaz; DNS rebinding'e karşı da `Host` başlığı denetlenir.
 - Bilgisayarın dışından gelen her istek `MIRA_ACCESS_KEY` erişim anahtarını göstermek zorundadır. Web arayüzü bu yüzden yalnızca bilgisayarın kendisinden açılır.
 - Telefonda asistan olarak kullanmak için Android uygulaması ve kurulum adımları: **[android/README.md](android/README.md)**.
