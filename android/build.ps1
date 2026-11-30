@@ -25,6 +25,19 @@ if (-not (Test-Path (Join-Path $model "am\final.mdl"))) {
     Remove-Item $zip, $tmp -Recurse -Force
 }
 
+# Sabit imza anahtari: telefon yeni surumu silmeden, verileri koruyarak uzerine kurabilsin.
+# Ilk derlemede bilgisayarin hata ayiklama anahtari kopyalanir (telefondaki surum de onunla imzali).
+# Bu dosyayi sakla: kaybolursa telefondaki uygulamayi bir kere silip yeniden kurmak gerekir.
+$signing = Join-Path $PSScriptRoot "signing\mira.keystore"
+if (-not (Test-Path $signing)) {
+    $debugKey = Join-Path $env:USERPROFILE ".android\debug.keystore"
+    if (Test-Path $debugKey) {
+        New-Item -ItemType Directory -Force (Split-Path $signing) | Out-Null
+        Copy-Item $debugKey $signing
+        Write-Host "Imza anahtari sabitlendi: $signing"
+    }
+}
+
 $env:JAVA_HOME = $jdk.FullName
 $env:ANDROID_HOME = $sdk
 # Bazi Windows kurulumlarinda Java, kullanici klasorundeki yerel soketlere baglanamiyor

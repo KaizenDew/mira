@@ -58,6 +58,13 @@ def test_execute_tool_unknown_and_log_redaction(tmp_path: Path):
         ("İSTANBUL'DA HAVA NASIL", False),
         ("Bilgisayarımın durumu nasıl?", True),  # anlık veri: araç çağrılmalı
         ("Ağaç nasıl büyür?", False),
+        # Bilgisayar işlemleri (2026-11-29 canlı testte araçsız "yapıldı" denmişti)
+        ("Bilgisayarı kilitle.", True),
+        ("PowerShell ile Get-Date komutunu çalıştır.", True),
+        ("Masaüstünde hangi dosyalar var?", True),
+        ("Not Defteri uygulamasını kapat.", True),
+        ("Bu programı çalıştırmak için ne lazım, çalışıyor mu?", True),  # "çalıştır" eylem sayılır
+        ("Bu kod neden çalışmıyor?", False),
     ],
 )
 def test_expects_action(text: str, expected: bool):
@@ -69,6 +76,14 @@ def test_claims_action():
     assert claims_action("ŞARKI OYNATILIYOR")
     assert not claims_action("Bunu yapamam ama başka bir yol önerebilirim.")
     assert claims_action("Sistem durumu: CPU %11, RAM %24")  # araçsız sayı = uydurma
+    # Canlı testte araç çağrılmadan verilen cevaplar
+    assert claims_action("Bilgisayar kilitlendi.")
+    assert claims_action("PowerShell komutu çalıştırıldı:")
+    assert claims_action("Not Defteri kapatıldı.")
+    assert claims_action('Masaüstüne `test.txt` dosyası oluşturuldu, içine "merhaba" yazıldı.')
+    assert claims_action("Sistem sesi şu an %40.")
+    assert not claims_action("Hangi uygulamayı kapatmamı istersin?")
+    assert not claims_action("Ses dalgaları havada yayılır.")
 
 
 def test_parse_tool_args():

@@ -30,3 +30,6 @@ Thumbs.db
 
 # Otomatik yedekler (OneDrive yoksa buraya yazılır)
 backups/
+
+# Telefon uygulamasının imza anahtarı (sakla, paylaşma)
+android/signing/

@@ -61,8 +61,22 @@ JDK 17, Android SDK (platform 35, build-tools 34) ve Gradle 8.11.1 gerekir. Ara�
 İlk derlemede "Hey Mira" ses modeli ([Vosk](https://alphacephei.com/vosk/models) `vosk-model-small-en-us-0.15`,
 ~40 MB) bir kere indirilip `android\app\src\main\assets\vosk-model` klasörüne konur ve APK'ya gömülür.
 Betik birim testlerini çalıştırır ve optimize (R8) sürümü üretir:
-`android\app\build\outputs\apk\release\app-release.apk`. Kişisel kullanım için hata ayıklama
-anahtarıyla imzalanır.
+`android\app\build\outputs\apk\release\app-release.apk`.
+
+APK sabit bir anahtarla imzalanır: ilk derlemede bilgisayarın hata ayıklama anahtarı
+`android\signing\mira.keystore` dosyasına kopyalanır ve sonraki bütün derlemeler onu kullanır.
+Her derleme otomatik olarak daha büyük bir sürüm kodu alır. Bu iki şey sayesinde yeni sürüm
+telefondakinin üzerine, silmeden ve veriler korunarak kurulur. **`mira.keystore` dosyasını sakla**
+(Git'e girmez): kaybolursa telefondaki uygulamayı bir kere silip kurman gerekir.
+
+### Güncelleme
+
+Telefon Mira'ya bağlanınca bilgisayarda daha yeni bir derleme var mı diye bakar
+(`/api/app/latest`). Varsa ana ekranda **Mira 1.x hazır · Güncelle** şeridi çıkar; dokununca APK
+indirilir, SHA-256 özeti doğrulanır ve Android'in kurucusu açılır. İlk seferde Android "bu
+kaynaktan yüklemeye izin ver" ister; izni verip geri dönünce kurulum kendiliğinden devam eder.
+Ayarlar > Uygulama'dan elle de denetlenebilir. Yani yeni sürüm için yalnızca bilgisayarda
+`.\android\build.ps1` çalıştırman yeterli.
 
 ## 3. Telefonda
 

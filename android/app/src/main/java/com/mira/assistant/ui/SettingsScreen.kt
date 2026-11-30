@@ -54,6 +54,7 @@ import com.mira.assistant.MiraTileService
 import com.mira.assistant.R
 import com.mira.assistant.core.Link
 import com.mira.assistant.core.MiraSession
+import com.mira.assistant.core.UpdateState
 import com.mira.assistant.net.CertPin
 
 @Composable
@@ -189,6 +190,27 @@ fun SettingsScreen(session: MiraSession, onBack: () -> Unit, onRepair: () -> Uni
             SectionTitle("Konuşma")
             Card {
                 LinkButton("Konuşma geçmişini temizle", { confirmClear = true }, Palette.Error)
+            }
+
+            SectionTitle("Uygulama")
+            Card {
+                val built = remember { java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale("tr")).format(java.util.Date(BuildConfig.BUILD_TIME)) }
+                val update = state.update
+                val hasUpdate = update !is UpdateState.None
+                StatusRow(
+                    "Mira ${BuildConfig.VERSION_NAME} · $built derlemesi",
+                    !hasUpdate,
+                    "Güncel",
+                    updateText(update),
+                    "Güncelle",
+                ) { session.installUpdate() }
+                if (!hasUpdate) {
+                    LinkButton("Güncellemeleri denetle", {
+                        session.checkForUpdate(force = true)
+                        Toast.makeText(context, "Bilgisayara soruluyor…", Toast.LENGTH_SHORT).show()
+                    })
+                }
+                Hint("Yeni sürüm bilgisayarda derlenince burada ve ana ekranda görünür; silmeden üzerine kurulur, veriler kalır.")
             }
 
             Hint("Mira ${BuildConfig.VERSION_NAME}", Palette.Muted)

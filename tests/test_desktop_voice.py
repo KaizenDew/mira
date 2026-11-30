@@ -67,3 +67,35 @@ def test_utterance_detector_collects_speech_until_silence():
     for _ in range(3):
         out = det.push(quiet, 50.0) or out
     assert out is not None and len(out) == 5 * 3200
+
+
+# ---- İki aşamalı uyandırma (2026-11-29: video ve sohbette saatte ~42 yanlış uyanma vardı) ----
+def test_second_stage_accepts_only_mira_like_words():
+    from mira.desktop_voice import mira_like
+
+    for heard in ("hey mira", "hey mirror", "hey myra", "and hey meta", "you're a mirror and"):
+        assert mira_like(heard), heard
+    # Ölçümde yanlış uyandıran sesler serbest çözümde bunlara dönüşüyordu
+    for heard in ("said hey mila have you", "hey meet us miss it", "hey medicine that", "maybe mia at the", ""):
+        assert not mira_like(heard), heard
+
+
+def test_verify_segment_uses_word_times_and_dropped_samples():
+    from mira.desktop_voice import RATE_IN, verify_segment
+
+    audio = bytes(range(256)) * 1000  # 128 000 örnek = 8 sn
+    hey, mira = {"start": 2.0, "end": 2.2}, {"start": 2.2, "end": 2.6}
+    seg = verify_segment(audio, 0, hey, mira)
+    assert len(seg) == int((2.6 + 0.35 - (2.0 - 0.25)) * RATE_IN) * 2
+    # Tampon baştan kırpıldıysa aynı anı kesmeye devam eder
+    assert verify_segment(audio[16000 * 2:], 16000, hey, mira) == seg
+
+
+def test_wake_words_need_hey_then_mira_with_confidence():
+    from mira.desktop_voice import wake_words
+
+    found = wake_words(_result(("hey", 1.0), ("mira", 0.6)))
+    assert found and found[1]["word"] == "mira"
+    assert wake_words(_result(("hey", 1.0), ("mira", 0.1))) is None
+    assert wake_words(_result(("mira", 1.0), ("hey", 1.0))) is None
+    assert wake_words("bozuk") is None

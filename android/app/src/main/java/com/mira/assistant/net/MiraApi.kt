@@ -9,6 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -65,6 +66,39 @@ class MiraApi(private val prefs: Prefs) {
 
     suspend fun clear() {
         call(request("/api/clear").post(ByteArray(0).toRequestBody()).build())
+    }
+
+    /** Bilgisayarda hazır bekleyen telefon uygulaması sürümü. */
+    suspend fun latestApp(): JSONObject = JSONObject(call(request("/api/app/latest").build()))
+
+    /** Son APK'yı dosyaya indirir; ilerleme 0..1. */
+    suspend fun downloadApk(target: File, expectedSize: Long, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+        val slow = client().newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+        slow.newCall(request("/api/app/apk").build()).execute().use { response ->
+            if (!response.isSuccessful) throw HttpError(response.code)
+            val body = response.body ?: throw IOException("Boş cevap")
+            val total = body.contentLength().takeIf { it > 0 } ?: expectedSize
+            var done = 0L
+            var lastStep = -1
+            body.byteStream().use { input ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        if (total > 0) {
+                            val step = (done * 100 / total).toInt()
+                            if (step != lastStep) {
+                                lastStep = step
+                                onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun openSocket(listener: WebSocketListener): WebSocket =

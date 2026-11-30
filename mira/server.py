@@ -16,13 +16,15 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from mira import backup, cloud_backup, handoff, live, proactive, providers, recall, screen_coach
+from mira import app_update, backup, cloud_backup, handoff, live, proactive, providers, recall, screen_coach
 from mira.tools import web as web_tools
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.memory import MemoryStore
 from mira.remote_access import RemoteAccessMiddleware
 from mira.scheduler import ReminderScheduler
+from mira import phone_control
+from mira.phone_control import PhoneControl
 from mira.security import SAFE_METHODS, OriginPolicy
 from mira.tools import google
 from mira.tools.media import media_control
@@ -306,12 +308,22 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     async def tool_watch_stop(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         return await coach.stop()
 
+    phone = PhoneControl(hub.send_to)
+
+    async def tool_phone_control(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+        return await phone.run(args)
+
     async def tool_handoff(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         return await handoff.handoff(args, bool(ctx.get("from_phone")), memory, cfg, hub.send_to, web_tools.open_url, speak_text)
 
     if hasattr(brain, "extra_tools"):
         brain.extra_tools.update(
-            {"watch_screen_start": tool_watch_start, "watch_screen_stop": tool_watch_stop, "handoff": tool_handoff}
+            {
+                "watch_screen_start": tool_watch_start,
+                "watch_screen_stop": tool_watch_stop,
+                "handoff": tool_handoff,
+                "phone_control": tool_phone_control,
+            }
         )
 
     async def backup_job() -> None:
@@ -460,6 +472,23 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             # Gemini Live: anahtar var ve dinlenmede olmayan bir model kaldıysa
             "has_gemini_live": live.is_available(cfg, runtime_tts["gemini_api_key"]),
         }
+
+    @app.get("/api/app/latest")
+    async def api_app_latest():
+        """Telefon uygulamasının bilgisayarda hazır bekleyen son sürümü."""
+        return await asyncio.to_thread(app_update.latest)
+
+    @app.get("/api/app/apk")
+    async def api_app_apk():
+        path = app_update.apk_path()
+        if path is None:
+            return JSONResponse({"error": "Bilgisayarda derlenmiş telefon uygulaması yok."}, status_code=404)
+        return FileResponse(
+            path,
+            media_type="application/vnd.android.package-archive",
+            filename="Mira.apk",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/voice-settings")
     async def api_voice_settings(req: VoiceSettingsRequest):
@@ -723,6 +752,19 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     async def api_watch_stop():
         return await coach.stop()
 
+    @app.post("/api/phone/control")
+    async def api_phone_control(request: Request):
+        """Telefona doğrudan komut (arayüz düğmeleri ve cihaz testleri). Arama burada da yapılmaz: onay gerekir."""
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "Geçersiz JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"ok": False, "error": "Geçersiz istek"}, status_code=400)
+        if phone_control.is_risky(body):
+            return JSONResponse({"ok": False, "error": "Telefonla arama yalnızca sohbetten, onayla yapılır."}, status_code=403)
+        return await phone.run(body)
+
     @app.get("/api/devices")
     async def api_devices():
         return {"devices": hub.devices(), "last_url": handoff.recent_url()}
@@ -918,6 +960,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     fut = pending_approvals.get(call_id)
                     if fut and not fut.done():
                         fut.set_result(bool(data.get("approved")))
+                elif msg_type == "phone_control_result":
+                    phone.resolve(data)
                 elif msg_type == "hello":
                     hub.set_kind(ws, str(data.get("client") or ""))
                 elif msg_type == "chat":

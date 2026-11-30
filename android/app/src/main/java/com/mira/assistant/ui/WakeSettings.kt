@@ -52,6 +52,7 @@ fun WakeSection(session: MiraSession, refresh: Int, onChanged: () -> Unit) {
 
     val overlayOk = remember(refresh) { Settings.canDrawOverlays(context) }
     val batteryOk = remember(refresh) { context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) }
+    val noticeHidden = remember(refresh) { WakeService.listenNotificationHidden(context) }
     val fullScreenOk = remember(refresh) {
         Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
     }
@@ -94,6 +95,17 @@ fun WakeSection(session: MiraSession, refresh: Int, onChanged: () -> Unit) {
                 "Panel anında açılsın", overlayOk, "Ekran açıkken panel her uygulamanın üstünde açılır",
                 "İzin verilmezse Mira ekransız cevaplar ve bildirimde gösterir", "İzin ver",
             ) { context.openSafely(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+            StatusRow(
+                "Dinleme bildirimi", noticeHidden, "Gizli. “Hey Mira” arka planda çalışmaya devam ediyor",
+                "Android arka planda dinleyen uygulamalar için bildirim ister; gizleyebilirsin (mikrofon noktası yine görünür)",
+                "Gizle",
+            ) {
+                context.openSafely(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, WakeService.CH_LISTEN)
+                )
+            }
             StatusRow(
                 "Arka planda kesintisiz", batteryOk, "Pil tasarrufu Mira'yı durdurmaz",
                 "Pil tasarrufu dinlemeyi bir süre sonra kesebilir", "Kısıtlamayı kaldır",

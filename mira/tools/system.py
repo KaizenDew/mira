@@ -214,6 +214,8 @@ def _read_system_status() -> dict[str, Any]:
         "disk_free_gb": round(disk.free / (1024**3), 1),
         "battery_percent": round(battery.percent, 1) if battery else None,
         "battery_plugged": battery.power_plugged if battery else None,
+        # Ses seviyesi de burada: "ses kaç?" sorusunda model eski bir cevabı kopyalamasın
+        **_volume_fields(),
         "network": {
             "primary_ip": net["primary_ip"],
             "wifi_ssid": net["wifi_ssid"],
@@ -353,7 +355,24 @@ def close_app(app_name: str) -> dict[str, Any]:
     return {"ok": False, "error": f"Çalışan '{app_name}' işlemi bulunamadı."}
 
 
+def _volume_fields() -> dict[str, Any]:
+    if platform.system() != "Windows":
+        return {}
+    v = set_volume()  # argümansız: yalnızca okur
+    return {"volume_percent": v["volume_percent"], "volume_muted": v["muted"]} if v.get("ok") else {}
+
+
+def _endpoint_volume(device: Any, cast: Any, pointer: Any, iface: Any, clsctx: Any) -> Any:
+    """pycaw 2025+ GetSpeakers() bir AudioDevice sarmalayıcısı döner (Activate yok, EndpointVolume var);
+    eski sürümler ham IMMDevice döner. İkisiyle de çalışır."""
+    endpoint = getattr(device, "EndpointVolume", None)
+    if endpoint is not None:
+        return endpoint
+    return cast(device.Activate(iface._iid_, clsctx, None), pointer(iface))
+
+
 def set_volume(level: int | None = None, mute: bool | None = None) -> dict[str, Any]:
+    """level ve mute verilmezse hiçbir şeyi değiştirmez, yalnızca mevcut ses seviyesini okur."""
     if platform.system() != "Windows":
         return {"ok": False, "error": "Ses kontrolü şu an yalnızca Windows'ta destekleniyor."}
     try:
@@ -363,9 +382,7 @@ def set_volume(level: int | None = None, mute: bool | None = None) -> dict[str, 
 
         CoInitialize()
         try:
-            devices = AudioUtilities.GetSpeakers()
-            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            volume = cast(interface, POINTER(IAudioEndpointVolume))
+            volume = _endpoint_volume(AudioUtilities.GetSpeakers(), cast, POINTER, IAudioEndpointVolume, CLSCTX_ALL)
             if mute is not None:
                 volume.SetMute(1 if mute else 0, None)
             if level is not None:

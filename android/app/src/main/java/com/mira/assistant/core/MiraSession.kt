@@ -41,6 +41,9 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     private val localVoice = LocalVoice(context)
     private val device = DeviceActions(context)
     private val liveAudio = LiveAudio(context)
+    private val updater = Updater(context, api)
+    private var updateJob: Job? = null
+    private var lastUpdateCheck = 0L
 
     private val _state = MutableStateFlow(MiraState(link = if (prefs.isPaired) Link.Offline else Link.Unpaired))
     val state: StateFlow<MiraState> = _state
@@ -83,6 +86,12 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     }
 
     private var busy = false
+
+    /**
+     * "Hey Mira" servisi arka planda çalışırken bağlantı ekran kapanınca da açık kalır: bilgisayardan
+     * "telefonun sesini kıs" gibi komutlar (phone_control) her an ulaşır. Servis durunca eski davranış.
+     */
+    @Volatile var keepAlive = false
     private var working = false
     private var listening = false
     private var speaking = false
@@ -108,6 +117,10 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
         screens++
         idleJob?.cancel()
         connect()
+        // "Bilinmeyen uygulamalar" izin ekranından dönüldüyse güncellemeye kaldığı yerden devam et
+        val pending = _state.value.update
+        if (pending is UpdateState.NeedsPermission && updater.canInstall()) installUpdate()
+        else if (open) checkForUpdate()
     }
 
     /** Görünür ekran kalmadıysa dinlemeyi ve sesi durdur, bağlantıyı biraz sonra kapat. */
@@ -123,8 +136,66 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
             speaker.stop()
             localVoice.stop()
             delay(30_000)
-            if (screens == 0 && !busy) disconnect()
+            if (screens == 0 && !busy && !keepAlive) disconnect()
         }
+    }
+
+    // ---------- Uygulama güncellemesi ----------
+
+    /** Bilgisayarda daha yeni bir sürüm var mı (en fazla 10 dakikada bir; force: hemen). */
+    fun checkForUpdate(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastUpdateCheck < 10 * 60_000L) return
+        val current = _state.value.update
+        if (current is UpdateState.Downloading || current is UpdateState.Installing) return
+        lastUpdateCheck = now
+        scope.launch {
+            runCatching { updater.check() }.onSuccess { found ->
+                mutate { s -> s.copy(update = if (found == null) UpdateState.None else UpdateState.Ready(found)) }
+            }
+        }
+    }
+
+    /** Yeni sürümü indir ve kur; Android bir onay penceresi gösterir, veriler korunur. */
+    fun installUpdate() {
+        val update = when (val s = _state.value.update) {
+            is UpdateState.Ready -> s.update
+            is UpdateState.Failed -> s.update
+            is UpdateState.NeedsPermission -> s.update
+            else -> return
+        }
+        if (!updater.canInstall()) {
+            mutate { it.copy(update = UpdateState.NeedsPermission(update)) }
+            runCatching { context.startActivity(updater.permissionIntent()) }
+            return
+        }
+        updateJob?.cancel()
+        InstallEvents.listener = { message ->
+            scope.launch {
+                val text = if (message.contains("INCOMPATIBLE", ignoreCase = true) || message.contains("signature", ignoreCase = true)) {
+                    "Telefondaki sürüm farklı bir anahtarla imzalı; bu sefer bir kereliğine silip kurman gerekiyor."
+                } else {
+                    "Kurulum tamamlanmadı${if (message.isNotBlank()) ": $message" else "."}"
+                }
+                mutate { it.copy(update = UpdateState.Failed(update, text)) }
+            }
+        }
+        mutate { it.copy(update = UpdateState.Downloading(update, 0f)) }
+        updateJob = scope.launch {
+            runCatching {
+                updater.downloadAndInstall(update) { p ->
+                    scope.launch { mutate { s -> if (s.update is UpdateState.Downloading) s.copy(update = UpdateState.Downloading(update, p)) else s } }
+                }
+            }.onSuccess {
+                mutate { it.copy(update = UpdateState.Installing(update)) }
+            }.onFailure { e ->
+                mutate { it.copy(update = UpdateState.Failed(update, "İndirilemedi: ${describe(e)}")) }
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        mutate { it.copy(update = UpdateState.None) }
     }
 
     fun onPaired() {
@@ -232,7 +303,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
 
     /** Ekran yokken (ör. "Hey Mira" ekran kilitliyken) açık kalan bağlantıyı kapatır. */
     fun releaseIfIdle() {
-        if (screens == 0 && !busy && !listening) disconnect()
+        if (screens == 0 && !busy && !listening && !keepAlive) disconnect()
     }
 
     val hasScreen: Boolean get() = screens > 0
@@ -513,7 +584,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     }
 
     private fun scheduleReconnect() {
-        if (screens == 0 && pendingText == null) return
+        if (screens == 0 && pendingText == null && !keepAlive) return
         failures++
         modeFailures++
         reconnectJob?.cancel()
@@ -532,7 +603,8 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                     modeFailures = 0
                 }
             }
-            delay((500L shl (failures - 1).coerceAtMost(5)).coerceAtMost(15_000))
+            // Ekran yokken (arka planda) bilgisayar kapalıysa pili bitirmesin: en fazla dakikada bir dene
+            delay((500L shl (failures - 1).coerceAtMost(7)).coerceAtMost(if (screens == 0) 60_000 else 15_000))
             connect()
         }
     }
@@ -578,6 +650,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                     )
                 }
             }
+            checkForUpdate()
             runCatching { api.history() }
                 .onSuccess { history ->
                     if (_state.value.entries.isNotEmpty()) return@onSuccess // bu arada yeni konuşma başladıysa dokunma
@@ -689,6 +762,13 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                 } else {
                     device.openAppRequested(event.optString("name"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
                 }
+            }
+            "phone_control" -> {
+                val (ok, text) = runCatching { device.control(event.optString("action"), event.optString("value")) }
+                    .getOrElse { false to "Telefonda yapılamadı: ${it.message}" }
+                socket?.send(
+                    JSONObject().put("type", "phone_control_result").put("id", event.optString("id")).put("ok", ok).put("text", text).toString()
+                )
             }
             "phone_open_calendar" -> device.openCalendar(event.optString("date"))?.let { add(NoteEntry(nextKey(), it, Tone.Error)) }
             "done" -> finishTurn()

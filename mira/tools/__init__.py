@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from mira import backup
+from mira import backup, phone_control
 from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.tools import automation, files, gdrive, google, health, media, personal, spotify, system, vision, web, windows, youtube
@@ -58,6 +58,8 @@ def tool_risk(tool_name: str, args: Args | None = None) -> str:
     risk = TOOL_RISK.get(tool_name, "confirm")
     if tool_name == "send_hotkey" and media.hotkey_is_risky(str((args or {}).get("keys", ""))):
         return "confirm"
+    if tool_name == "phone_control" and phone_control.is_risky(args):
+        return "confirm"  # gerçek bir telefon araması başlatır
     return risk
 
 
@@ -137,6 +139,7 @@ TOOL_HANDLERS: dict[str, Handler] = {
     "browse_and_open": lambda a, m, s: _needs_brain(),
     "build_website": lambda a, m, s: _needs_brain(),
     "handoff": lambda a, m, s: _needs_brain(),
+    "phone_control": lambda a, m, s: _needs_brain(),
     "watch_screen_start": lambda a, m, s: _needs_brain(),
     "watch_screen_stop": lambda a, m, s: _needs_brain(),
     "recall_memory": lambda a, m, s: _recall_memory(a, m),

@@ -121,6 +121,7 @@ fun HomeScreen(session: MiraSession, onSettings: () -> Unit) {
                 }
             }
         }
+        UpdateBanner(state.update, onInstall = session::installUpdate, onDismiss = session::dismissUpdate)
         LiveStrip(state)
         Composer(
             state = state,

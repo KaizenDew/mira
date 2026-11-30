@@ -75,6 +75,7 @@ object ToolLabels {
         "handoff" to "Diğer cihaza aktardı",
         "watch_screen_start" to "Ekranı izlemeye başladı",
         "watch_screen_stop" to "Ekran izlemeyi bıraktı",
+        "phone_control" to "Telefonu kontrol etti",
         "youtube_search" to "YouTube'da aradı",
         "youtube_liked" to "Beğenilen videolara baktı",
         "youtube_my_playlists" to "YouTube listelerine baktı",

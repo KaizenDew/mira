@@ -56,10 +56,37 @@ CASES: list[tuple[str, set[str]]] = [
     ("Bilgisayarı kilitle", {"power_action"}),
     ("DNS önbelleğini temizle", {"system_repair"}),
     ("Sistemimi tara, bir sorun var mı?", {"diagnose_system", "get_system_status"}),
-    ("Benim adım Taha, bunu unutma", {"save_memory"}),
+    ("Benim adım Taha, bunu unutma", {"save_memory", "remember"}),
     ("Günaydın, bugünkü özetimi ver", {"morning_briefing"}),
     ("Kuantum bilgisayar nedir, kısaca anlat", {"-", "web_search"}),  # "-": araçsız cevap da kabul
     ("Merhaba, nasılsın?", NONE),
+    # 2026-11-29: araçsız "yaptım" denen ve telefon kontrolü eklenen komutlar
+    ("Ses şu an yüzde kaç?", {"set_volume", "get_system_status"}),
+    ("PowerShell ile Get-Date komutunu çalıştır", {"run_powershell"}),
+    ("Not Defteri'ni kapat", {"close_app", "close_window"}),
+    ("Masaüstüne test.txt adlı dosya yaz, içine merhaba yaz", {"write_file"}),
+    ("Bugün takvimimde ne var?", {"calendar_list_events"}),
+    ("Son maillerime bak", {"gmail_search"}),
+    ("Dün kaç adım attım?", {"health_activity"}),
+    ("Telefonun sesini kıs", {"phone_control"}),
+    ("Telefonu sessize al", {"phone_control"}),
+    ("Telefonun şarjı kaç?", {"phone_control"}),
+]
+
+# Telefondaki uygulamadan (canlı sohbet ya da telefonun kendisinin yakalamadığı cümleler) gelen istekler
+PHONE_CASES: list[tuple[str, set[str]]] = [
+    ("Sesi aç", {"phone_control"}),
+    ("Sesi yüzde 40 yap", {"phone_control"}),
+    ("Feneri aç", {"phone_control"}),
+    ("Sabah 7'ye alarm kur", {"phone_control"}),
+    ("Telefonu titreşime al", {"phone_control"}),
+    ("Şarjım ne durumda?", {"phone_control"}),
+    ("Bilgisayarın sesini kıs", {"set_volume"}),
+    ("YouTube'da Tarkan Kuzu Kuzu aç", {"play_music", "open_url"}),
+    ("Spotify'da Dans Et çal", {"spotify_play", "play_music"}),
+    ("Bugün takvimimde ne var?", {"calendar_list_events"}),
+    ("WhatsApp'ı aç", {"open_app"}),
+    ("Bunu bilgisayara aktar", {"handoff"}),
 ]
 
 
@@ -67,7 +94,7 @@ async def fake_execute(name, raw_args, memory, settings):
     return json.dumps({"ok": True, "test": True, "note": f"(test) {name} çalıştırıldı."}, ensure_ascii=False)
 
 
-async def run_case(cfg, text: str) -> tuple[list[str], str, float]:
+async def run_case(cfg, text: str, client: str = "") -> tuple[list[str], str, float]:
     tmp = Path(tempfile.mkdtemp(prefix="mira-eval-"))
     mem = MemoryStore(tmp / "memory.db")
     b = brain_mod.MiraBrain(dataclasses.replace(cfg, data_dir=tmp), mem)
@@ -85,7 +112,7 @@ async def run_case(cfg, text: str) -> tuple[list[str], str, float]:
 
     t0 = time.perf_counter()
     try:
-        await asyncio.wait_for(b.chat(text, on_event, on_confirm, thinking=False), timeout=120)
+        await asyncio.wait_for(b.chat(text, on_event, on_confirm, thinking=False, client=client), timeout=120)
     except Exception as exc:  # zaman aşımı / API hatası
         tokens.append(f"[HATA {type(exc).__name__}: {exc}]")
     return called, "".join(tokens).strip(), time.perf_counter() - t0
@@ -99,9 +126,9 @@ async def main() -> int:
     brain_mod.execute_tool = fake_execute  # beyin sahte araçları çağırsın
     sem = asyncio.Semaphore(4)
 
-    async def one(i, text, expected):
+    async def one(i, text, expected, client=""):
         async with sem:
-            called, answer, dt = await run_case(cfg, text)
+            called, answer, dt = await run_case(cfg, text, client)
         first = called[:1]
         if "-" in expected and not called:
             ok = True
@@ -109,9 +136,11 @@ async def main() -> int:
             ok = bool(set(called) & expected)
         else:
             ok = not called
-        return i, text, expected, called, answer, dt, ok
+        return i, ("[telefon] " if client else "") + text, expected, called, answer, dt, ok
 
-    results = await asyncio.gather(*(one(i, t, e) for i, (t, e) in enumerate(CASES)))
+    jobs = [one(i, t, e) for i, (t, e) in enumerate(CASES)]
+    jobs += [one(len(CASES) + i, t, e, "phone") for i, (t, e) in enumerate(PHONE_CASES)]
+    results = await asyncio.gather(*jobs)
     results.sort()
     passed = 0
     for i, text, expected, called, answer, dt, ok in results:

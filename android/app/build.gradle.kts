@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val signingFile = rootProject.file("signing/mira.keystore")
+val buildCode = ((System.currentTimeMillis() - 1_767_225_600_000L) / 60_000L).toInt().coerceAtLeast(10)
+
 android {
     namespace = "com.mira.assistant"
     compileSdk = 35
@@ -14,17 +17,31 @@ android {
         targetSdk = 35
         // Vosk yerel kütüphanesi: yalnızca telefon işlemcileri (APK küçük kalsın)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 9
-        versionName = "1.7"
+        // Her derleme bir öncekinden büyük sürüm kodu alır (2026 başından beri geçen dakika):
+        // telefon her yeni APK'yı silmeden, verileri koruyarak üzerine kurar.
+        versionCode = buildCode
+        versionName = "1.8"
+        buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
+    }
+
+    signingConfigs {
+        // Sabit imza: anahtar değişirse Android güncellemeyi reddeder, uygulamayı silmek gerekir.
+        // build.ps1 ilk derlemede bilgisayarın hata ayıklama anahtarını android/signing/ altına kopyalar.
+        create("mira") {
+            storeFile = signingFile
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
         release {
-            // Compose arayüzü yalnızca optimize derlemede akıcıdır; kişisel kullanım için hata ayıklama anahtarıyla imzalanır.
+            // Compose arayüzü yalnızca optimize derlemede akıcıdır; kişisel kullanım için sabit Mira anahtarıyla imzalanır.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (signingFile.exists()) signingConfigs.getByName("mira") else signingConfigs.getByName("debug")
         }
     }
 
@@ -58,4 +75,5 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.13.0@aar")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // JSONObject, cihaz olmadan testlerde
 }

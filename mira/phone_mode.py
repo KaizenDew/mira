@@ -97,6 +97,30 @@ def stay_on_phone(client: str | None, user_text: str) -> bool:
     return is_phone(client) and not wants_pc(user_text)
 
 
+def phone_equivalent(tool: str, args: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Telefondan cihaz söylenmeden istenen ses/parlaklık/medya: bilgisayar aracı yerine telefonun karşılığı.
+
+    Model "sesi kıs" deyince bazen alışkanlıkla `set_volume` seçiyor; kullanıcı telefondan konuştuğuna
+    göre kastettiği telefonun sesidir. phone_control argümanı döner (karşılığı yoksa None).
+    """
+    args = args or {}
+    if tool == "set_volume":
+        if args.get("mute") is True:
+            return {"action": "mute"}
+        if args.get("level") is not None:
+            return {"action": "volume_set", "value": str(args["level"])}
+        if args.get("mute") is False:
+            return {"action": "volume_up"}
+        return {"action": "volume_get"}
+    if tool == "set_brightness" and args.get("level") is not None:
+        return {"action": "brightness_set", "value": str(args["level"])}
+    if tool == "media_control":
+        action = {"play_pause": "media_play_pause", "next": "media_next", "previous": "media_previous", "stop": "media_stop"}
+        if str(args.get("action")) in action:
+            return {"action": action[str(args.get("action"))]}
+    return None
+
+
 def skipped_on_pc(tool: str) -> dict[str, Any]:
     return {
         "ok": False,
@@ -119,5 +143,11 @@ PROMPT = (
     "Mail, görev, YouTube ve sağlık sorularında da ilgili uygulama telefonda kendiliğinden açılır; sen yine anlat. "
     "Drive'dan ya da bir listeden belirli bir şeyi göstermen gerekirse dönen url ile `open_url` çağır; o da telefonda açılır. "
     "Bilgisayarda sekme açma.\n"
+    "- Cihaz söylenmeden istenen ses, zil (sessiz/titreşim), fener, şarj, alarm ve zamanlayıcı TELEFONUN içindir: "
+    "`phone_control` çağır (set_volume değil). 'Sesi aç' -> phone_control volume_up, 'sesi kapat' -> mute.\n"
+    "- Telefonda Google Asistan'ın yaptığı işler de `phone_control` ile yapılır: Rahatsız Etmeyin, parlaklık, Wi-Fi/Bluetooth/"
+    "konum ayarı, kamera/selfie, alarmları göster/kapat/ertele, birini ara, SMS/WhatsApp mesajı hazırla, yol tarifi, "
+    "'telefonum nerede' (find_phone), telefonun durumu. Spotify dışındaki bir uygulamada çalan müziği durdur/geç için "
+    "phone_control media_*. Mesajlarda 'hazırladım, göndermek için dokun' de; 'gönderdim' deme.\n"
     "- Bir araç `reason: phone_request` dönerse o işi bilgisayarda yapmadın demektir: kullanıcıya bilgisayarda yapmamı ister misin diye sor.\n"
 )

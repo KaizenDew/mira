@@ -49,6 +49,8 @@ class CommandParserTest {
         assertNull(p("spotify'da tarkan ara"))
         assertNull(p("internette en yakın eczaneyi ara"))
         assertEquals(listOf("annemi", "annem"), CommandParser.nameStems("annemi"))
+        assertEquals(listOf("anneme", "annem"), CommandParser.nameStems("anneme"))
+        assertEquals("ahmet", CommandParser.nameStems("ahmete").last())
     }
 
     @Test fun ordinaryQuestionsGoToTheServer() {
@@ -62,6 +64,8 @@ class CommandParserTest {
         assertEquals(Command.Volume(1), p("Telefonun sesini aç"))
         assertEquals(Command.Volume(0), p("telefonun sesini kapat"))
         assertEquals(Command.Volume(0, 40), p("telefonun sesini yüzde kırk yap"))
+        assertEquals(Command.Volume(0, 100), p("telefonun sesini sonuna kadar aç"))
+        assertEquals(Command.Volume(0, 50), p("sesi yarıya indir"))
         assertEquals(Command.Ringer(RingerMode.Silent), p("telefonu sessize al"))
         assertEquals(Command.Ringer(RingerMode.Vibrate), p("telefonu titreşime al"))
         assertEquals(Command.Ringer(RingerMode.Normal), p("telefonu sessizden çıkar"))

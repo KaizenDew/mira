@@ -66,6 +66,9 @@ class WakeService : Service() {
         )
         val session = mira
         session.onMicNeeded = { engine.pause() }
+        // Google Asistan gibi: ekran kapalıyken de bilgisayardan gelen telefon komutları ulaşsın
+        session.keepAlive = true
+        session.connect()
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mira:wake")
             .apply { setReferenceCounted(false); acquire() }
@@ -106,6 +109,8 @@ class WakeService : Service() {
         _running.value = false
         engine.stop()
         mira.onMicNeeded = null
+        mira.keepAlive = false
+        mira.releaseIfIdle()
         wakeLock?.release()
         scope.cancel()
         super.onDestroy()
@@ -114,12 +119,17 @@ class WakeService : Service() {
     private fun startInForeground() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, WakeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        // Android arka planda mikrofon kullanan her uygulamaya bu bildirimi zorunlu tutar. Olabildiğince
+        // sessiz: "dinleniyor" yazmaz, kilit ekranında ve durum çubuğunda görünmez. Kullanıcı Ayarlar >
+        // Hey Mira > "Dinleme bildirimi" ile kanalı kapatırsa hiç görünmez; dinleme sürer.
         val n = Notification.Builder(this, CH_LISTEN)
             .setSmallIcon(R.drawable.ic_tile)
-            .setContentTitle("“Hey Mira” dinleniyor")
-            .setContentText("Ses telefondan çıkmaz. Dokununca Mira açılır.")
+            .setContentTitle("Mira")
             .setContentIntent(open)
             .setOngoing(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .addAction(Notification.Action.Builder(null, "Kapat", stop).build())
             .build()
         if (Build.VERSION.SDK_INT >= 30) {
@@ -248,7 +258,9 @@ class WakeService : Service() {
 
     companion object {
         private const val ACTION_STOP = "com.mira.assistant.STOP_WAKE"
-        private const val CH_LISTEN = "wake_listen"
+        // Kanal önemi bir kez oluşturulunca değiştirilemez: daha sessiz kanal için yeni ad
+        const val CH_LISTEN = "wake_listen_quiet"
+        private const val OLD_CH_LISTEN = "wake_listen"
         private const val CH_TALK = "wake_talk"
         private const val ID_LISTEN = 10
         private const val ID_TALK = 11
@@ -277,12 +289,23 @@ class WakeService : Service() {
             }
         }
 
+        /** Dinleme bildirimi kullanıcı tarafından gizlendi mi (kanal kapalı). */
+        fun listenNotificationHidden(context: Context): Boolean {
+            createChannels(context)
+            val ch = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CH_LISTEN)
+            return ch?.importance == NotificationManager.IMPORTANCE_NONE
+        }
+
         fun createChannels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
+            nm.deleteNotificationChannel(OLD_CH_LISTEN)
             nm.createNotificationChannel(
-                NotificationChannel(CH_LISTEN, "Hey Mira dinleme", NotificationManager.IMPORTANCE_MIN).apply {
-                    description = "Mira arka planda uyandırma kelimesini beklerken görünür."
+                NotificationChannel(CH_LISTEN, "Hey Mira arka planda", NotificationManager.IMPORTANCE_MIN).apply {
+                    description = "Android'in arka planda dinleyen uygulamalar için istediği bildirim. Kapatırsan gizlenir, Hey Mira çalışmaya devam eder."
                     setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_SECRET
                 }
             )
             nm.createNotificationChannel(

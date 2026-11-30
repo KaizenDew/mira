@@ -55,4 +55,6 @@ data class MiraState(
     val live: Boolean = false,
     /** Bilgisayarda Gemini Live kullanılabilir mi (anahtar var, kota dolmadı). */
     val liveAvailable: Boolean = false,
+    /** Bilgisayarda bu telefondakinden yeni bir uygulama sürümü varsa. */
+    val update: UpdateState = UpdateState.None,
 )

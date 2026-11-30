@@ -323,6 +323,63 @@ def test_anti_hallucination_tool_guard(tmp_path: Path):
         assert any(e["type"] == "tool_call" and e["name"] == "add_note" for e in received)
 
 
+def test_guard_catches_lock_claim_copied_from_history(tmp_path: Path):
+    """Geçmişte araçsız "Bilgisayar kilitlendi." cevabı varken model aynısını tekrarlarsa araç zorlanır."""
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+    mem.add_message("user", "Bilgisayarı kilitle.")
+    mem.add_message("assistant", "Bilgisayar kilitlendi.")
+    fake_client = _FakeOpenAI(
+        [
+            [_Chunk([_Choice(_Delta(content="Bilgisayar kilitlendi."))])],
+            [_Chunk([_Choice(_Delta(tool_calls=[_ToolCallDelta(0, "c_lock", _FnDelta("power_action", '{"action":"lock"}'))]))])],
+            [_Chunk([_Choice(_Delta(content="Kilitlemedim, izin verilmedi."))])],
+        ]
+    )
+    brain = MiraBrain(cfg, mem, client=fake_client)
+    app = create_app(settings=cfg, brain_override=brain)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "chat", "text": "Bilgisayarı kilitle.", "speak": False})
+            received = []
+            while True:
+                ev = ws.receive_json()
+                received.append(ev)
+                if ev["type"] == "approval_request":
+                    ws.send_json({"type": "approval_response", "id": ev["id"], "approved": False})
+                if ev["type"] == "done":
+                    break
+
+    tokens = "".join(e["text"] for e in received if e["type"] == "token")
+    assert "Bilgisayar kilitlendi." not in tokens
+    assert "izin verilmedi" in tokens
+    assert any(e["type"] == "approval_request" and e["name"] == "power_action" for e in received)
+    calls = fake_client.chat.completions.calls
+    assert calls[1]["tool_choice"] == "required"
+    # Geçmişin ardından ve yeni istekten önce "geçmişi kopyalama" notu gider
+    msgs = calls[0]["messages"]
+    note = next(i for i, m in enumerate(msgs) if "araç çağrıları gösterilmez" in str(m.get("content")))
+    assert msgs[note]["role"] == "system"
+    assert msgs[note - 1] == {"role": "assistant", "content": "Bilgisayar kilitlendi."}  # geçmişin sonu
+    assert msgs[note + 1] == {"role": "user", "content": "Bilgisayarı kilitle."}  # yeni istek
+
+
+def test_history_note_absent_without_history(tmp_path: Path):
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+    fake_client = _FakeOpenAI([[_Chunk([_Choice(_Delta(content="Merhaba!"))])]])
+    brain = MiraBrain(cfg, mem, client=fake_client)
+    app = create_app(settings=cfg, brain_override=brain)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "chat", "text": "Selam", "speak": False})
+            while ws.receive_json()["type"] != "done":
+                pass
+    msgs = fake_client.chat.completions.calls[0]["messages"]
+    assert not any("araç çağrıları gösterilmez" in str(m.get("content")) for m in msgs)
+
+
 def test_spotify_system_components(tmp_path: Path):
     import asyncio
     from PIL import Image, ImageDraw

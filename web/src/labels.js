@@ -73,6 +73,7 @@ export const TOOL_LABELS = {
   handoff: "Diğer cihaza aktardı",
   watch_screen_start: "Ekranı izlemeye başladı",
   watch_screen_stop: "Ekran izlemeyi bıraktı",
+  phone_control: "Telefonu kontrol etti",
   youtube_search: "YouTube'da aradı",
   youtube_liked: "Beğenilen videolara baktı",
   youtube_my_playlists: "YouTube listelerine baktı",

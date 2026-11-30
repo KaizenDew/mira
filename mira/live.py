@@ -595,7 +595,7 @@ class LiveBridge:
         if self._untrusted and needs_confirmation_after_untrusted(name):
             ask = True
         if stay_on_phone and name in phone_mode.PC_PHYSICAL_TOOLS:
-            return json.dumps(phone_mode.skipped_on_pc(name), ensure_ascii=False)
+            return await self.brain._on_phone_instead(name, args, self.send)
         if stay_on_phone and name in phone_mode.PHONE_OPEN_TOOLS:
             opened = await self.brain._open_on_phone(name, args or {}, self.send)
             if opened is not None:

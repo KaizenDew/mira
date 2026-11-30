@@ -75,6 +75,93 @@ def wake_confirmed(result_json: str, min_conf: float = WAKE_MIN_CONF) -> bool:
     return False
 
 
+def wake_words(result_json: str, min_conf: float = WAKE_MIN_CONF) -> tuple[dict, dict] | None:
+    """İlk aşamanın bulduğu "hey" + "mira/meera" kelimeleri (zamanlarıyla); yoksa None."""
+    try:
+        words = json.loads(result_json).get("result") or []
+    except ValueError:
+        return None
+    for a, b in zip(words, words[1:]):
+        if a.get("word") == "hey" and b.get("word") in {"mira", "meera"}:
+            if min(float(a.get("conf", 0)), float(b.get("conf", 0))) >= min_conf:
+                return a, b
+    return None
+
+
+# İkinci aşama: aynı ses listesiz (serbest) çözülünce "mira"ya benzeyen bir kelime duyulmalı.
+# Gerçek "Hey Mira" serbest çözümde "hey mira / mirror / myra / meta" olur; "Hey Melis", "hey Mila",
+# "hey bir dakika" ise "melissa", "mila", "medicine" gibi başka kelimelere gider. Video ve sohbetle
+# yapılan ölçümde yanlış uyanma saatte ~42'den 0'a indi (telefondaki WakeWord.kt ile aynı kural).
+MIRA_LIKE = frozenset({
+    "mira", "meera", "mirror", "myra", "meta", "nita", "mirra", "amira", "mera", "miro", "mirah", "nira",
+    "kira", "lira", "neera", "meara",
+})
+MIRA_ENDINGS = ("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nida", "nita", "meta")
+VERIFY_BEFORE = 0.25  # "hey"den önce alınan ses (sn)
+VERIFY_AFTER = 0.35  # "mira"dan sonra alınan ses (sn)
+WAKE_BUFFER_SECONDS = 20.0  # tanıyıcıya verilen sesin en fazla bu kadarı tutulur
+
+
+def mira_like(free_text: str) -> bool:
+    return any(w in MIRA_LIKE or w.endswith(MIRA_ENDINGS) for w in (free_text or "").lower().split())
+
+
+def verify_segment(audio: bytes, dropped_samples: int, hey: dict, mira: dict) -> bytes:
+    """Tanıyıcıya verilen sesten (baştan atılan örnek sayısıyla) "hey ... mira" kısmını keser."""
+    start = max(0, int((float(hey["start"]) - VERIFY_BEFORE) * RATE_IN) - dropped_samples)
+    end = max(start, int((float(mira["end"]) + VERIFY_AFTER) * RATE_IN) - dropped_samples)
+    return audio[start * 2 : end * 2]
+
+
+class WakeDetector:
+    """İki aşamalı "Hey Mira": kısa listeyle yakalar, şüpheli anı serbest tanımayla doğrular."""
+
+    def __init__(self, model: Any) -> None:
+        from vosk import KaldiRecognizer
+
+        self.model = model
+        self.rec = KaldiRecognizer(model, RATE_IN, json.dumps(WAKE_GRAMMAR))
+        self.rec.SetWords(True)
+        self.audio = bytearray()  # son Reset'ten beri tanıyıcıya verilen ses
+        self.dropped = 0  # tampondan baştan atılan örnek sayısı (kelime zamanları baştan sayılır)
+
+    def reset(self) -> None:
+        self.rec.Reset()
+        self.audio.clear()
+        self.dropped = 0
+
+    def feed(self, pcm: bytes) -> bool:
+        self.audio += pcm
+        limit = int(WAKE_BUFFER_SECONDS * RATE_IN) * 2
+        if len(self.audio) > limit:
+            cut = len(self.audio) - limit
+            del self.audio[:cut]
+            self.dropped += cut // 2
+        if self.rec.AcceptWaveform(pcm):
+            return self._check(self.rec.Result())
+        partial = json.loads(self.rec.PartialResult()).get("partial", "")
+        # Anlık sonuçta göründüyse son kararı hemen iste: hem hızlı hem arka plan sesinde daha isabetli
+        if "hey mira" in partial or "hey meera" in partial:
+            return self._check(self.rec.FinalResult())
+        return False
+
+    def _check(self, result_json: str) -> bool:
+        found = wake_words(result_json)
+        if found is None:
+            return False
+        from vosk import KaldiRecognizer
+
+        seg = verify_segment(bytes(self.audio), self.dropped, *found)
+        free = KaldiRecognizer(self.model, RATE_IN)
+        silence = bytes(2 * int(0.2 * RATE_IN))
+        free.AcceptWaveform(silence + seg + silence)
+        text = json.loads(free.FinalResult()).get("text", "")
+        if mira_like(text):
+            return True
+        log.info("Hey Mira'ya benzeyen ses doğrulanmadı (duyulan: %r)", text)
+        return False
+
+
 class NoiseGate:
     """Ortam gürültüsünün belirgin üstünde ses gelince açılır; sessizlikte tanıyıcı çalışmasın."""
 
@@ -362,14 +449,13 @@ class DesktopVoice:
 
     # -------- uyandırma döngüsü (ayrı iş parçacığı)
     def wake_loop(self) -> None:
-        from vosk import KaldiRecognizer, Model, SetLogLevel
+        from vosk import Model, SetLogLevel
 
         SetLogLevel(-1)  # Vosk'un ayrıntılı günlüğü kapalı
         if self._wake_model is None:
             path = ensure_model(self.data / "vosk-wake", *WAKE_MODEL, copy_from=ANDROID_WAKE_MODEL)
             self._wake_model = Model(str(path))
-        rec = KaldiRecognizer(self._wake_model, RATE_IN, json.dumps(WAKE_GRAMMAR))
-        rec.SetWords(True)
+        rec = WakeDetector(self._wake_model)
         gate = NoiseGate()
         pre: deque[bytes] = deque(maxlen=PRE_ROLL_FRAMES)
         while True:
@@ -377,7 +463,7 @@ class DesktopVoice:
                 time.sleep(0.1)
                 pre.clear()
                 gate.is_open = False
-                rec.Reset()
+                rec.reset()
                 continue
             pcm = self.mic.read() if self.mic else None
             if pcm is None:
@@ -391,17 +477,15 @@ class DesktopVoice:
                             break
                     pre.clear()
                 if self._feed(rec, pcm):
-                    rec.Reset()
+                    rec.reset()
             else:
                 if gate.is_open:
                     gate.is_open = False
-                    rec.Reset()
+                    rec.reset()
                 pre.append(pcm)
 
-    def _feed(self, rec: Any, pcm: bytes) -> bool:
-        text = rec.Result() if rec.AcceptWaveform(pcm) else rec.PartialResult()
-        # Kısmi sonuçta kelime güveni yok; yalnızca tam sonuçlar doğrulanır
-        if '"result"' in text and wake_confirmed(text):
+    def _feed(self, rec: WakeDetector, pcm: bytes) -> bool:
+        if rec.feed(pcm):
             if self._browser_listening():
                 log.info("Hey Mira duyuldu ama tarayıcıdaki Mira dinliyor; ona bırakıldı")
                 return True

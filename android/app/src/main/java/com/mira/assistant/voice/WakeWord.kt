@@ -24,6 +24,11 @@ import kotlin.math.max
  * Tanıyıcı yalnızca küçük bir kelime listesiyle çalışır. "hey mira" dışındaki kelimeler,
  * "hemen", "hey Melis" gibi benzer seslerin "hey mira"ya zorlanmasını engelleyen tuzaklardır.
  * Bilgisayarda Mira'nın Türkçe sesleriyle denendi: 24/24 doğru, 60 benzer cümlede 0 yanlış.
+ *
+ * İkinci aşama (2026-11-29): video ya da sohbet sesinde "Hey Melis", "hey Mila", "hey bir dakika"
+ * kısa listeyle "hey mira"ya benziyordu (saatte ~42 yanlış uyanma). Artık şüpheli an listesiz
+ * (serbest) tanımayla bir kez daha çözülür; "mira"ya benzeyen bir kelime duyulmazsa uyanılmaz.
+ * Bilgisayardaki mira/desktop_voice.py ile aynı kural; ölçümde yanlış uyanma 0'a indi.
  */
 class WakeWord(
     private val context: Context,
@@ -36,6 +41,11 @@ class WakeWord(
     @Volatile private var paused = false
     private var thread: Thread? = null
     private var record: AudioRecord? = null
+
+    // Son sıfırlamadan beri tanıyıcıya verilen ses (yalnızca dinleme iş parçacığı kullanır)
+    private val heard = ShortArray(BUFFER_SAMPLES)
+    private var heardLen = 0
+    private var dropped = 0L // tampondan baştan atılan örnek; kelime zamanları baştan sayılır
 
     fun start() {
         if (running) return
@@ -93,7 +103,7 @@ class WakeWord(
                     preRoll.clear()
                     gateOpen = false
                     openUntil = 0L
-                    recognizer.reset()
+                    resetAll(recognizer)
                 }
                 val rec = openRecord() ?: run { Thread.sleep(2000); null } ?: continue
                 val n = rec.read(frame, 0, FRAME)
@@ -141,7 +151,7 @@ class WakeWord(
                 } else {
                     if (gateOpen) {
                         gateOpen = false
-                        recognizer.reset()
+                        resetAll(recognizer)
                     }
                     preRoll.addLast(chunk)
                     while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
@@ -157,19 +167,61 @@ class WakeWord(
         }
     }
 
-    /** true: "hey mira" duyuldu. */
+    /** true: "hey mira" duyuldu ve serbest tanımayla doğrulandı. */
     private fun feed(recognizer: Recognizer, chunk: ShortArray): Boolean {
+        remember(chunk)
         return if (recognizer.acceptWaveForm(chunk, chunk.size)) {
-            confirmed(recognizer.result)
+            verified(recognizer.result)
         } else {
             val partial = JSONObject(recognizer.partialResult).optString("partial")
             // Anlık sonuçta göründüyse son kararı hemen iste: hem hızlı hem daha isabetli
-            KEYS.any { it in partial } && confirmed(recognizer.finalResult)
+            KEYS.any { it in partial } && verified(recognizer.finalResult)
         }
     }
 
-    private fun wake(recognizer: Recognizer) {
+    private fun remember(chunk: ShortArray) {
+        if (heardLen + chunk.size > heard.size) {
+            val cut = heardLen + chunk.size - heard.size
+            System.arraycopy(heard, cut, heard, 0, heardLen - cut)
+            heardLen -= cut
+            dropped += cut
+        }
+        System.arraycopy(chunk, 0, heard, heardLen, chunk.size)
+        heardLen += chunk.size
+    }
+
+    private fun resetAll(recognizer: Recognizer) {
         recognizer.reset()
+        heardLen = 0
+        dropped = 0
+    }
+
+    private fun verified(json: String): Boolean {
+        val (hey, mira) = candidate(json) ?: return false
+        val start = (((hey.optDouble("start") - VERIFY_BEFORE) * RATE).toLong() - dropped).coerceIn(0, heardLen.toLong()).toInt()
+        val end = (((mira.optDouble("end") + VERIFY_AFTER) * RATE).toLong() - dropped).coerceIn(start.toLong(), heardLen.toLong()).toInt()
+        val pad = RATE / 5
+        val seg = ShortArray(pad + (end - start) + pad)
+        System.arraycopy(heard, start, seg, pad, end - start)
+        val text = try {
+            val free = Recognizer(loadModel(context), RATE.toFloat())
+            try {
+                free.acceptWaveForm(seg, seg.size)
+                JSONObject(free.finalResult).optString("text")
+            } finally {
+                free.close()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "doğrulama yapılamadı", e)
+            return false
+        }
+        if (miraLike(text)) return true
+        Log.i(TAG, "Hey Mira'ya benzeyen ses doğrulanmadı: $text")
+        return false
+    }
+
+    private fun wake(recognizer: Recognizer) {
+        resetAll(recognizer)
         pause() // oturum bitince servis yeniden başlatır
         onWake()
     }
@@ -225,6 +277,18 @@ class WakeWord(
         private const val MIN_LEVEL = 90f
         private const val ZERO_FRAMES_BLOCKED = 100 // 10 sn
         private const val MIN_CONF = 0.3
+        private const val VERIFY_BEFORE = 0.25 // "hey"den önce alınan ses (sn)
+        private const val VERIFY_AFTER = 0.35 // "mira"dan sonra alınan ses (sn)
+        private const val BUFFER_SAMPLES = RATE * 20 // en fazla 20 sn ses tutulur
+        private val MIRA_LIKE = setOf(
+            "mira", "meera", "mirror", "myra", "meta", "nita", "mirra", "amira", "mera", "miro", "mirah", "nira",
+            "kira", "lira", "neera", "meara",
+        )
+        private val MIRA_ENDINGS = listOf("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nida", "nita", "meta")
+
+        /** Serbest tanımada "mira"ya benzeyen bir kelime var mı (mira/desktop_voice.py mira_like ile aynı). */
+        fun miraLike(freeText: String): Boolean =
+            freeText.lowercase().split(' ').any { w -> w in MIRA_LIKE || MIRA_ENDINGS.any { w.endsWith(it) } }
         private val KEYS = listOf("hey mira", "hey meera")
 
         private val GRAMMAR = JSONObject.wrap(
@@ -234,16 +298,17 @@ class WakeWord(
             )
         )!!.toString()
 
-        private fun confirmed(json: String): Boolean {
-            val words = JSONObject(json).optJSONArray("result") ?: return false
+        /** İlk aşama: "hey" + "mira/meera" art arda ve yeterince emin (zamanlarıyla). */
+        private fun candidate(json: String): Pair<JSONObject, JSONObject>? {
+            val words = JSONObject(json).optJSONArray("result") ?: return null
             for (i in 0 until words.length() - 1) {
                 val a = words.getJSONObject(i)
                 val b = words.getJSONObject(i + 1)
                 if (a.optString("word") == "hey" && b.optString("word") in setOf("mira", "meera") &&
                     minOf(a.optDouble("conf"), b.optDouble("conf")) >= MIN_CONF
-                ) return true
+                ) return a to b
             }
-            return false
+            return null
         }
 
         @Volatile private var cached: Model? = null

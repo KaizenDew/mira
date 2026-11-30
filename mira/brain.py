@@ -85,20 +85,35 @@ _ACTION_HINTS = (
     "takvim", "toplantı", "etkinlik", "randevu", "görev", "mail", "e-posta", "eposta", "gelen kutu", "abone", "rehber", "numara", "drive", "adım", "uyku", "uyudu", "nabız", "nabz", "kalori", "kilo",
     # Anlık veri istekleri: cevap mutlaka araçtan gelmeli, geçmiş mesajdan kopyalanmamalı
     "durum", "tara", "cpu", "ram", "bellek", "pil", "disk", "ağ bağlantı", "ağ bilgi", "internet", "wifi", "ne çalıyor", "ekranım",
+    # Bilgisayar işlemleri: araçsız "kilitlendi", "çalıştırıldı", "dosya oluşturuldu" denemesin
+    "kilitle", "çalıştır", "powershell", "komut", "dosya", "klasör", "masaüstü", "uygulama", "pencere",
 )
 _CLAIM_HINTS = (
     "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
     "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı", "tamamlandı", "yaptım", "silindi", "sildim",
+    "kapatıldı", "kapattım", "kapandı", "kilitlendi", "kilitledim", "çalıştırıldı", "çalıştırdım",
+    "oluşturuldu", "oluşturdum", "yazıldı", "yazdım", "gönderildi", "gönderdim", "değiştirildi", "değiştirdim",
+    "taşındı", "taşıdım", "kopyalandı", "kopyaladım", "durduruldu", "durdurdum", "duraklatıldı",
+    "kısıldı", "kıstım", "yükseltildi", "artırıldı", "azaltıldı", "eklendi", "ekledim",
+)
+# Sohbet geçmişinde yalnızca cevap metinleri durur, araç çağrıları durmaz. Model geçmişteki
+# "Bilgisayar kilitlendi." gibi bir cevabı görüp aynısını araçsız tekrarlamasın.
+HISTORY_NOTE = (
+    "Not: Yukarıdaki geçmiş yalnızca cevap metinlerini içerir; o cevaplarda kullanılan araç çağrıları gösterilmez. "
+    "Yeni istekteki her işlemi (açma, kapatma, kilitleme, komut çalıştırma, dosya yazma, ayar değiştirme) ve her güncel "
+    "veriyi (ses seviyesi, sistem durumu, hava, dosya listesi) ŞİMDİ uygun aracı çağırarak yap. Geçmişteki bir cevabı, "
+    "çıktıyı ya da sayıyı kopyalama; aracı çağırmadan bir işin yapıldığını asla söyleme."
 )
 # Araç çağırmadan sistem SAYISI söylemek = uydurma ("CPU %11", "RAM kullanımı yüzde 40", "pil: 80").
 # Yalnızca kelimenin geçmesi ("CPU nedir?") uydurma sayılmaz.
 _METRIC_CLAIM_RE = re.compile(
-    r"(?<!\w)(?:cpu|işlemci|ram|bellek|pil|batarya|disk)\w*"  # ölçüm adı (+ Türkçe ek)
-    r"(?:\s+\w+)?"  # isteğe bağlı tek kelime: "kullanımı", "seviyesi"
+    r"(?<!\w)(?:cpu|işlemci|ram|bellek|pil|batarya|disk|ses|parlaklık)\w*"  # ölçüm adı (+ Türkçe ek)
+    r"(?:\s+\w+){0,2}"  # en çok iki ara kelime: "kullanımı", "seviyesi", "şu an"
     r"\s*[:=]?\s*(?:%|yüzde)?\s*\d"
 )
 # "aç"/"çal" ön ekleri bilgi isteklerini ("açıkla", "çalışıyor mu") yakalamasın
-_ACTION_EXCLUDE = ("açıkla", "açıklama", "çalış")
+# "çalıştır" ise bir eylemdir; yalnızca "çalışıyor", "çalışma" gibi biçimler dışarıda kalır.
+_ACTION_EXCLUDE = ("açıkla", "açıklama", "çalış(?!tır|tir)")
 
 
 def _prefix_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
@@ -107,7 +122,7 @@ def _prefix_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
 
 _ACTION_RE = _prefix_pattern(_ACTION_HINTS)
 _CLAIM_RE = _prefix_pattern(_CLAIM_HINTS)
-_EXCLUDE_RE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w) for w in _ACTION_EXCLUDE) + r")\w*")
+_EXCLUDE_RE = re.compile(r"(?<!\w)(?:" + "|".join(_ACTION_EXCLUDE) + r")\w*")
 
 
 def _turkish_lower(text: str) -> str:
@@ -391,6 +406,8 @@ class MiraBrain:
             "kendi görünmez tarayıcınla arar, sayfaları okur, en iyisini ekranda açar. Sonucu bir cümlede neden o sayfayı seçtiğinle söyle; "
             "found=false ise tam bulamadığını dürüstçe belirt. Satın alma, giriş yapma ya da form gönderme YAPAMAZSIN.\n"
             "- 'Telefona aktar', 'telefondan devam edeyim', 'bilgisayarda aç', 'müziği telefona geçir' gibi isteklerde `handoff` çağır.\n"
+            "- TELEFONUN sesi, zili (sessiz/titreşim), feneri, şarjı, alarmı ya da zamanlayıcısı istenirse `phone_control` çağır; "
+            "bilgisayarın sesi için `set_volume`. 'Telefonun sesini kontrol edemiyorum' deme.\n"
             "- 'Ekranımı izle', 'hata görürsen söyle', 'bitince haber ver' denirse `watch_screen_start`, 'izlemeyi bırak' denirse `watch_screen_stop` çağır. "
             "Kullanıcı açıkça istemedikçe ekran izlemeyi başlatma."
             "\n- Kullanıcı 'şunu hatırla', 'unutma' derse ya da kendisi hakkında kalıcı bir bilgi paylaşırsa `remember` ile kaydet; "
@@ -579,6 +596,15 @@ class MiraBrain:
         handoff.remember_url(url, "phone" if on_phone else "pc", found.get("title", ""))
         return {**found, "note": web.UNTRUSTED_NOTE}
 
+    async def _on_phone_instead(self, name: str, args: dict[str, Any] | None, on_event: EventCallback) -> str:
+        """Telefondan istenen bilgisayar işi: telefonda karşılığı varsa (ses, parlaklık, medya) telefonda yap."""
+        equivalent = phone_mode.phone_equivalent(name, args)
+        if equivalent is not None and "phone_control" in self.extra_tools:
+            result = await self.extra_tools["phone_control"](equivalent, {"from_phone": True, "on_phone": True, "on_event": on_event})
+            result["note"] = f"Telefondan istendiği için `{name}` bilgisayarda değil, TELEFONDA yapıldı (phone_control {equivalent['action']})."
+            return json.dumps(result, ensure_ascii=False)
+        return json.dumps(phone_mode.skipped_on_pc(name), ensure_ascii=False)
+
     async def _open_on_phone(self, name: str, args: dict[str, Any], on_event: EventCallback) -> str | None:
         """Telefona yönlendirilen araç. None: normal çalıştırılsın (ör. Spotify, telefon modunu kendi bilir)."""
         if name == "open_url":
@@ -635,6 +661,7 @@ class MiraBrain:
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": self._build_system_prompt(user_text) + (phone_mode.PROMPT if phone else "")},
             *history,
+            *([{"role": "system", "content": HISTORY_NOTE}] if history else []),
             {"role": "user", "content": user_content},
         ]
         routines = self.memory.list_routines()
@@ -892,7 +919,7 @@ class MiraBrain:
                 elif blocked_msg:
                     result_str = json.dumps({"ok": False, "error": blocked_msg}, ensure_ascii=False)
                 elif stay_on_phone and tc["name"] in phone_mode.PC_PHYSICAL_TOOLS:
-                    result_str = json.dumps(phone_mode.skipped_on_pc(tc["name"]), ensure_ascii=False)
+                    result_str = await self._on_phone_instead(tc["name"], parsed_args, on_event)
                 elif stay_on_phone and tc["name"] in phone_mode.PHONE_OPEN_TOOLS and (
                     phone_result := await self._open_on_phone(tc["name"], parsed_args or {}, on_event)
                 ) is not None:

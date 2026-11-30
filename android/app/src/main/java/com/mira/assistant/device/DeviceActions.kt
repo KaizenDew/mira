@@ -19,6 +19,16 @@ import android.provider.CallLog
 import android.content.ContentUris
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
+import android.provider.MediaStore
+import android.view.KeyEvent
 import java.util.Locale
 
 /** CommandParser'ın bulduğu komutu telefonda çalıştırır ve kısa bir cevap döner. */
@@ -41,6 +51,218 @@ class DeviceActions(private val context: Context) {
             is Command.Volume -> volume(command.step, command.percent)
             is Command.Ringer -> ringer(command.mode)
         }
+    }
+
+    /**
+     * Sunucudan gelen `phone_control` komutu (canlı sohbet, bilgisayardan istek ya da kalıba uymayan cümle).
+     * (başarılı mı, kullanıcıya söylenecek kısa metin). Eylem adları mira/phone_control.py ACTIONS ile aynıdır.
+     */
+    fun control(action: String, value: String): Pair<Boolean, String> = when (action) {
+        "volume_get" -> volumeNow()?.let { true to "Telefonun sesi %$it." } ?: (false to "Ses ayarına ulaşılamadı.")
+        "volume_up" -> true to volume(1, null)
+        "volume_down" -> true to volume(-1, null)
+        "mute" -> true to volume(0, null)
+        "volume_set" -> percent(value)?.let { true to volume(0, it) } ?: (false to "Ses için 0-100 arası bir değer gerekli.")
+        "ringer_silent" -> true to ringer(RingerMode.Silent)
+        "ringer_vibrate" -> true to ringer(RingerMode.Vibrate)
+        "ringer_normal" -> true to ringer(RingerMode.Normal)
+        "dnd_on" -> doNotDisturb(true)
+        "dnd_off" -> doNotDisturb(false)
+        "media_play_pause" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "Oynat/duraklat gönderildi.")
+        "media_next" -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT, "Sonraki parçaya geçildi.")
+        "media_previous" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Önceki parçaya geçildi.")
+        "media_stop" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE, "Müzik durduruldu.")
+        "brightness_set" -> percent(value)?.let(::brightness) ?: (false to "Parlaklık için 0-100 arası bir değer gerekli.")
+        "brightness_auto" -> systemSetting { Settings.System.putInt(it, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC); "Otomatik parlaklık açıldı." }
+        "screen_timeout" -> value.toIntOrNull()?.takeIf { it in 15..1800 }?.let { s ->
+            systemSetting { Settings.System.putInt(it, Settings.System.SCREEN_OFF_TIMEOUT, s * 1000); "Ekran ${duration(s).removeSuffix("lik").removeSuffix("lık")} sonra kapanacak." }
+        } ?: (false to "Ekran kapanma süresi 15 saniye ile 30 dakika arasında olmalı.")
+        "torch_on" -> torch(true).let { (it == "Fener açıldı.") to it }
+        "torch_off" -> torch(false).let { (it == "Fener kapatıldı.") to it }
+        "battery" -> battery().let { !it.startsWith("Pil bilgisi") to it }
+        "status" -> true to status()
+        "find_phone" -> findPhone()
+        "open_settings" -> openSettings(value)
+        "camera_photo" -> opened(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Kamera açıldı.", "Kamera uygulaması bulunamadı.")
+        "camera_selfie" -> opened(
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                // Ön kamera için resmi bir ek yok; yaygın kamera uygulamalarının tanıdığı ekler
+                .putExtra("android.intent.extras.CAMERA_FACING", 1)
+                .putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                .putExtra("android.intent.extra.USE_FRONT_CAMERA", true),
+            "Ön kamera açıldı.",
+            "Kamera uygulaması bulunamadı.",
+        )
+        "camera_video" -> opened(Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA), "Video kamerası açıldı.", "Kamera uygulaması bulunamadı.")
+        "timer" -> value.toIntOrNull()?.takeIf { it in 1..86_400 }?.let { s -> timer(s).let { it.endsWith("kuruldu.") to it } }
+            ?: (false to "Zamanlayıcı süresi geçersiz.")
+        "alarm" -> Regex("^(\\d{1,2})[:.](\\d{2})$").find(value.trim())?.let { m ->
+            val h = m.groupValues[1].toInt()
+            val min = m.groupValues[2].toInt()
+            if (h > 23 || min > 59) null else alarm(h, min).let { it.endsWith("kuruldu.") to it }
+        } ?: (false to "Alarm saati geçersiz.")
+        "show_alarms" -> opened(Intent(AlarmClock.ACTION_SHOW_ALARMS), "Alarmlar açıldı.", "Saat uygulaması bulunamadı.")
+        "show_timers" -> opened(Intent(AlarmClock.ACTION_SHOW_TIMERS), "Zamanlayıcılar açıldı.", "Saat uygulaması bulunamadı.")
+        "dismiss_alarm" -> opened(
+            Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT),
+            "Sıradaki alarm kapatıldı.",
+            "Saat uygulaması alarm kapatmayı desteklemiyor.",
+        )
+        "snooze_alarm" -> opened(Intent(AlarmClock.ACTION_SNOOZE_ALARM), "Alarm ertelendi.", "Çalan bir alarm yok ya da saat uygulaması desteklemiyor.")
+        "call" -> callTarget(value)
+        "call_back" -> callBack(false).let { (it.endsWith("aranıyor.") || it.endsWith("dokun.")) to it }
+        "sms" -> message(value, whatsapp = false)
+        "whatsapp" -> message(value, whatsapp = true)
+        "navigate" -> navigate(value).let { it.endsWith("açılıyor.") to it }
+        "open_app" -> openApp(value).let { it.endsWith("açılıyor.") to it }
+        else -> false to "Bu telefon komutunu tanımıyorum: $action"
+    }
+
+    private fun percent(value: String): Int? = value.trim().removeSuffix("%").toDoubleOrNull()?.toInt()?.takeIf { it in 0..100 }
+
+    private fun opened(intent: Intent, ok: String, fail: String): Pair<Boolean, String> =
+        if (launch(intent)) true to ok else false to fail
+
+    private fun volumeNow(): Int? {
+        val am = context.getSystemService(AudioManager::class.java) ?: return null
+        val stream = AudioManager.STREAM_MUSIC
+        return am.getStreamVolume(stream) * 100 / am.getStreamMaxVolume(stream).coerceAtLeast(1)
+    }
+
+    private fun mediaKey(code: Int, done: String): Pair<Boolean, String> {
+        val am = context.getSystemService(AudioManager::class.java) ?: return false to "Ses ayarına ulaşılamadı."
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        return true to done
+    }
+
+    private fun doNotDisturb(on: Boolean): Pair<Boolean, String> {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false to "Bildirim ayarına ulaşılamadı."
+        if (!nm.isNotificationPolicyAccessGranted) {
+            launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            return false to "Rahatsız Etmeyin için açılan ekranda Mira'ya izin ver, sonra tekrar söyle."
+        }
+        nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
+        return true to if (on) "Rahatsız Etmeyin açıldı." else "Rahatsız Etmeyin kapatıldı."
+    }
+
+    /** Parlaklık ve ekran süresi gibi sistem ayarları: "sistem ayarlarını değiştirme" izni gerekir. */
+    private fun systemSetting(write: (android.content.ContentResolver) -> String): Pair<Boolean, String> {
+        if (!Settings.System.canWrite(context)) {
+            launch(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
+            return false to "Bunu yapabilmem için açılan ekranda Mira'ya 'sistem ayarlarını değiştirme' izni ver."
+        }
+        return runCatching { true to write(context.contentResolver) }
+            .getOrElse { false to "Ayar değiştirilemedi: ${it.message}" }
+    }
+
+    private fun brightness(percent: Int): Pair<Boolean, String> = systemSetting { resolver ->
+        Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+        Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, (percent * 255 + 50) / 100)
+        "Ekran parlaklığı %$percent."
+    }
+
+    private fun status(): String {
+        val parts = mutableListOf(battery().removeSuffix("."))
+        volumeNow()?.let { parts += "medya sesi %$it" }
+        context.getSystemService(AudioManager::class.java)?.let { am ->
+            parts += when (am.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> "zil sessiz"
+                AudioManager.RINGER_MODE_VIBRATE -> "zil titreşimde"
+                else -> "zil açık"
+            }
+        }
+        context.getSystemService(ConnectivityManager::class.java)?.let { cm ->
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            parts += when {
+                caps == null -> "internet yok"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi'a bağlı"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobil veride"
+                else -> "internete bağlı"
+            }
+        }
+        val stat = StatFs(Environment.getDataDirectory().path)
+        parts += "boş alan ${stat.availableBytes / 1_000_000_000} GB"
+        return parts.joinToString(", ") + "."
+    }
+
+    /** "Telefonum nerede?": sessizde bile alarm sesiyle 20 saniye çalar. */
+    private fun findPhone(): Pair<Boolean, String> {
+        val am = context.getSystemService(AudioManager::class.java) ?: return false to "Ses ayarına ulaşılamadı."
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val tone = RingtoneManager.getRingtone(context, uri) ?: return false to "Çalacak bir ses bulunamadı."
+        val before = am.getStreamVolume(AudioManager.STREAM_ALARM)
+        am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+        tone.audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+        tone.play()
+        Handler(Looper.getMainLooper()).postDelayed({
+            tone.stop()
+            am.setStreamVolume(AudioManager.STREAM_ALARM, before, 0)
+        }, 20_000)
+        return true to "Telefon 20 saniye boyunca yüksek sesle çalıyor."
+    }
+
+    private fun openSettings(page: String): Pair<Boolean, String> {
+        val (action, label) = when (page) {
+            "wifi" -> Settings.Panel.ACTION_WIFI to "Wi-Fi"
+            "internet", "mobile_data" -> Settings.Panel.ACTION_INTERNET_CONNECTIVITY to "İnternet"
+            "nfc" -> Settings.Panel.ACTION_NFC to "NFC"
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS to "Bluetooth"
+            "hotspot" -> "android.settings.TETHER_SETTINGS" to "Erişim noktası"
+            "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS to "Uçak modu"
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS to "Konum"
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS to "Ekran"
+            "sound" -> Settings.ACTION_SOUND_SETTINGS to "Ses"
+            "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY to "Pil"
+            "notifications" -> "android.settings.NOTIFICATION_SETTINGS" to "Bildirim"
+            "apps" -> Settings.ACTION_APPLICATION_SETTINGS to "Uygulama"
+            "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS to "Depolama"
+            else -> Settings.ACTION_SETTINGS to "Ayarlar"
+        }
+        if (launch(Intent(action))) return true to "$label ayarları açıldı."
+        // Üretici ekranı yoksa (ör. erişim noktası) kablosuz ayarlarına, o da yoksa ana ayarlara düş
+        if (launch(Intent(Settings.ACTION_WIRELESS_SETTINGS)) || launch(Intent(Settings.ACTION_SETTINGS))) {
+            return true to "$label ekranı bu telefonda doğrudan açılamadı; ayarlar açıldı."
+        }
+        return false to "Ayarlar açılamadı."
+    }
+
+    private fun callTarget(target: String): Pair<Boolean, String> {
+        val digitsOnly = target.replace(Regex("[\\s()-]"), "")
+        if (Regex("^\\+?\\d{3,15}$").matches(digitsOnly)) {
+            return dial(spaced(digitsOnly), digitsOnly, false).let { (it != "Arama yapılamadı.") to it }
+        }
+        val said = call(target.substringBefore('\'').lowercase(tr), false) ?: return false to "Rehberde \"$target\" adında birini bulamadım."
+        return (said.endsWith("aranıyor.") || said.endsWith("dokun.")) to said
+    }
+
+    /** "kişi|mesaj": mesaj yazılmış olarak açılır, GÖNDER'e kullanıcı basar. */
+    private fun message(value: String, whatsapp: Boolean): Pair<Boolean, String> {
+        val who = value.substringBefore('|').trim().substringBefore('\'') // "Ahmet'e" -> Ahmet
+        val body = value.substringAfter('|', "").trim()
+        val digitsOnly = who.replace(Regex("[\\s()-]"), "")
+        val contact = if (Regex("^\\+?\\d{3,15}$").matches(digitsOnly)) {
+            spaced(digitsOnly) to digitsOnly
+        } else {
+            if (!granted(Manifest.permission.READ_CONTACTS)) return false to "Kişilerini bulabilmem için Mira ayarlarından Kişiler iznini ver."
+            CommandParser.nameStems(who.lowercase(tr)).firstNotNullOfOrNull(::findContact)
+                ?: return false to "Rehberde \"$who\" adında birini bulamadım."
+        }
+        val (label, number) = contact
+        if (whatsapp) {
+            var intl = number.filter(Char::isDigit)
+            if (intl.length == 11 && intl.startsWith("0")) intl = "9$intl" // 05xx -> 905xx
+            if (intl.length == 10 && intl.startsWith("5")) intl = "90$intl"
+            val uri = Uri.parse("https://wa.me/$intl?text=${Uri.encode(body)}")
+            return if (launch(preferred(Intent(Intent.ACTION_VIEW, uri), listOf("com.whatsapp", "com.whatsapp.w4b")))) {
+                true to "WhatsApp'ta $label için mesaj hazır, göndermek için dokun."
+            } else {
+                false to "WhatsApp bulunamadı."
+            }
+        }
+        val sms = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).putExtra("sms_body", body)
+        return if (launch(sms)) true to "$label için SMS hazır, göndermek için dokun." else false to "Mesaj uygulaması bulunamadı."
     }
 
     private fun timer(seconds: Int): String {

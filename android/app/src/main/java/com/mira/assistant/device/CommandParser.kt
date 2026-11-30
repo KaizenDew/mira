@@ -124,6 +124,8 @@ object CommandParser {
                 val pct = Regex("(?:yüzde|%)\\s*(\\d{1,3})").find(digits(t))?.groupValues?.get(1)?.toInt()
                 when {
                     pct != null && pct in 0..100 -> Command.Volume(0, pct)
+                    "sonuna kadar" in t || "en yüksek" in t || "maksimum" in t -> Command.Volume(0, 100)
+                    "yarıya" in t -> Command.Volume(0, 50)
                     "kıs" in t || "azalt" in t || "düşür" in t -> Command.Volume(-1)
                     "kapat" in t -> Command.Volume(0)
                     "aç" in t || "artır" in t || "yükselt" in t -> Command.Volume(1)
@@ -180,7 +182,8 @@ object CommandParser {
     /** Kişi adındaki ek: "annemi" -> annemi, annem; "ahmet'i" zaten ayrıldı. */
     fun nameStems(name: String): List<String> {
         val out = linkedSetOf(name)
-        for (suffix in listOf("yi", "yı", "yu", "yü", "ni", "nı", "nu", "nü", "i", "ı", "u", "ü")) {
+        // Belirtme ("annemi") ve yönelme ("anneme", "ahmet'e" -> mesaj ve WhatsApp'ta) ekleri
+        for (suffix in listOf("yi", "yı", "yu", "yü", "ni", "nı", "nu", "nü", "ye", "ya", "i", "ı", "u", "ü", "e", "a")) {
             if (name.length > suffix.length + 2 && name.endsWith(suffix)) out += name.dropLast(suffix.length)
         }
         return out.toList()

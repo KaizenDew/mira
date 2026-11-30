@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- "Telefonu sessize al": tam sessiz için Rahatsız Etmeyin erişimi -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Ekran parlaklığı: kullanıcı "sistem ayarlarını değiştirme" iznini ayrıca verir -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- "Hey Mira": arka planda telefonda dinleme, açılışta yeniden başlama, kilit ekranında panel -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -24,6 +27,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Uygulama içi güncelleme: bilgisayardaki yeni sürümü silmeden üzerine kurar -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -100,6 +105,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".core.InstallResultReceiver"
+            android:exported="false" />
 
         <!-- Hızlı ayarlar kutucuğu -->
         <service
