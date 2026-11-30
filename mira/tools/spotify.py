@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 
 from mira.config import Settings
+from mira.tools._proc import PS_UTF8
 from mira.tools import _winproc
 
 SPOTIFY_AUTH_URL = "https://accounts.spotify.com/authorize"
@@ -990,9 +991,11 @@ $out | ConvertTo-Json -Compress
 """
     try:
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
+            ["powershell", "-NoProfile", "-Command", PS_UTF8 + ps_script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=6,
         )
         raw = (res.stdout or "").strip()
@@ -1347,9 +1350,11 @@ Write-Output "NO_BTN"
             "MIRA_ARTIST": (expected_artist or "").strip(),
         }
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_script],
+            ["powershell", "-NoProfile", "-Command", PS_UTF8 + ps_script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=8,
             env=env,
         )
