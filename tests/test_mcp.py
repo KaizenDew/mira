@@ -220,7 +220,7 @@ def test_tool_filter_and_limit(live_manager):
         names = [t["function"]["name"] for t in mgr.schemas()]
         assert names[:2] == ["mcp_a_add", "mcp_a_echo"] and len(names) == 3 and names[2].startswith("mcp_b_")
         status = {s["name"]: s for s in mgr.status()["servers"]}
-        assert status["b"]["hidden_tools"] == 3
+        assert status["b"]["hidden_tools"] == 5  # demo sunucusunun 6 aracından biri açıldı
 
     run_with(mgr, check)
 

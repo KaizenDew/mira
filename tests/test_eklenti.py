@@ -108,7 +108,7 @@ def test_load_good_bad_and_skipped_files(plugins, tmp_path):
     st = {p["name"]: p for p in plugins.status()["plugins"]}
     assert set(st) == {"iyi", "sozdizimi", "bos"}
     assert st["iyi"]["status"] == "ok" and len(st["iyi"]["tools"]) == 5
-    assert st["sozdizimi"]["status"] == "error" and "SyntaxError" in st["sozdizimi"]["error"]
+    assert st["sozdizimi"]["status"] == "error" and "Yazım hatası (satır 1)" in st["sozdizimi"]["error"]
     assert st["bos"]["status"] == "error" and "@arac" in st["bos"]["error"]
     names = {s["function"]["name"] for s in plugins.schemas()}
     assert names == {"ek_selam", "ek_degistir", "ek_bozuk", "ek_haber", "ek_yavas"}

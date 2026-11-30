@@ -1,5 +1,8 @@
 """Testler için küçük bir MCP sunucusu (stdio). Gerçek bir eklentinin nasıl yazıldığına da örnektir."""
 
+import os
+import time
+
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
@@ -28,6 +31,19 @@ def echo(text: str) -> str:
 def boom() -> str:
     """Her zaman hata verir."""
     raise RuntimeError("bilerek bozuldu")
+
+
+@server.tool()
+def crash() -> str:
+    """Sunucuyu bilerek çökertir (yeniden bağlanmayı denemek için)."""
+    os._exit(3)
+
+
+@server.tool()
+def slow(seconds: float) -> str:
+    """Verilen süre kadar bekler (zaman aşımını denemek için)."""
+    time.sleep(seconds)
+    return "bitti"
 
 
 if __name__ == "__main__":

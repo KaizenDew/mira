@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,8 @@ PREFIX = "mcp_"
 DEFAULT_MAX_TOOLS = 40
 DEFAULT_TIMEOUT = 60.0
 START_TIMEOUT = 45.0
+MAX_RESTARTS = 3  # kendiliğinden yeniden başlatma sınırı...
+RESTART_WINDOW = 300.0  # ...bu kadar saniye içinde
 MAX_RESULT_CHARS = 8000
 _NAME_OK = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -92,6 +95,9 @@ class _ServerState:
     task: asyncio.Task[None] | None = None
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    restarts: list[float] = field(default_factory=list)  # kendiliğinden yeniden başlatma zamanları
+    restart_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    restarting: bool = False  # yeniden başlarken araçları listede kalır; gelen çağrı açılmasını bekler
 
 
 # ---------------------------------------------------------------- ayar dosyası
@@ -155,7 +161,7 @@ def parse_server(name: str, raw: Any) -> ServerConfig:
         tools=tools,
         auto_approve=auto_approve,
         disabled=bool(raw.get("disabled", False)),
-        timeout=max(5.0, min(timeout, 600.0)),
+        timeout=max(1.0, min(timeout, 600.0)),
     )
 
 
@@ -166,7 +172,12 @@ def load_config(path: Path) -> tuple[list[ServerConfig], int, list[str]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
-        return [], DEFAULT_MAX_TOOLS, [f"{path.name} okunamadı: {exc}"]
+        hint = ""
+        if isinstance(exc, json.JSONDecodeError) and "escape" in exc.msg:
+            hint = " Windows yollarında \\ yerine / kullan (ör. C:/Users/...) ya da \\\\ yaz."
+        elif isinstance(exc, json.JSONDecodeError):
+            hint = " Virgül, tırnak ya da parantez eksik olabilir; JSON'da yorum satırı kullanılamaz."
+        return [], DEFAULT_MAX_TOOLS, [f"{path.name} okunamadı: {exc}.{hint}"]
     if not isinstance(data, dict):
         return [], DEFAULT_MAX_TOOLS, [f"{path.name}: en dışta bir sözlük olmalı."]
     servers_raw = data.get("mcpServers") or {}
@@ -257,6 +268,25 @@ def result_to_dict(server: str, result: Any) -> dict[str, Any]:
     return out
 
 
+def _leaf(exc: BaseException) -> BaseException:
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
+def _is_closed(exc: BaseException) -> bool:
+    import anyio
+
+    leaf = _leaf(exc)
+    closed = (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream, BrokenPipeError, ConnectionResetError)
+    return isinstance(leaf, closed) or "connection closed" in str(leaf).lower()
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    leaf = _leaf(exc)
+    return isinstance(leaf, TimeoutError) or "timed out" in str(leaf).lower()
+
+
 def _short_error(exc: BaseException) -> str:
     """anyio görev grubu hataları iç içe gelir; en içteki anlamlı mesajı çıkarır."""
     while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
@@ -285,6 +315,8 @@ class McpManager:
         self._servers: dict[str, _ServerState] = {}
         self._tools: dict[str, McpTool] = {}
         self._schemas: list[dict[str, Any]] = []
+        self._lock = asyncio.Lock()
+        self._bg: set[asyncio.Task[bool]] = set()
 
     def configure(self, config_path: Path, log_dir: Path) -> None:
         self.config_path = config_path
@@ -293,6 +325,10 @@ class McpManager:
     # ---- başlatma / durdurma
 
     async def start(self, wait: bool = True) -> None:
+        async with self._lock:
+            await self._start(wait)
+
+    async def _start(self, wait: bool = True) -> None:
         if self.config_path is None:
             return
         configs, self.max_tools, self.config_errors = load_config(self.config_path)
@@ -307,7 +343,9 @@ class McpManager:
             await self.wait_ready()
 
     def _launch(self, st: _ServerState) -> None:
-        st.status, st.error, st.tools = "starting", "", []
+        st.status, st.error = "starting", ""
+        if not st.restarting:
+            st.tools = []
         st.stop, st.ready = asyncio.Event(), asyncio.Event()
         st.task = asyncio.create_task(self._run(st), name=f"mcp-{st.config.name}")
 
@@ -324,6 +362,10 @@ class McpManager:
         self._rebuild()
 
     async def stop(self) -> None:
+        async with self._lock:
+            await self._stop()
+
+    async def _stop(self) -> None:
         for st in self._servers.values():
             st.stop.set()
         tasks = [st.task for st in self._servers.values() if st.task]
@@ -335,8 +377,43 @@ class McpManager:
         self._rebuild()
 
     async def reload(self) -> None:
-        await self.stop()
-        await self.start(wait=True)
+        """Ayar dosyasını yeniden okur. Üst üste basılan "Yeniden yükle"ler sırayla çalışır."""
+        async with self._lock:
+            await self._stop()
+            await self._start(wait=True)
+
+    async def _restart(self, st: _ServerState) -> bool:
+        """Çöken bir sunucuyu yeniden başlatır (5 dakikada en çok 3 kez; sürekli çöken sunucu bırakılır)."""
+        async with st.restart_lock:
+            if st.status == "ready" and st.client is not None:
+                return True  # başka bir çağrı zaten yeniden başlattı
+            if self._servers.get(st.config.name) is not st or st.config.disabled:
+                return False
+            now = time.monotonic()
+            st.restarts = [t for t in st.restarts if now - t < RESTART_WINDOW]
+            if len(st.restarts) >= MAX_RESTARTS:
+                st.status, st.error = "error", "Sunucu üst üste çöktü; Ayarlar'dan yeniden yükle."
+                self._rebuild()
+                return False
+            st.restarts.append(now)
+            st.restarting = True
+            try:
+                st.stop.set()
+                if st.task and not st.task.done():
+                    _done, still = await asyncio.wait({st.task}, timeout=5)
+                    for t in still:
+                        t.cancel()
+                self._launch(st)
+                try:
+                    await asyncio.wait_for(st.ready.wait(), START_TIMEOUT)
+                except TimeoutError:
+                    pass
+                if st.status == "starting":
+                    st.status, st.error = "error", "Sunucu zamanında açılmadı."
+            finally:
+                st.restarting = False
+                self._rebuild()
+            return st.status == "ready"
 
     async def set_enabled(self, name: str, enabled: bool) -> None:
         """mcp.json'daki "disabled" alanını değiştirir ve o sunucuyu açar/kapatır."""
@@ -448,7 +525,7 @@ class McpManager:
         tools: dict[str, McpTool] = {}
         for st in self._servers.values():
             st.hidden_tools = 0
-            if st.status != "ready":
+            if st.status != "ready" and not st.restarting:
                 continue
             for t in st.tools:
                 if len(tools) >= self.max_tools:
@@ -504,11 +581,24 @@ class McpManager:
         if t is None:
             return {"ok": False, "error": f"Bilinmeyen MCP aracı: {name}"}
         st = self._servers.get(t.server)
-        if st is None or st.client is None:
+        if st is None:
             return {"ok": False, "error": f"'{t.server}' MCP sunucusu bağlı değil. Ayarlardan yeniden yükleyebilirsin."}
+        if st.client is None and not await self._restart(st):
+            return {"ok": False, "server": t.server, "error": f"'{t.server}' MCP sunucusu açılamadı: {st.error or 'bağlı değil'}"}
         try:
             result = await st.client.call_tool(t.name, args, read_timeout_seconds=st.config.timeout)
         except Exception as exc:  # noqa: BLE001
+            if _is_closed(exc):
+                # Sunucu kapanmış: bağlantıyı bırak, arka planda yeniden başlat. Çağrı tekrarlanmaz;
+                # sunucuyu çökerten çağrı bir işi yarım yapmış olabilir.
+                st.client, st.status, st.error = None, "error", "Sunucu kapandı; yeniden başlatılıyor."
+                st.restarting = True
+                self._rebuild()
+                self._bg.add(task := asyncio.create_task(self._restart(st)))
+                task.add_done_callback(self._bg.discard)
+                return {"ok": False, "server": t.server, "error": f"'{t.server}' MCP sunucusu kapandı; yeniden başlatılıyor. Biraz sonra tekrar dene."}
+            if _is_timeout(exc):
+                return {"ok": False, "server": t.server, "error": f"'{t.server}' MCP sunucusu {int(st.config.timeout)} saniyede cevap vermedi."}
             return {"ok": False, "server": t.server, "error": _short_error(exc)}
         return result_to_dict(t.server, result)
 

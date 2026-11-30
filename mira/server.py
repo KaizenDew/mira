@@ -362,6 +362,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             if not mcp_start.done():
                 mcp_start.cancel()
             await mcp_manager.stop()
+            await asyncio.to_thread(eklenti_yonetici.close)
             scheduler.shutdown()
             if warm and not warm.done():
                 warm.cancel()

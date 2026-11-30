@@ -264,7 +264,7 @@ export function PluginsSection() {
               <span className="memory-cat">{p.status === "ok" ? "yüklü" : "hata"}</span>
               <span className="memory-text">
                 <b>{p.name}</b>{" "}
-                <small className="muted">{p.tools.map((t) => `${t.name}${t.onay ? "" : " (onaysız)"}`).join(", ")}</small>
+                <small className="muted">{p.tools.map((t) => `${t.name}${t.active === false ? " (kapalı)" : t.onay ? "" : " (onaysız)"}`).join(", ")}</small>
                 {p.error && <small className="muted" role="alert"><br />{p.error}</small>}
               </span>
             </li>
@@ -280,6 +280,7 @@ export function PluginsSection() {
         </button>
         <small className="muted">{st.active_tools} araç</small>
       </div>
+      {st.notice && <p className="muted" role="alert">{st.notice}</p>}
       {msg && <p className="muted" role="alert">{msg}</p>}
     </section>
   );

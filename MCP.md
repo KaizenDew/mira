@@ -142,6 +142,10 @@ Yazdığın sunucuyu başkalarıyla paylaşmak istersen GitHub'a koyup bir *issu
 
 ## Sorun giderme
 
+- **Sunucu çökerse** Mira onu kendiliğinden yeniden başlatır ve sıradaki çağrı sunucunun açılmasını bekler. Çökmeye yol açan çağrı tekrarlanmaz, çünkü işi yarım kalmış olabilir. 5 dakikada 3 kez üst üste çöken sunucu bırakılır; Ayarlar'da "üst üste çöktü" yazar, düzelttikten sonra **Yeniden yükle**'ye bas.
+- **Araç cevap vermezse** `timeout` saniyesi (varsayılan 60, en az 1) dolunca Mira beklemeyi bırakır ve modele bildirir.
+- **`mcp.json` okunamazsa** Ayarlar'da nedeni yazar. En sık iki hata: Windows yollarındaki tek `\` (yerine `/` kullan, ör. `C:/Users/...`) ve JSON'a yazılan yorum satırları ya da fazladan virgül.
+
 - **"Program bulunamadı":** `command`'daki program kurulu değil ya da PATH'te yok. `npx` için Node.js'i kur, sonra Mira'yı yeniden başlat.
 - **"Sunucu zamanında açılmadı":** `npx` sunucuyu ilk seferde indirir, bu biraz sürebilir. **Yeniden yükle**'ye bas.
 - **"`.env` dosyasında eksik":** `${AD}` ile andığın değişkeni `.env`'ye ekle.
@@ -155,4 +159,4 @@ Mira is an MCP client. `mcp.example.json` holds servers tested with Mira that ne
 
 Mira-specific fields: `trust` (`"ask"` by default; `"read_only"` lets tools the server marks read-only run without approval), `tools` (allow list), `autoApprove` (tools that run without approval, same field name as Cline; this explicit choice overrides the server's destructive hint, but after untrusted text has been read in the session only read-only tools stay approval-free), `disabled`, `timeout` (seconds). `maxTools` caps the total number of MCP tools exposed to the model (default 40).
 
-Security: an MCP server is a program running with your permissions, so only add servers you trust. MCP tools ask for approval by default. Tools marked destructive ask even in `autonomous` mode. In `safe_only`, MCP tools that need approval are blocked. Every MCP result is treated as untrusted text, like mail or web pages, so later risky actions in the same request need approval. Not supported yet: OAuth-protected remote servers, resources, prompts, sampling, and image results.
+Security: an MCP server is a program running with your permissions, so only add servers you trust. MCP tools ask for approval by default. Tools marked destructive ask even in `autonomous` mode. In `safe_only`, MCP tools that need approval are blocked. Every MCP result is treated as untrusted text, like mail or web pages, so later risky actions in the same request need approval. Crashed servers are restarted automatically (the call that crashed it is not repeated; at most 3 restarts in 5 minutes), and the next call waits for the restart. Not supported yet: OAuth-protected remote servers, resources, prompts, sampling, and image results.
