@@ -121,3 +121,28 @@ def test_supports_images(monkeypatch):
     assert not providers.supports_images("nvidia")
     monkeypatch.setenv("OPENROUTER_IMAGES", "true")
     assert providers.supports_images("openrouter")
+
+
+class _Hanging:
+    """İlk yanıtı hiç gelmeyen sağlayıcı (kuyrukta takılı)."""
+
+    def __init__(self) -> None:
+        class _C:
+            async def create(self, **kw):
+                await asyncio.sleep(30)
+
+        self.chat = SimpleNamespace(completions=_C())
+
+
+def test_stuck_provider_falls_through_to_next_quickly(tmp_path, monkeypatch):
+    import time
+
+    from mira import brain as brain_mod
+
+    monkeypatch.setattr(brain_mod, "STREAM_START_TIMEOUT", 0.2)
+    brain = MiraBrain(_make_settings(tmp_path), MemoryStore(tmp_path / "m.db"))
+    gemini = _FakeOpenAI([_text_round("Buradayım.")])
+    monkeypatch.setattr(brain, "candidates", lambda task="chat": [("nvidia", _Hanging(), "nv"), ("gemini", gemini, "gm")])
+    started = time.perf_counter()
+    answer, _ = _run(brain, "Merhaba", [])
+    assert "Buradayım" in answer and time.perf_counter() - started < 5

@@ -48,6 +48,24 @@ def test_adapt_per_provider():
     assert nv["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True and nv["top_p"] == 0.95
 
 
+def test_custom_moves_mid_system_messages_and_turns_off_thinking():
+    msgs = [
+        {"role": "system", "content": "A"},
+        {"role": "system", "content": "B"},
+        {"role": "user", "content": "selam"},
+        {"role": "assistant", "content": "merhaba"},
+        {"role": "system", "content": "geçmiş notu"},
+        {"role": "user", "content": "nasılsın"},
+    ]
+    out = providers.adapt("custom", {"model": "m", "messages": msgs})
+    roles = [m["role"] for m in out["messages"]]
+    assert roles == ["system", "user", "assistant", "user", "user"]
+    assert out["messages"][0]["content"] == "A\n\nB" and "geçmiş notu" in out["messages"][3]["content"]
+    assert out["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
+    # Diğer sağlayıcılarda mesajlar olduğu gibi kalır
+    assert providers.adapt("openai", {"model": "gpt-4o", "messages": msgs})["messages"] == msgs
+
+
 def test_env_updates_validate():
     up = providers.env_updates({"provider": "openai", "api_key": "sk-x", "model": "gpt-5", "primary": "openai", "fallbacks": "gemini,nvidia"})
     assert up == {"OPENAI_API_KEY": "sk-x", "OPENAI_MODEL": "gpt-5", "AI_PROVIDER": "openai", "AI_FALLBACKS": "gemini,nvidia"}

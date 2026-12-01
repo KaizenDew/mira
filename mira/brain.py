@@ -31,6 +31,8 @@ from mira.tools import spotify as spotify_tools
 
 # Akış sırasında iki parça arasında en fazla bu kadar beklenir; varsayılan 10 dakika takılmaya yol açıyordu
 MODEL_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+# Yedek sağlayıcı varken akışlı isteğin ilk yanıtı (başlıklar) en çok bu kadar beklenir
+STREAM_START_TIMEOUT = 40.0
 
 log = logging.getLogger("mira.brain")
 
@@ -345,11 +347,17 @@ class MiraBrain:
     ) -> tuple[Any, tuple[str, Any, str], float]:
         """İsteği sıradaki sağlayıcılarla dener. Dönüş: (cevap/akış, kullanılan sağlayıcı, başlangıç)."""
         last_exc: BaseException | None = None
-        for cand in pinned or self.candidates(task):
+        cands = pinned or self.candidates(task)
+        for i, cand in enumerate(cands):
             pid, client, model = cand
             started = time.perf_counter()
             try:
-                result = await client.chat.completions.create(**providers.adapt(pid, {**kwargs, "model": model}, thinking))
+                request = client.chat.completions.create(**providers.adapt(pid, {**kwargs, "model": model}, thinking))
+                if kwargs.get("stream") and i < len(cands) - 1:
+                    # Akışta ilk yanıt gecikirse (sağlayıcı kuyrukta takılı) 120 sn beklemeden sıradakine geç
+                    result = await asyncio.wait_for(request, timeout=STREAM_START_TIMEOUT)
+                else:
+                    result = await request
                 self._last_model = model
                 return result, cand, started
             except Exception as exc:

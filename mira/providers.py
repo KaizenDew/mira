@@ -17,6 +17,7 @@ Anahtarlar hiçbir yere yazdırılmaz; arayüze yalnızca son dört karakteri gi
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -211,6 +212,28 @@ def client(pid: str) -> AsyncOpenAI:
     return c
 
 
+def leading_system_only(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sistem mesajı yalnız en başta kalır; aradakiler yerinde birer kullanıcı notuna döner.
+
+    Qwen gibi modellerin llama.cpp / Ollama şablonu ortadaki sistem mesajında
+    "System message must be at the beginning" diye 500 verir; Mira ise geçmişten sonra not ekler.
+    """
+    out: list[dict[str, Any]] = []
+    for i, msg in enumerate(messages):
+        if msg.get("role") != "system":
+            out.append(msg)
+        elif all(m.get("role") == "system" for m in messages[:i]):
+            if out and isinstance(out[-1].get("content"), str) and isinstance(msg.get("content"), str):
+                out[-1] = {**out[-1], "content": out[-1]["content"] + "\n\n" + msg["content"]}
+            else:
+                out.append(msg)
+        else:
+            content = msg.get("content")
+            text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+            out.append({"role": "user", "content": f"[Sistem notu, kullanıcı yazmadı]\n{text}"})
+    return out
+
+
 def adapt(pid: str, kwargs: dict[str, Any], thinking: bool = False) -> dict[str, Any]:
     """Ortak istek parametrelerini sağlayıcının kabul ettiği biçime çevirir.
 
@@ -224,6 +247,11 @@ def adapt(pid: str, kwargs: dict[str, Any], thinking: bool = False) -> dict[str,
         out["extra_body"] = {"chat_template_kwargs": {"enable_thinking": thinking}}
         return out
     out.pop("extra_body", None)
+    if pid in {"custom", "ollama"} and isinstance(out.get("messages"), list):
+        out["messages"] = leading_system_only(out["messages"])
+    if pid == "custom":
+        # llama.cpp / vLLM gibi sunucularda Qwen vb. düşünme şablonu varsayılan açıktır; kapatmazsak her cevap yavaşlar.
+        out["extra_body"] = {"chat_template_kwargs": {"enable_thinking": thinking}}
     out.pop("top_p", None)
     if style == "openai" and re.match(r"(gpt-5|o\d)", str(out.get("model", ""))):
         out.pop("temperature", None)
