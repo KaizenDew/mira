@@ -95,9 +95,10 @@ def wake_words(result_json: str, min_conf: float = WAKE_MIN_CONF) -> tuple[dict,
 # yapılan ölçümde yanlış uyanma saatte ~42'den 0'a indi (telefondaki WakeWord.kt ile aynı kural).
 MIRA_LIKE = frozenset({
     "mira", "meera", "mirror", "myra", "meta", "nita", "mirra", "amira", "mera", "miro", "mirah", "nira",
-    "kira", "lira", "neera", "meara",
+    "neera", "meara",
 })
-MIRA_ENDINGS = ("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nida", "nita", "meta")
+# "kira", "lira", "nida" çıkarıldı (2026-12-01): gündelik Türkçe kelimeler; kalabalıkta "...lira..." Mira sanılıyordu
+MIRA_ENDINGS = ("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nita", "meta")
 VERIFY_BEFORE = 0.25  # "hey"den önce alınan ses (sn)
 VERIFY_AFTER = 0.35  # "mira"dan sonra alınan ses (sn)
 # Arka planda konuşma/video varken tek pencere gerçek "Hey Mira"yı sık kaçırıyordu (15'te 9). Şüpheli an
@@ -578,15 +579,14 @@ class DesktopVoice:
                     player.enqueue(base64.b64decode(msg.get("data", "")))
                     state["last_activity"] = time.monotonic()
                 elif t == "live_heard":
+                    # Duyulan söz süreyi uzatmaz: kalabalıkta hep biri konuşur, sohbet hiç kapanmıyordu
                     heard["text"] += msg.get("text", "")
-                    state["last_activity"] = time.monotonic()
                 elif t == "live_interrupted":
                     player.stop()
                 elif t == "live_turn_done":
                     if is_end_phrase(heard["text"], name):
                         state["end_after_reply"] = True
                     heard["text"] = ""
-                    state["last_activity"] = time.monotonic()
                 elif t == "live_end_requested":
                     state["end_after_reply"] = True
                 elif t == "approval_request":
@@ -617,8 +617,7 @@ class DesktopVoice:
                     await ws.send(json.dumps({"type": "live_audio", "data": b64}))
                 elif len(pending) < 80:
                     pending.append(b64)
-                if level > 400:
-                    state["last_activity"] = time.monotonic()
+                # Süre yalnızca Mira konuşunca yenilenir; mikrofondaki ses (başkalarının konuşması) yenilemez
                 if time.monotonic() - state["last_activity"] > IDLE_END_SECONDS:
                     return
 

@@ -317,3 +317,27 @@ def test_search_text_empty_when_every_backend_is_empty(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
     assert web.search_text("q") == []
+
+
+def test_decode_console_reads_oem_turkish_output():
+    from mira.tools import _proc
+
+    raw = "İstenen işlem için yükseltme gerekiyor.".encode("cp857")
+    assert _proc.decode_console(raw) == "İstenen işlem için yükseltme gerekiyor."
+    assert _proc.decode_console("çalışıyor".encode()) == "çalışıyor"
+    assert _proc.decode_console(b"") == ""
+
+
+def test_system_repair_recognises_turkish_admin_error(monkeypatch):
+    import asyncio
+
+    from mira.tools import _proc, automation
+
+    async def fake_run(args, timeout, input_bytes=None):
+        return 1, "İstenen işlem için yükseltme gerekiyor.".encode("cp857"), b""
+
+    monkeypatch.setattr(_proc, "run", fake_run)
+    monkeypatch.setattr(_proc, "_oem_codepage", lambda: "cp857")
+    res = asyncio.run(automation.system_repair("flush_dns"))
+    assert res["ok"] is False and res.get("needs_admin") is True
+    assert "İstenen işlem" in res["output"]

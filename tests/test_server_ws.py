@@ -233,3 +233,50 @@ def test_memory_store_is_shared_with_brain(tmp_path):
 
     app = _app(tmp_path, _ScriptedBrain(noop))
     assert isinstance(app.state.memory, MemoryStore)
+
+
+@pytest.mark.parametrize("bad", ["{bozuk json", "[1, 2]", '"metin"', "null"])
+def test_malformed_message_does_not_drop_the_connection(tmp_path, bad):
+    async def quick(brain, text, on_event, on_confirm):
+        await on_event({"type": "token", "text": "hâlâ buradayım"})
+        return "ok"
+
+    brain = _ScriptedBrain(quick)
+    with TestClient(_app(tmp_path, brain)) as client, client.websocket_connect("/ws", headers=ORIGIN) as ws:
+        ws.send_text(bad)
+        err = ws.receive_json()
+        assert err["type"] == "error" and "JSON" in err["message"]
+        ws.send_json({"type": "chat", "text": "merhaba", "speak": False})
+        msgs = _recv_until(ws, "done")
+    assert {"type": "token", "text": "hâlâ buradayım"} in msgs
+
+
+def test_phone_command_goes_only_to_the_most_recent_phone():
+    # İki telefon bağlantısı varken (eski kopmamış bağlantı, ikinci cihaz) komut iki kez çalışıyordu
+    class _Ws:
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+
+        async def send_json(self, payload):
+            self.sent.append(payload)
+
+    async def scenario():
+        hub = ConnectionHub()
+        old_phone, new_phone, pc1, pc2 = _Ws(), _Ws(), _Ws(), _Ws()
+        for ws in (old_phone, new_phone, pc1, pc2):
+            hub.clients.add(ws)
+            hub.kinds[ws] = "pc"
+        hub.set_kind(old_phone, "phone")
+        hub.set_kind(new_phone, "phone")
+        hub.last_seen[old_phone], hub.last_seen[new_phone] = 100.0, 200.0
+        assert await hub.send_to("phone", {"type": "phone_control"}) == 1
+        assert new_phone.sent and not old_phone.sent
+        hub.touch(old_phone)  # eski cihaz yeniden konuştu: artık o hedef
+        hub.last_seen[new_phone] = 0.0
+        assert await hub.send_to("phone", {"type": "phone_control"}) == 1
+        assert len(old_phone.sent) == 1
+        assert await hub.send_to("pc", {"type": "hud"}) == 2  # bilgisayar sekmelerinin hepsi alır
+        hub.disconnect(old_phone)
+        assert old_phone not in hub.last_seen
+
+    asyncio.run(scenario())

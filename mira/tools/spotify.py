@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextvars
+import difflib
 import hashlib
 import json
 import os
@@ -98,6 +99,101 @@ def _matches_expected(
         if hits >= max(1, (len(tokens) + 1) // 2):
             return True
     return False
+
+
+# ---- Yanlış duyulmuş şarkı adını tanıma (2026-12-01) ----
+# Sesli istekte ad çoğu zaman bozuk gelir: "Bana Rastla - Doğu Marin" -> "Rahatla Doğum Marin".
+# Spotify'ın ilk sonucu ("Rahatlatıcı Doğa") yerine, söylenene kelime kelime en çok benzeyen aday seçilir.
+_QUERY_FILLER = frozenset({
+    "sarki", "sarkisi", "sarkisini", "sarkiyi", "ac", "cal", "dinle", "dinlet", "spotify", "spotifydan",
+    "spotifyda", "lutfen", "bir", "sey", "the",
+    # duyulan cümledeki komut kelimeleri (adın parçası olmaları çok nadir)
+    "bi", "ve", "ya", "mi", "mu", "da", "de", "dan", "den", "misin", "musun", "misiniz", "acar", "acarmisin",
+    "acsana", "calsana", "calar", "oynat", "koy", "hayir", "evet", "tamam", "mira", "hey", "degil", "simdi",
+    "sunu", "bunu", "adi", "adli", "isimli", "olan",
+})
+# Kullanıcı gerçekten rastgele istedi mi: duyulan sözde bunlardan biri yoksa model "rastgele" dese de belli bir şarkıdır
+_GENERIC_WORDS = re.compile(r"\b(random|rastgele|rasgele|karisik|herhangi|farketmez|fark etmez|sen sec|ne istersen|shuffle)\b")
+_GENERIC_MUSIC = frozenset({
+    "random", "rastgele", "rasgele", "karisik", "herhangi", "herhangi bir", "herhangi bir sarki", "bir sarki",
+    "sarki", "muzik", "bir muzik", "bir sey", "bir seyler", "rastgele sarki", "rastgele bir sarki", "random sarki",
+    "karisik sarki", "karisik muzik", "shuffle", "rastgele muzik", "random muzik", "farketmez", "fark etmez",
+    "sen sec", "ne istersen", "guzel bir sarki", "guzel bir sey",
+})
+SIMILAR_WORD = 0.7  # bu oranın altındaki benzerlik "aynı kelime" sayılmaz
+
+
+def is_generic_music_request(query: str) -> bool:
+    """'random', 'rastgele bir şarkı', 'bir şey çal' gibi belli bir şarkı adı olmayan istekler."""
+    q = _normalize_text(query)
+    # "Spotify'dan" kesmeyle "spotify dan" olur: ek de atılır
+    q = re.sub(r"\b(ac|cal|dinle|dinlet|calsana|acsana|spotifydan|spotifyda|spotify|dan|da|den|de|lutfen)\b", " ", q)
+    q = re.sub(r"\s+", " ", q).strip()
+    return q in _GENERIC_MUSIC
+
+
+def _word_sim(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _query_words(query: str) -> list[str]:
+    return [t for t in _normalize_text(query).split() if len(t) >= 2 and t not in _QUERY_FILLER]
+
+
+def match_score(query: str, title: str, artist: str) -> float:
+    """Söylenen sözün (bozuk olabilir) bir şarkıya benzerliği: kabaca 0..1.
+
+    Her söylenen kelime şarkı adı + sanatçıdaki en yakın kelimeyle karşılaştırılır (rahatla ~ rastla,
+    doğum ~ doğu). Söylenmeyen fazladan başlık kelimeleri azıcık puan düşürür ("Bana Rastladılar" yerine
+    "Bana Rastla" seçilsin).
+    """
+    words = _query_words(query)
+    have = _normalize_text(f"{title} {artist}").split()
+    if not words or not have:
+        return 0.0
+    got = 0.0
+    for w in words:
+        best = max(_word_sim(w, h) for h in have)
+        if best >= SIMILAR_WORD:
+            got += best
+    title_words = _normalize_text(_clean_title(title)).split()
+    extra = sum(1 for t in title_words if max(_word_sim(t, w) for w in words) < SIMILAR_WORD)
+    return got / len(words) - 0.05 * extra
+
+
+def _covered(words: list[str], said: list[str]) -> float:
+    """`words`ün ne kadarı söylenenler arasında (yaklaşık) geçiyor: 0..1."""
+    if not words or not said:
+        return 0.0
+    total = 0.0
+    for w in words:
+        best = max(_word_sim(w, h) for h in said)
+        if best >= SIMILAR_WORD:
+            total += best
+    return total / len(words)
+
+
+def heard_score(heard: str, title: str, artist: str) -> float:
+    """Kullanıcının uzun, komutla karışık sözüne bir şarkının benzerliği: kabaca 0..1.
+
+    Uzun cümlede ("Şarkıyı döngüye alır mısın? Bana rastla ve döngüye al") söylenen kelimelerin çoğu şarkıyla
+    ilgisizdir; bu yüzden asıl ölçü şarkı adının ne kadarının söylendiğidir. Sanatçı adı ve söylenenlerin ne
+    kadarının şarkıya ait olduğu (tek kelimelik "Bana" adlı bir şarkı "Bana Rastla"yı geçmesin) azıcık katılır.
+    """
+    said = _query_words(heard)
+    title_words = [t for t in _normalize_text(_clean_title(title)).split() if t]
+    artist_words = [t for t in _normalize_text(artist).split() if len(t) >= 2]
+    if not said or not title_words:
+        return 0.0
+    cover = 0.75 * _covered(title_words, said) + 0.25 * _covered(artist_words, said)
+    return 0.8 * cover + 0.2 * max(0.0, match_score(heard, title, artist))
+
+
+def _artist_in_query(name: str, query: str) -> bool:
+    """Sanatçı adının her kelimesi söylenen sözde (yaklaşık) geçiyor mu: 'Doğu Marin' ~ 'doğum marin'."""
+    have = _query_words(query)
+    parts = [p for p in _normalize_text(name).split() if len(p) >= 2]
+    return bool(parts and have) and all(max(_word_sim(p, h) for h in have) >= 0.75 for p in parts)
 
 
 # =====================================================================
@@ -310,6 +406,7 @@ class SpotifyAPIClient:
             "url": (top.get("external_urls") or {}).get("spotify", ""),
             "title": top.get("name", ""),
             "artist": artists or (top.get("owner") or {}).get("display_name", ""),
+            "album_uri": (top.get("album") or {}).get("uri", "") if t == "track" else "",
             "source": "spotify_api",
         }
 
@@ -361,9 +458,16 @@ class SpotifyAPIClient:
                 return found
         return None
 
-    async def play_entity(self, uri: str, item_type: str = "track") -> dict[str, Any]:
+    async def play_entity(self, uri: str, item_type: str = "track", album: str = "") -> dict[str, Any]:
         device_id = await self._ensure_device()
         params = {"device_id": device_id} if device_id else None
+        if item_type == "track" and album:
+            # Şarkı tek başına gönderilirse bitince Spotify susar. Albümünden (o şarkıdan) başlatılınca
+            # Spotify kendi akışıyla devam eder; albüm bitince de kendi seçtiği şarkılara geçer (otomatik oynatma).
+            body: dict[str, Any] = {"context_uri": album, "offset": {"uri": uri}}
+            code, data = await self._request("PUT", "/me/player/play", params=params, json_body=body)
+            if code in (200, 202, 204):
+                return {"ok": True, "device_id": device_id}
         body = {"uris": [uri]} if item_type == "track" else {"context_uri": uri}
         code, data = await self._request("PUT", "/me/player/play", params=params, json_body=body)
         if code in (200, 202, 204):
@@ -679,10 +783,100 @@ def _resolve_via_ddg_sync(query: str, item_type: str = "track", expected_title: 
     return None
 
 
+MIN_MATCH = 0.34  # en iyi aday bundan az benziyorsa eski yola (ilk sonuç) bırakılır
+
+
+async def _candidates(api: SpotifyAPIClient, q: str, word_windows: bool = False) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """Bir söz için aday şarkılar: düz arama + sözde geçen sanatçının şarkıları + (söze benziyorsa) iTunes adı.
+
+    word_windows: uzun, komutla karışık cümlede (kullanıcının duyulan sözü) iki kelimelik parçalar da aranır.
+    """
+    words = _query_words(q)
+    if not words:
+        return [], None
+    # Sanatçı adı sözün bir parçasında geçiyor olabilir ("rahatla doğum marin" -> "doğum marin")
+    windows = [" ".join(words[i : i + 2]) for i in range(len(words) - 1)] if len(words) > 2 else []
+    cleaned = " ".join(words)
+    track_queries = [q] + ([cleaned] if cleaned != _normalize_text(q) else []) + (windows[:6] if word_windows else [])
+    canon, *found = await asyncio.gather(
+        _itunes_canonical(q),
+        *(api.search_items(t, "track", 10) for t in track_queries),
+        *(api.search_items(p, "artist", 5) for p in ([q] + windows)[:6]),
+    )
+    tracks, artist_lists = found[: len(track_queries)], found[len(track_queries) :]
+    artists: list[str] = []
+    for lst in artist_lists:
+        for a in lst:
+            name = a.get("name", "")
+            if name and name not in artists and _artist_in_query(name, q):
+                artists.append(name)
+    # iTunes bazen alakasız şarkı döndürür ("Doğu Malin Marin" -> Lauryn Hill): yalnızca söze benziyorsa kullan
+    if canon and match_score(q, canon["title"], canon["artist"]) < 0.5:
+        canon = None
+    extra = []
+    for name in artists[:2]:
+        rest = " ".join(w for w in words if max(_word_sim(w, p) for p in _normalize_text(name).split()) < 0.75)
+        extra.append(f'artist:"{name}"')
+        if rest:
+            extra.append(f'{rest} artist:"{name}"')
+    if canon:
+        extra.append(f"track:{canon['title']} artist:{canon['artist']}")
+    more = await asyncio.gather(*(api.search_items(x, "track", 10) for x in extra))
+    return [it for batch in [*tracks, *more] for it in batch], canon
+
+
+async def _best_track(api: SpotifyAPIClient, q: str, heard: str = "") -> dict[str, Any] | None:
+    """Söylenene en çok benzeyen şarkı.
+
+    heard: kullanıcının yazıya dökülmüş kendi sözü. Model adı bozabildiği için ("Doğu Marin - Bana Rastla"
+    -> "Doğuma") adaylar ikisinden de toplanır ve puan çoğunlukla kullanıcının sözüne göre verilir.
+    """
+    heard = heard if heard and _query_words(heard) else ""
+    # Model sorgusu kullanıcının sözünün aynısıysa (ya da boşsa) yalnızca söz kullanılır
+    use_q = bool(_query_words(q)) and _normalize_text(q) != _normalize_text(heard)
+    jobs = [_candidates(api, q)] if use_q else []
+    if heard:
+        jobs.append(_candidates(api, heard, word_windows=True))
+    if not jobs:
+        return None
+    results = await asyncio.gather(*jobs)
+    canons = [c for _, c in results if c]
+    pool: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for items, _ in results:
+        for it in items:
+            if it.get("id") and it["id"] not in seen:
+                seen.add(it["id"])
+                pool.append(it)
+    if not pool:
+        return None
+
+    def score(it: dict[str, Any]) -> float:
+        names = " ".join(a.get("name", "") for a in (it.get("artists") or []))
+        title = it.get("name", "")
+        sq = match_score(q, title, names) if use_q else None
+        sh = heard_score(heard, title, names) if heard else None
+        if sq is not None and sh is not None:
+            s = 0.7 * sh + 0.3 * sq  # model adı bozabildiği için kullanıcının sözü ağır basar
+        else:
+            s = sh if sh is not None else (sq or 0.0)
+        # Aynı adlı şarkıda orijinal sanatçı öne geçsin ("Mevsim Sonbahar": Metro, cover değil)
+        if any(_normalize_text(c["artist"]) in _normalize_text(names) for c in canons):
+            s += 0.15
+        return s
+
+    scored = sorted(((score(it), i, it) for i, it in enumerate(pool)), key=lambda x: (-x[0], x[1]))
+    best_score, _, best = scored[0]
+    if best_score < (0.3 if heard else MIN_MATCH):
+        return None
+    return SpotifyAPIClient.pick([best], "track")
+
+
 async def resolve_spotify_entity(
     query: str,
     item_type: str = "track",
     settings: Settings | None = None,
+    heard: str = "",
 ) -> dict[str, Any] | None:
     """Şarkı/sanatçı/albüm/playlist adından kesin Spotify URI + URL çözer."""
     q = query.strip()
@@ -719,6 +913,10 @@ async def resolve_spotify_entity(
     if settings is not None:
         api = SpotifyAPIClient(settings)
         if api.is_connected():
+            if item_type == "track":
+                hit = await _best_track(api, q, heard)
+                if hit:
+                    return hit
             # iTunes (orijinal ad + sanatçı) ve Spotify araması aynı anda yapılır
             if item_type == "track":
                 canon, items = await asyncio.gather(_itunes_canonical(q), api.search_items(q, item_type, 10))
@@ -902,6 +1100,7 @@ async def spotify_play(
     mode: str = "desktop",  # desktop | auto | web
     browser: str = "",
     settings: Settings | None = None,
+    heard: str = "",
 ) -> dict[str, Any]:
     """
     Sıfırdan tasarlanmış iki katmanlı Spotify oynatıcı:
@@ -914,9 +1113,21 @@ async def spotify_play(
     from mira.tools.media import VK_MEDIA_PLAY_PAUSE, _tap_vk, open_in_browser
 
     q = (query or "").strip()
+    heard = (heard or "").strip()
+    # Model kullanıcının söylediği şarkıyı "rastgele"ye çevirmiş olabilir ("bana rastla aç" -> "rastgele"):
+    # duyulan sözde rastgele isteği yoksa kullanıcının kendi sözüyle ara
+    if item_type == "track" and is_generic_music_request(q) and heard and _query_words(heard)             and not _GENERIC_WORDS.search(_normalize_text(heard)) and not is_generic_music_request(heard):
+        q = heard
+    # "random", "rastgele bir şarkı" bir şarkı adı değildir: beğenilenlerden karışık çal
+    # (eskiden "Random - Furkan Soysal" adlı şarkı açılıyordu)
+    if item_type == "track" and is_generic_music_request(q):
+        liked = await spotify_play_liked(True, settings=settings)
+        if liked.get("ok"):
+            return {**liked, "mode": "spotify_liked_shuffle", "query": q}
+        q = ""  # beğenilenler okunamıyorsa en azından kaldığı yerden devam etsin
     phone = PHONE_TARGET.get()
     if phone is not None:
-        return await _spotify_play_on_phone(q, item_type, settings, phone)
+        return await _spotify_play_on_phone(q, item_type, settings, phone, heard)
     target_mode = (mode or "desktop").strip().lower()
     if browser and browser.strip().lower() in {"chrome", "edge", "browser", "web", "tarayıcı"} and target_mode != "desktop":
         target_mode = "web"
@@ -947,13 +1158,15 @@ async def spotify_play(
         }
 
     # 1. Kesin Spotify Entity (URI + URL + başlık/sanatçı) çöz
-    entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings)
+    entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings, heard=heard)
 
     # 2. Resmi Spotify Web API bağlıysa doğrudan API'den çal (0 UI hack!)
     if settings is not None and entity and entity.get("type") != "search" and target_mode != "web":
         api = SpotifyAPIClient(settings)
         if api.is_connected():
-            play_res = await api.play_entity(entity["uri"], item_type=entity.get("type", "track"))
+            play_res = await api.play_entity(
+                entity["uri"], item_type=entity.get("type", "track"), album=entity.get("album_uri", "")
+            )
             if play_res.get("ok"):
                 now: dict[str, Any] = {}
                 for _ in range(4):
@@ -1056,7 +1269,9 @@ async def spotify_play(
     }
 
 
-async def _spotify_play_on_phone(q: str, item_type: str, settings: Settings | None, phone: Any) -> dict[str, Any]:
+async def _spotify_play_on_phone(
+    q: str, item_type: str, settings: Settings | None, phone: Any, heard: str = ""
+) -> dict[str, Any]:
     """Telefondan istendi: bilgisayarda hiçbir şey açmadan telefondaki Spotify'da çal."""
     api = SpotifyAPIClient(settings) if settings is not None else None
     connected = bool(api and api.is_connected())
@@ -1067,10 +1282,12 @@ async def _spotify_play_on_phone(q: str, item_type: str, settings: Settings | No
                 return {"ok": True, "device": "phone", "action": "resumed", "note": "Telefonunda Spotify devam ediyor."}
         await phone("spotify:")
         return {"ok": True, "opened_on": "phone", "note": "Telefonunda Spotify açıldı."}
-    entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings)
+    entity = await resolve_spotify_entity(q, item_type=item_type, settings=settings, heard=heard)
     exact = entity is not None and entity.get("type") != "search"
     if connected and exact:
-        res = await api.play_entity(entity["uri"], item_type=entity.get("type", "track"))  # type: ignore[union-attr,index]
+        res = await api.play_entity(  # type: ignore[union-attr]
+            entity["uri"], item_type=entity.get("type", "track"), album=entity.get("album_uri", "")  # type: ignore[index]
+        )
         if res.get("ok"):
             return {
                 "ok": True,

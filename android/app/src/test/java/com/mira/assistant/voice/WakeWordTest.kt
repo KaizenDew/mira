@@ -19,5 +19,9 @@ class WakeWordTest {
         for (heard in listOf("said hey mila have you", "hey meet us miss it", "hey medicine that", "maybe mia at the", "")) {
             assertFalse(heard, WakeWord.miraLike(heard))
         }
+        // Kalabalıkta geçen gündelik Türkçe kelimeler de uyandırmamalı
+        for (heard in listOf("hey kira", "on lira", "hey nida")) {
+            assertFalse(heard, WakeWord.miraLike(heard))
+        }
     }
 }

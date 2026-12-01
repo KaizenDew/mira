@@ -85,10 +85,17 @@ _ACTION_HINTS = (
     "yan yana", "böl", "küçült", "kapat", "temizle", "yedekle", "hatırlat", "ses", "parlaklık",
     "takvim", "toplantı", "etkinlik", "randevu", "görev", "mail", "e-posta", "eposta", "gelen kutu", "abone", "rehber", "numara", "drive", "adım", "uyku", "uyudu", "nabız", "nabz", "kalori", "kilo",
     # Anlık veri istekleri: cevap mutlaka araçtan gelmeli, geçmiş mesajdan kopyalanmamalı
-    "durum", "tara", "cpu", "ram", "bellek", "pil", "disk", "ağ bağlantı", "ağ bilgi", "internet", "wifi", "ne çalıyor", "ekranım",
+    "durum", "tara", "cpu", "ram", "bellek", "pil", "disk", "ağ bağlantı", "ağ bilgi", "internet", "wifi", "ne çalıyor", "ekran",
+    # Ekran izleme ve mail taslağı (2026-11-30 canlı testte araçsız "durdurdum" / "taslak hazır" denmişti)
+    "izle", "bırak", "taslak",
     # Bilgisayar işlemleri: araçsız "kilitlendi", "çalıştırıldı", "dosya oluşturuldu" denemesin
     "kilitle", "çalıştır", "powershell", "komut", "dosya", "klasör", "masaüstü", "uygulama", "pencere",
+    # Telefon işlemleri (2026-12-01 telefondan testte araçsız "titreşime aldım", "alarm kurdum",
+    # "Anneni arıyorum", "WhatsApp'ta yazdım" denmişti)
+    "alarm", "zamanlayıcı", "titreşim", "sessiz", "fener", "whatsapp", "mesaj", "sms", "rahatsız etme",
 )
+# "ara" tek başına bir fiil ("Annemi ara"); ön ek olarak eşlenirse "arasında", "araba" da yakalanırdı
+_CALL_RE = re.compile(r"(?<!\w)(?:ara|arar mısın|arasana|arayın)(?!\w)")
 _CLAIM_HINTS = (
     "açıldı", "açtım", "oynatılıyor", "başlatıldı", "yapıldı", "yerleştirildi",
     "ekranda", "temizlendi", "kuruldu", "kaydedildi", "ayarlandı", "tamamlandı", "yaptım", "silindi", "sildim",
@@ -96,6 +103,8 @@ _CLAIM_HINTS = (
     "oluşturuldu", "oluşturdum", "yazıldı", "yazdım", "gönderildi", "gönderdim", "değiştirildi", "değiştirdim",
     "taşındı", "taşıdım", "kopyalandı", "kopyaladım", "durduruldu", "durdurdum", "duraklatıldı",
     "kısıldı", "kıstım", "yükseltildi", "artırıldı", "azaltıldı", "eklendi", "ekledim",
+    "hazırladım", "hazırlandı", "taslak hazır", "bıraktım", "izliyorum",
+    "aldım", "kurdum", "arıyorum", "aranıyor", "açıyorum", "yazıyorum",
 )
 # Sohbet geçmişinde yalnızca cevap metinleri durur, araç çağrıları durmaz. Model geçmişteki
 # "Bilgisayar kilitlendi." gibi bir cevabı görüp aynısını araçsız tekrarlamasın.
@@ -132,7 +141,7 @@ def _turkish_lower(text: str) -> str:
 
 def expects_action(user_text: str) -> bool:
     low = _EXCLUDE_RE.sub(" ", _turkish_lower(user_text))
-    return bool(_ACTION_RE.search(low))
+    return bool(_ACTION_RE.search(low) or _CALL_RE.search(low))
 
 
 def claims_action(text: str) -> bool:
@@ -161,6 +170,10 @@ def route_music_call(
         }
     if name == "play_music" and str(args.get("platform", "spotify")).lower() == "youtube" and not _YOUTUBE_WORDS.search(user_text or ""):
         args = {**args, "platform": "spotify"}
+    if name in {"spotify_play", "spotify_queue"} and user_text:
+        # Model şarkı adını bozabiliyor ("bana rastla" -> "rastgele", "Doğu Marin - Bana Rastla" -> "Doğuma"):
+        # araç kullanıcının kendi sözüyle de karşılaştırsın
+        args = {**args, "heard": user_text}
     return args, None
 
 

@@ -7,3 +7,4 @@ local.properties
 
 # "Hey Mira" ses modeli build.ps1 tarafından indirilir
 app/src/main/assets/vosk-model/
+.kotlin/

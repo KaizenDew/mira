@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import html
+import json
 import logging
 import os
 import re
@@ -87,19 +90,27 @@ class ConnectionHub:
     def __init__(self) -> None:
         self.clients: set[WebSocket] = set()
         self.kinds: dict[WebSocket, str] = {}  # "phone" ya da "pc" (web arayüzü, masaüstü sesi)
+        self.last_seen: dict[WebSocket, float] = {}  # bağlantıdan en son mesaj gelen an
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         self.clients.add(ws)
         self.kinds[ws] = "pc"
+        self.last_seen[ws] = time.monotonic()
 
     def disconnect(self, ws: WebSocket) -> None:
         self.clients.discard(ws)
         self.kinds.pop(ws, None)
+        self.last_seen.pop(ws, None)
+
+    def touch(self, ws: WebSocket) -> None:
+        if ws in self.clients:
+            self.last_seen[ws] = time.monotonic()
 
     def set_kind(self, ws: WebSocket, client: str) -> None:
         if ws in self.clients:
             self.kinds[ws] = "phone" if client == "phone" else "pc"
+            self.touch(ws)
 
     def devices(self) -> dict[str, int]:
         out = {"phone": 0, "pc": 0}
@@ -108,8 +119,16 @@ class ConnectionHub:
         return out
 
     async def send_to(self, kind: str, payload: dict[str, Any]) -> int:
+        """Bilgisayar sekmelerinin hepsine; telefon komutlarını ise yalnızca en son etkin telefona gönderir.
+
+        Telefon komutu (fener, ses, arama) her telefon bağlantısına gidince ağ değişiminden kalan eski bir
+        bağlantı ya da ikinci bir cihaz aynı komutu bir kez daha çalıştırıyordu (2026-12-01 testi).
+        """
+        targets = [w for w, k in list(self.kinds.items()) if k == kind]
+        if kind == "phone" and len(targets) > 1:
+            targets = [max(targets, key=lambda w: self.last_seen.get(w, 0.0))]
         delivered = 0
-        for ws in [w for w, k in list(self.kinds.items()) if k == kind]:
+        for ws in targets:
             try:
                 await ws.send_json(payload)
                 delivered += 1
@@ -138,6 +157,28 @@ MAX_IMAGE_CHARS = 7_000_000
 _IMAGE_URL = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$")
 
 
+_IMAGE_MAGIC = {
+    "png": (bytes.fromhex("89504e470d0a1a0a"),),
+    "jpeg": (bytes.fromhex("ffd8ff"),),
+    "jpg": (bytes.fromhex("ffd8ff"),),
+    "gif": (b"GIF87a", b"GIF89a"),
+    "webp": (b"RIFF",),
+}
+
+
+def _image_bytes_ok(data_url: str) -> bool:
+    """Bildirilen türle dosyanın ilk baytları uyuşuyor mu? Bozuk görsel modele gidip 400 döndürmesin."""
+    head, _, b64 = data_url.partition(",")
+    kind = head[len("data:image/") :].split(";", 1)[0].lower()
+    try:
+        start = base64.b64decode("".join(b64[:64].split()) + "==", validate=False)[:12]
+    except (ValueError, binascii.Error):
+        return False
+    if kind == "webp" and start[8:12] != b"WEBP":
+        return False
+    return any(start.startswith(m) for m in _IMAGE_MAGIC.get(kind, ()))
+
+
 def clean_images(raw: Any) -> tuple[list[str], str]:
     """İstemciden gelen görsel listesini doğrular: (görseller, hata mesajı)."""
     if not raw:
@@ -148,7 +189,12 @@ def clean_images(raw: Any) -> tuple[list[str], str]:
         return [], f"Bir mesajda en fazla {MAX_IMAGES} görsel gönderilebilir."
     out = []
     for item in raw:
-        if not isinstance(item, str) or len(item) > MAX_IMAGE_CHARS or not _IMAGE_URL.match(item[:64] + "A"):
+        if (
+            not isinstance(item, str)
+            or len(item) > MAX_IMAGE_CHARS
+            or not _IMAGE_URL.match(item[:64] + "A")
+            or not _image_bytes_ok(item)
+        ):
             return [], "Görsel okunamadı: PNG, JPEG, WEBP ya da GIF olmalı ve 5 MB'ı geçmemeli."
         out.append(item)
     return out, ""
@@ -1011,7 +1057,16 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
         try:
             while True:
-                data = await ws.receive_json()
+                raw = await ws.receive_text()
+                hub.touch(ws)
+                try:
+                    data = json.loads(raw)
+                except ValueError:
+                    data = None
+                if not isinstance(data, dict):
+                    # Bozuk ya da nesne olmayan tek bir mesaj bağlantıyı (ve süren cevabı) düşürmesin
+                    await ws.send_json({"type": "error", "message": "Mesaj okunamadı (geçersiz JSON)."})
+                    continue
                 msg_type = data.get("type")
 
                 if msg_type == "approval_response":

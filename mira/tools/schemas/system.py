@@ -98,12 +98,15 @@ SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "set_volume",
-            "description": "BİLGİSAYARIN ana ses seviyesini (0-100) ayarlar ya da sessize alır. Hiç argüman verilmezse hiçbir şeyi değiştirmez, yalnızca şu anki ses seviyesini okur: 'ses kaç?', 'ses açık mı?' sorularında argümansız çağır. 'Sesi biraz aç/kıs' denirse önce argümansız okuyup 10-15 puan artır/azalt. Telefonun sesi için phone_control kullan.",
+            "description": "BİLGİSAYARIN ana ses seviyesini (0-100) ayarlar ya da sessize alır. 'Sesi aç / yükselt / biraz aç' = TEK çağrıda change=10 "
+                "('çok aç' 20); 'sesi kıs / azalt' = change=-10. Kesin yüzde söylenirse level ver. Hiç argüman verilmezse hiçbir şeyi "
+                "DEĞİŞTİRMEZ, yalnızca okur ('ses kaç?' soruları için); okuduktan sonra 'yükselttim' deme. Telefonun sesi için phone_control kullan.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "level": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Ses yüzdesi (0-100)"},
                     "mute": {"type": "boolean", "description": "Sessize almak için true, açmak için false"},
+                    "change": {"type": "integer", "minimum": -100, "maximum": 100, "description": "Mevcut sese göre artış (+) ya da azalış (-), ör. 10 ya da -10"},
                 },
             },
         },

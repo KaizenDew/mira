@@ -32,6 +32,9 @@ import android.view.KeyEvent
 import java.util.Locale
 
 /** CommandParser'ın bulduğu komutu telefonda çalıştırır ve kısa bir cevap döner. */
+// Ses kademeleri yüzdeye tam oturmaz (15 kademede %40 -> %43); bundan büyük fark "ayarlanamadı" sayılır
+private const val VOLUME_TOLERANCE = 8
+
 class DeviceActions(private val context: Context) {
     private val tr = Locale("tr", "TR")
 
@@ -62,7 +65,7 @@ class DeviceActions(private val context: Context) {
         "volume_up" -> true to volume(1, null)
         "volume_down" -> true to volume(-1, null)
         "mute" -> true to volume(0, null)
-        "volume_set" -> percent(value)?.let { true to volume(0, it) } ?: (false to "Ses için 0-100 arası bir değer gerekli.")
+        "volume_set" -> percent(value)?.let(::volumeSet) ?: (false to "Ses için 0-100 arası bir değer gerekli.")
         "ringer_silent" -> true to ringer(RingerMode.Silent)
         "ringer_vibrate" -> true to ringer(RingerMode.Vibrate)
         "ringer_normal" -> true to ringer(RingerMode.Normal)
@@ -315,6 +318,21 @@ class DeviceActions(private val context: Context) {
         if (step == 0 && percent == null) return "Telefonun sesi kapatıldı."
         val now = am.getStreamVolume(stream) * 100 / max.coerceAtLeast(1)
         return "Telefonun sesi %$now."
+    }
+
+    /**
+     * Sesi ayarlar ve gerçekten o seviyeye geldi mi bakar. Android "işitme koruması" yüksek medya sesini
+     * kullanıcı onaylamadan açmaz; eskiden bu durumda da başarılı deniyordu (2026-12-01: %80 istendi, %43'te kaldı).
+     */
+    private fun volumeSet(percent: Int): Pair<Boolean, String> {
+        val result = volume(0, percent)
+        val now = volumeNow() ?: return false to result
+        return if (percent - now > VOLUME_TOLERANCE) {
+            false to "Telefonun sesi %$now'da kaldı: Android yüksek sesi onaysız açmıyor (işitme koruması). " +
+                "Telefonda çıkan uyarıyı onayla ya da sesi tuşla aç."
+        } else {
+            true to result
+        }
     }
 
     private fun ringer(mode: RingerMode): String {

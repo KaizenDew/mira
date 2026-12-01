@@ -63,6 +63,17 @@ def test_execute_tool_unknown_and_log_redaction(tmp_path: Path):
         ("Not Defteri uygulamasını kapat.", True),
         ("Bu programı çalıştırmak için ne lazım, çalışıyor mu?", True),  # "çalıştır" eylem sayılır
         ("Bu kod neden çalışmıyor?", False),
+        # 2026-11-30 canlı test: araç çağrılmadan "durdurdum" / "taslak hazır" denmişti
+        ("Ekranı izlemeyi bırak", True),
+        ("Ekranımı 1 dakika izle", True),
+        ("Mail taslağı hazırla: kendime, konu Mira test", True),
+        # 2026-12-01 telefondan test: araçsız "titreşime aldım", "alarm kurdum", "arıyorum" denmişti
+        ("Telefonu titreşime al", True),
+        ("Sabah 7'ye alarm kur", True),
+        ("Annemi ara", True),
+        ("Ali'ye yoldayım diye WhatsApp mesajı yaz", True),
+        ("İki şehir arasında ne fark var?", False),  # "ara" ön eki eşleşmemeli
+        ("Araba mı otobüs mü daha hızlı?", False),
     ],
 )
 def test_expects_action(text: str, expected: bool):
@@ -80,6 +91,13 @@ def test_claims_action():
     assert claims_action("Not Defteri kapatıldı.")
     assert claims_action('Masaüstüne `test.txt` dosyası oluşturuldu, içine "merhaba" yazıldı.')
     assert claims_action("Sistem sesi şu an %40.")
+    assert claims_action("Taslak hazır, Gmail'de Mira test konusuyla bekliyor.")
+    assert claims_action("Ekran izlemeyi durdurdum.")
+    assert claims_action("Tamam, ekranı 1 dakika izliyorum.")
+    assert claims_action("Taslağı hazırladım.")
+    assert claims_action("Telefonu titreşim moduna aldım.")
+    assert claims_action("Yarın sabah yedi için alarm kurdum.")
+    assert claims_action("Anneni arıyorum.")
     assert not claims_action("Hangi uygulamayı kapatmamı istersin?")
     assert not claims_action("Ses dalgaları havada yayılır.")
 
@@ -339,10 +357,10 @@ def test_spotify_play_uses_api_without_desktop(tmp_path: Path, monkeypatch):
 
     calls = {}
 
-    async def fake_resolve(q, item_type="track", settings=None):
+    async def fake_resolve(q, item_type="track", settings=None, heard=""):
         return {"type": "track", "uri": "spotify:track:orig", "url": "u", "title": "Mevsim Sonbahar", "artist": "Metro"}
 
-    async def fake_play(self, uri, item_type="track"):
+    async def fake_play(self, uri, item_type="track", album=""):
         calls["play"] = uri
         return {"ok": True, "device_id": "d1"}
 
@@ -490,3 +508,21 @@ def test_server_import_does_not_build_app():
     assert server._default_app is None  # yalnız içe aktarmak uygulama kurmaz
     with pytest.raises(AttributeError):
         server.yok_boyle_bir_sey  # noqa: B018
+
+
+def test_host_check_follows_current_lan_addresses():
+    # Açılışta Wi-Fi yokken bilinmeyen ya da sonradan değişen IP reddediliyordu (2026-12-01)
+    from mira import security
+
+    current = ["192.168.1.7"]
+    security.register_dynamic_hosts(lambda: list(current))
+    try:
+        p = OriginPolicy("127.0.0.1", 8765)
+        assert p.host_ok("192.168.1.7:8766")
+        current[:] = ["10.217.215.18"]
+        security.register_dynamic_hosts(lambda: list(current))  # önbelleği sıfırlar
+        assert p.host_ok("10.217.215.18:8766") and not p.host_ok("192.168.1.7:8766")
+        assert not p.host_ok("evil.example.com")
+    finally:
+        security.register_dynamic_hosts(None)
+    assert not OriginPolicy("127.0.0.1", 8765).host_ok("10.217.215.18:8766")

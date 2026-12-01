@@ -104,6 +104,18 @@ def test_clean_images_validation():
     assert clean_images("tek")[1]
 
 
+def test_clean_images_rejects_bytes_that_do_not_match_the_type():
+    # Biçim doğru ama içerik görsel değil: modele gidip anlaşılmaz bir 400 hatası döndürüyordu
+    assert clean_images(["data:image/png;base64,AAAA"])[1]
+    assert clean_images(["data:image/jpeg;base64," + PNG.split(",", 1)[1]])[1]  # PNG baytları, JPEG etiketi
+    jpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+    gif = "data:image/gif;base64,R0lGODlhAQABAAAAACw="
+    webp = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAv"
+    for ok in (jpeg, gif, webp):
+        assert clean_images([ok]) == ([ok], ""), ok
+    assert clean_images(["data:image/webp;base64,UklGRhoAAABBVkkgTElTVA=="])[1]  # RIFF ama AVI
+
+
 def test_supports_images(monkeypatch):
     assert providers.supports_images("anthropic") and providers.supports_images("gemini")
     assert not providers.supports_images("nvidia")

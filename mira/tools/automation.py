@@ -246,7 +246,7 @@ def _clean_temp_files() -> dict[str, Any]:
 
 def _cmd_result(action: str, code: int | None, out: bytes, err: bytes) -> dict[str, Any]:
     """Komut sonucunu modele açık bir dille bildir: yetki gerekiyorsa bunu söyle."""
-    text = (out.decode("utf-8", errors="replace") or err.decode("utf-8", errors="replace")).strip()[:800]
+    text = (_proc.decode_console(out) or _proc.decode_console(err)).strip()[:800]
     if code == 0:
         return {"ok": True, "action": action, "output": text}
     low = text.lower()
@@ -309,7 +309,7 @@ async def system_repair(action: str) -> dict[str, Any]:
             return {"ok": False, "action": "sfc_verify", "error": "Doğrulama zaman aşımına uğradı."}
         text_out = (out.decode("utf-16", errors="ignore") or out.decode("utf-8", errors="replace")).strip()
         if not text_out:
-            text_out = err.decode("utf-8", errors="replace").strip()
+            text_out = _proc.decode_console(err).strip()
         return {"ok": code == 0, "action": "sfc_verify", "output": text_out[:1200]}
 
     return {

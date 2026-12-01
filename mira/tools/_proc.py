@@ -22,6 +22,34 @@ PS_UTF8 = (
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if platform.system() == "Windows" else 0
 
 
+def _oem_codepage() -> str:
+    """Konsol programlarının (ipconfig, sfc, cmd) yazdığı kod sayfası; Türkçe Windows'ta cp857."""
+    try:
+        import ctypes
+
+        return f"cp{ctypes.windll.kernel32.GetOEMCP()}"
+    except Exception:
+        return "cp857"
+
+
+def decode_console(data: bytes) -> str:
+    """Yerel komut çıktısını çöz: önce UTF-8, olmazsa OEM kod sayfası.
+
+    ipconfig gibi programlar Türkçe Windows'ta cp857 yazar; UTF-8 diye çözülünce "İstenen işlem"
+    "�stenen i�lem" olur ve yetki hatası tanınmaz.
+    """
+    if not data:
+        return ""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode(_oem_codepage())
+    except (UnicodeDecodeError, LookupError):
+        return data.decode("utf-8", errors="replace")
+
+
 async def run(args: list[str], timeout: float, input_bytes: bytes | None = None) -> tuple[int | None, bytes, bytes]:
     """(returncode, stdout, stderr) döner; zaman aşımında returncode None olur."""
 

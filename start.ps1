@@ -93,23 +93,29 @@ if ($tunnelToken -or (Test-Path $tunnelConfig)) {
     }
     if ($cloudflared) {
         $pidFile = Join-Path $PSScriptRoot "data\cloudflared.pid"
+        $watchPidFile = Join-Path $PSScriptRoot "data\cloudflared-watch.pid"
+        # Önceki başlatmanın bekçisi ve tüneli (yalnızca Mira'nın başlattıkları; başka cloudflared'lere dokunma).
+        # Önce bekçi kapatılır, yoksa kapatılan tüneli hemen yeniden açar.
+        if (Test-Path $watchPidFile) {
+            $oldWatch = [int](Get-Content $watchPidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+            $w = Get-CimInstance Win32_Process -Filter "ProcessId=$oldWatch" -ErrorAction SilentlyContinue
+            if ($w -and $w.CommandLine -match "tunnel\.ps1") { Stop-Process -Id $oldWatch -Force -ErrorAction SilentlyContinue }
+        }
         if (Test-Path $pidFile) {
-            # Önceki başlatmanın tüneli (yalnızca Mira'nın başlattığı; başka cloudflared'lere dokunma)
             $oldPid = [int](Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
             $old = Get-CimInstance Win32_Process -Filter "ProcessId=$oldPid" -ErrorAction SilentlyContinue
             if ($old -and $old.Name -eq "cloudflared.exe") { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue }
         }
         New-Item -ItemType Directory -Force (Split-Path $pidFile) | Out-Null
-        if ($tunnelToken) {
-            # Jeton komut satırında görünmesin diye ortam değişkeniyle verilir
-            $env:TUNNEL_TOKEN = $tunnelToken
-            $tunnel = Start-Process -FilePath $cloudflared -ArgumentList "tunnel", "--no-autoupdate", "run" -WindowStyle Hidden -PassThru
-            Remove-Item Env:TUNNEL_TOKEN
-        } else {
-            $tunnel = Start-Process -FilePath $cloudflared -ArgumentList "tunnel", "--no-autoupdate", "--config", "`"$tunnelConfig`"", "run" -WindowStyle Hidden -PassThru
-        }
-        Set-Content -Path $pidFile -Value $tunnel.Id
-        Write-Host "  Uzak erişim tüneli açıldı (cloudflared PID $($tunnel.Id))" -ForegroundColor Green
+        # Bekçi: internet gelene kadar bekler, tüneli açar, kapanırsa yeniden açar (tunnel.ps1)
+        $watchArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$(Join-Path $PSScriptRoot 'tunnel.ps1')`"",
+            "-Cloudflared", "`"$cloudflared`"", "-PidFile", "`"$pidFile`"")
+        if (-not $tunnelToken) { $watchArgs += @("-Config", "`"$tunnelConfig`"") }
+        if ($tunnelToken) { $env:TUNNEL_TOKEN = $tunnelToken }  # komut satırında görünmesin
+        $watch = Start-Process -FilePath "powershell" -ArgumentList $watchArgs -WindowStyle Hidden -PassThru
+        if ($tunnelToken) { Remove-Item Env:TUNNEL_TOKEN }
+        Set-Content -Path $watchPidFile -Value $watch.Id
+        Write-Host "  Uzak erişim tüneli başlatıldı (internet gelince bağlanır, koparsa yeniden açılır)" -ForegroundColor Green
     } else {
         Write-Host "  Uyarı: tünel ayarlı ama cloudflared kurulu değil (winget install Cloudflare.cloudflared)." -ForegroundColor Yellow
     }

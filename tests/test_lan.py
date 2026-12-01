@@ -80,4 +80,10 @@ def test_lan_ips_skip_vpn_addresses_and_prefer_home_network(monkeypatch):
     monkeypatch.setattr(
         lan.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", (ip, 0)) for ip in ("172.16.0.2", "10.0.0.4", "192.168.1.7")]
     )
+
+    # Varsayılan çıkış adresi bu bilgisayarın gerçek ağından gelmesin (test her ağda aynı sonucu versin)
+    def no_route(*a, **k):
+        raise OSError("test: ağ yok")
+
+    monkeypatch.setattr(lan.socket, "socket", no_route)
     assert lan.lan_ips()[:2] == ["192.168.1.7", "10.0.0.4"] and "172.16.0.2" not in lan.lan_ips()

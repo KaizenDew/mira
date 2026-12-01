@@ -371,8 +371,9 @@ def _endpoint_volume(device: Any, cast: Any, pointer: Any, iface: Any, clsctx: A
     return cast(device.Activate(iface._iid_, clsctx, None), pointer(iface))
 
 
-def set_volume(level: int | None = None, mute: bool | None = None) -> dict[str, Any]:
-    """level ve mute verilmezse hiçbir şeyi değiştirmez, yalnızca mevcut ses seviyesini okur."""
+def set_volume(level: int | None = None, mute: bool | None = None, change: int | None = None) -> dict[str, Any]:
+    """level: kesin yüzde; change: mevcut sese göre artış/azalış (+10, -15). Hiçbiri verilmezse
+    hiçbir şeyi değiştirmez, yalnızca mevcut ses seviyesini okur."""
     if platform.system() != "Windows":
         return {"ok": False, "error": "Ses kontrolü şu an yalnızca Windows'ta destekleniyor."}
     try:
@@ -384,14 +385,25 @@ def set_volume(level: int | None = None, mute: bool | None = None) -> dict[str, 
         CoInitialize()
         try:
             volume = _endpoint_volume(AudioUtilities.GetSpeakers(), cast, POINTER, IAudioEndpointVolume, CLSCTX_ALL)
+            before = round(volume.GetMasterVolumeLevelScalar() * 100)
             if mute is not None:
                 volume.SetMute(1 if mute else 0, None)
+            if level is None and change:
+                level = before + int(change)
+                if change > 0 and volume.GetMute():
+                    volume.SetMute(0, None)  # sessizdeyken "sesi aç" sesi de açsın
             if level is not None:
                 clamped = max(0, min(100, int(level)))
                 volume.SetMasterVolumeLevelScalar(clamped / 100.0, None)
             current = round(volume.GetMasterVolumeLevelScalar() * 100)
             is_muted = bool(volume.GetMute())
-            return {"ok": True, "volume_percent": current, "muted": is_muted}
+            out: dict[str, Any] = {"ok": True, "volume_percent": current, "previous_percent": before, "muted": is_muted}
+            if level is None and mute is None:
+                # Model bu okumayı "yükselttim" diye anlatıyordu (2026-12-01)
+                out["note"] = "Yalnızca okundu, ses DEĞİŞMEDİ. Değiştirmek için level ya da change ver."
+            elif change and current == before:
+                out["note"] = "Ses zaten sınırda (0 ya da 100), değişmedi."
+            return out
         finally:
             CoUninitialize()
     except Exception as exc:

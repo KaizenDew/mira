@@ -29,7 +29,7 @@ android {
         // Her derleme bir öncekinden büyük sürüm kodu alır (2026 başından beri geçen dakika):
         // telefon her yeni APK'yı silmeden, verileri koruyarak üzerine kurar.
         versionCode = buildCode
-        versionName = "1.8"
+        versionName = "1.8.1"
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
     }
 

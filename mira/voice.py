@@ -13,6 +13,7 @@ GEMINI_VOICES: list[dict[str, str]] = [
     {"id": "gemini:Kore", "label": "★ Kore (Gemini — Gerçekçi Doğal Kadın)"},
     {"id": "gemini:Aoede", "label": "★ Aoede (Gemini — Sıcak & Samimi Kadın)"},
     {"id": "gemini:Zephyr", "label": "★ Zephyr (Gemini — Canlı Kadın)"},
+    {"id": "gemini:Leda", "label": "★ Leda (Gemini — Genç & Enerjik Kadın)"},
     {"id": "gemini:Puck", "label": "★ Puck (Gemini — Doğal Erkek)"},
     {"id": "gemini:Charon", "label": "★ Charon (Gemini — Derin Jarvis Erkek)"},
 ]

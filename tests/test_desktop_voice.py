@@ -78,6 +78,9 @@ def test_second_stage_accepts_only_mira_like_words():
     # Ölçümde yanlış uyandıran sesler serbest çözümde bunlara dönüşüyordu
     for heard in ("said hey mila have you", "hey meet us miss it", "hey medicine that", "maybe mia at the", ""):
         assert not mira_like(heard), heard
+    # Kalabalıkta geçen gündelik Türkçe kelimeler de uyandırmamalı
+    for heard in ("hey kira", "on lira", "hey nida"):
+        assert not mira_like(heard), heard
 
 
 def test_verify_segment_uses_word_times_and_dropped_samples():

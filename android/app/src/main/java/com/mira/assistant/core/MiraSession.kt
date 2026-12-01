@@ -454,7 +454,8 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
     }
 
     private fun onLiveHeard(text: String) {
-        liveActivityAt = System.currentTimeMillis()
+        // Duyulan söz süreyi uzatmaz: kalabalıkta hep biri konuştuğu için sohbet hiç kapanmıyordu.
+        // Süre yalnızca Mira konuşunca (live_audio) yenilenir.
         val key = liveUserKey
         if (key == null) {
             // Yeni bir söz: önceki cevabın altına yeni bir balon
@@ -682,7 +683,6 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
                 closeLiveTurn()
             }
             "live_turn_done" -> if (liveOn) {
-                liveActivityAt = System.currentTimeMillis()
                 closeLiveTurn()
                 refreshPhase()
             }
@@ -831,7 +831,7 @@ class MiraSession(private val context: Context, val prefs: Prefs) {
 
     private companion object {
         const val LIVE_START_TIMEOUT_MS = 8_000L
-        const val LIVE_IDLE_MS = 45_000L
+        const val LIVE_IDLE_MS = 30_000L // Mira'nın son konuşmasından sonra (bilgisayardakiyle aynı)
         const val LIVE_REST_MS = 15 * 60_000L // sunucudaki kota dinlenmesiyle aynı
     }
 }

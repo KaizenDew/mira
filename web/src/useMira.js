@@ -731,7 +731,8 @@ export function useMira() {
           break;
         case "live_heard": {
           if (!L.active) return;
-          clearTimeout(L.idleTimer);
+          // Duyulan söz süreyi uzatmaz: kalabalıkta hep biri konuşur ve sohbet hiç kapanmıyordu.
+          // Süre yalnızca Mira konuşunca yenilenir (live_audio / cevap bitişi).
           // Gemini sesi çalınandan hızlı üretir: üretim bitmişken konuşulursa "interrupted" gelmez,
           // ama hoparlörde eski cevap sürer. Kullanıcı duyulduğu an yerel ses de susar.
           if (L.player?.playing) {

@@ -290,9 +290,10 @@ class WakeWord(
         private const val BUFFER_SAMPLES = RATE * 20 // en fazla 20 sn ses tutulur
         private val MIRA_LIKE = setOf(
             "mira", "meera", "mirror", "myra", "meta", "nita", "mirra", "amira", "mera", "miro", "mirah", "nira",
-            "kira", "lira", "neera", "meara",
+            "neera", "meara",
         )
-        private val MIRA_ENDINGS = listOf("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nida", "nita", "meta")
+        // "kira", "lira", "nida" çıkarıldı (2026-12-01): gündelik Türkçe kelimeler, kalabalıkta Mira sanılıyordu
+        private val MIRA_ENDINGS = listOf("mira", "myra", "mera", "meera", "mirror", "mirra", "nira", "nita", "meta")
 
         /** Serbest tanımada "mira"ya benzeyen bir kelime var mı (mira/desktop_voice.py mira_like ile aynı). */
         fun miraLike(freeText: String): Boolean =

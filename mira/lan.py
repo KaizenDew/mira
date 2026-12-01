@@ -26,6 +26,7 @@ import uvicorn
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from mira import security
 from mira.config import load_settings
 from mira.remote_access import MIN_KEY_LENGTH, is_local_request
 
@@ -195,23 +196,27 @@ def main() -> None:
     port = int(os.getenv("LAN_HTTPS_PORT", str(DEFAULT_LAN_PORT)))
     ips = lan_ips()
     remote = RemoteAccess.from_env()
-    # Telefonun gönderdiği Host başlığı (bilgisayarın IP'si, tünel adresi) kabul edilsin; create_app'ten önce.
-    hosts = [os.getenv("ALLOWED_HOSTS", ""), *ips, remote.host if remote else ""]
+    # Telefonun gönderdiği Host başlığı (tünel adresi) kabul edilsin; create_app'ten önce.
+    hosts = [os.getenv("ALLOWED_HOSTS", ""), remote.host if remote else ""]
     os.environ["ALLOWED_HOSTS"] = ",".join(h for h in hosts if h)
+    # Bilgisayarın IP'leri her istekte güncel okunur: Wi-Fi'dan önce açılan ya da ağ değiştiren bilgisayar
+    security.register_dynamic_hosts(lan_ips)
     cert, key = ensure_cert(cfg.data_dir)
 
     from mira.server import create_app
 
     app = create_app(cfg)
     fp = fingerprint(cert)
-    phone_url = f"https://{ips[0]}:{port}" if ips else ""
-    link = pair_link(phone_url, os.getenv("MIRA_ACCESS_KEY", "").strip(), fp, remote) if phone_url else ""
 
     @app.get("/pair", include_in_schema=False)
     async def pair(request: Request):
         # Erişim anahtarını içerdiği için yalnızca bilgisayarın kendisinden açılır.
         if not is_local_request(request.scope):
             return JSONResponse({"error": "Bu sayfa yalnızca bilgisayarda açılır"}, status_code=403)
+        # Adres açılışta değil sayfa açılınca okunur (bilgisayar ağ değiştirmiş olabilir)
+        now_ips = lan_ips()
+        phone_url = f"https://{now_ips[0]}:{port}" if now_ips else ""
+        link = pair_link(phone_url, os.getenv("MIRA_ACCESS_KEY", "").strip(), fp, remote) if phone_url else ""
         if not link:
             return HTMLResponse("<h3>Bilgisayarın ağ adresi bulunamadı. Wi-Fi'a bağlı mı?</h3>", status_code=503)
         return HTMLResponse(_pair_page(link, phone_url, short_fingerprint(fp)), headers={"Cache-Control": "no-store"})

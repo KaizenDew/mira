@@ -121,7 +121,13 @@ SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Şarkı adı, sanatçı, albüm, çalma listesi veya Spotify linki/URI'si"},
+                    "query": {"type": "string", "description": (
+                        "Şarkı adı, sanatçı, albüm, çalma listesi veya Spotify linki/URI'si. Kullanıcının söylediği adı "
+                        "KELİMESİ KELİMESİNE ver: 'bana', 'sen' gibi kelimeleri atma (şarkı adının parçası olabilir: 'Bana Rastla'), "
+                        "kendin tahminle düzeltme ya da başka kelime ekleme; yanlış duyulmuş olsa bile araç en yakın şarkıyı kendisi bulur. "
+                        "YALNIZCA kullanıcı açıkça 'random', 'rastgele', 'karışık', 'herhangi bir şarkı' derse query='rastgele' ver; "
+                        "'rastla', 'rasta' gibi benzer sesli kelimeler bir şarkı adıdır, rastgele DEĞİLDİR."
+                    )},
                     "item_type": {"type": "string", "enum": ["track", "artist", "album", "playlist"], "default": "track"},
                     "mode": {"type": "string", "enum": ["desktop", "web", "auto"], "default": "desktop", "description": "Varsayılan 'desktop' (Spotify masaüstü uygulaması — kapalıysa kendisi açar). Yalnızca kullanıcı Chrome/Web isterse 'web' kullan."},
                     "browser": {"type": "string", "description": "Yalnızca mode='web' için tarayıcı (ör: chrome, edge)"},
@@ -141,7 +147,12 @@ SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "spotify_control",
-            "description": "Spotify oynatmasını kontrol eder: pause (duraklat), resume (devam), next (sonraki), previous (önceki), shuffle, repeat, volume (Spotify ses düzeyi 0-100).",
+            "description": (
+                "Spotify oynatmasını kontrol eder: pause (duraklat), resume (devam), next (sonraki), previous (önceki), shuffle, repeat, "
+                "volume (Spotify ses düzeyi 0-100). 'Bu şarkıyı döngüye al / tekrar tekrar çalsın' = action='repeat', value='track' "
+                "(çalan şarkı değişmez, yeni şarkı açma). 'Listeyi döngüye al' = value='context'. Döngüyle birlikte bir şarkı adı "
+                "söylenirse önce o şarkıyı spotify_play ile aç, sonra repeat='track'."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {

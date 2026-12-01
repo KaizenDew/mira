@@ -109,6 +109,8 @@ def phone_equivalent(tool: str, args: dict[str, Any] | None) -> dict[str, Any] |
             return {"action": "mute"}
         if args.get("level") is not None:
             return {"action": "volume_set", "value": str(args["level"])}
+        if args.get("change"):
+            return {"action": "volume_up" if int(args["change"]) > 0 else "volume_down"}
         if args.get("mute") is False:
             return {"action": "volume_up"}
         return {"action": "volume_get"}

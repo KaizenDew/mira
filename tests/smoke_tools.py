@@ -15,6 +15,7 @@ import asyncio
 import dataclasses
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -60,6 +61,10 @@ async def main() -> int:
     data.mkdir()
     if base.db_path.exists():
         shutil.copy2(base.db_path, data / "memory.db")
+    # Bağlantı jetonları da kopyalanır; yoksa --accounts testleri hesaplar bağlıyken "bağlı değil" der
+    for token in ("google_token.json", "spotify_token.json"):
+        if (base.data_dir / token).exists():
+            shutil.copy2(base.data_dir / token, data / token)
     cfg = dataclasses.replace(base, data_dir=data)
     mem = MemoryStore(cfg.db_path)
     work = tmp / "work"
@@ -143,20 +148,56 @@ async def main() -> int:
     # ---- Ekranı görme (ekran görüntüsü yapay zekâ servisine gider) ----
     await t("analyze_screen", {"question": "Ekranda hangi uygulamalar açık? Tek cümle."})
 
+    # ---- Hafıza arama ----
+    await t("recall_memory", {"query": "smoke"})
+    await t("search_conversations", {"query": "müzik", "limit": 3})
+    # ---- Bağlı hesaplar (yalnız okuma; bağlı değilse "bağlı değil" hatası beklenir) ----
+    if "--accounts" in sys.argv:
+        await t("calendar_list_events", {"days": 7})
+        await t("google_tasks_list")
+        await t("gmail_labels")
+        await t("gmail_search", {"query": "newer_than:2d", "max_results": 2})
+        await t("contacts_search", {"query": "ali"})
+        await t("drive_search", {"max_results": 3})
+        await t("youtube_search", {"query": "Tarkan", "max_results": 2})
+        await t("youtube_new_videos", {"days": 3, "max_results": 2})
+        await t("youtube_liked", {"max_results": 2})
+        await t("youtube_my_playlists")
+        await t("spotify_my_playlists")
+        for h in ("health_activity", "health_heart", "health_sleep", "health_weight"):
+            await t(h, {"days": 3})
+
     if VISIBLE:
-        await t("open_app", {"app_name": "notepad"})
+        # Pencere araçları yalnız bu betiğin açtığı, benzersiz başlıklı pencerede denenir. "Not Defteri"
+        # gibi genel bir başlık kullanıcının açık penceresiyle eşleşip onu kapatabiliyordu (Windows 11
+        # Not Defteri yeni dosyaları kullanıcının mevcut penceresinde sekme olarak da açar).
+        title = f"Mira Smoke Pencere {int(time.time())}"
+        window = subprocess.Popen([
+            sys.executable, "-c",
+            f"import tkinter as t; r=t.Tk(); r.title({title!r}); r.geometry('320x120'); r.after(30000, r.destroy); r.mainloop()",
+        ])
         await asyncio.sleep(1.5)
-        await t("manage_window", {"title_query": "Not Defteri", "action": "snap_right"}, label="manage_window(snap_right)")
-        await t("focus_window", {"title_query": "Not Defteri"})
-        await t("close_window", {"title_query": "Not Defteri"})
+        await t("manage_window", {"title_query": title, "action": "snap_right"}, label="manage_window(snap_right)")
+        await t("focus_window", {"title_query": title})
+        await t("close_window", {"title_query": title})
+        if window.poll() is None:
+            window.kill()
+        # open_app: kullanıcının zaten açık olmayan, tek pencereli bir sistem programı
+        windows = json.loads(await execute_tool("list_windows", {}, mem, cfg)).get("windows", [])
+        if any("Karakter" in w.get("title", "") or "Character Map" in w.get("title", "") for w in windows):
+            results.append(("open_app", "ATLANDI", "Karakter Eşlem zaten açık, kullanıcının penceresine dokunulmadı"))
+        else:
+            await t("open_app", {"app_name": "charmap"})
+            await asyncio.sleep(1.5)
+            await t("close_window", {"title_query": "Karakter Eşlem"}, label="close_window(charmap)")
 
     tested = {r[0].split("(")[0] for r in results}
     skipped = [n for n in TOOL_HANDLERS if n not in tested]
 
     width = max(len(r[0]) for r in results)
     for name, state, note in results:
-        print(f"{'✔' if state == 'OK' else '✘'} {name:<{width}}  {note}")
-    fails = [r for r in results if r[1] != "OK"]
+        print(f"{ {'OK': '✔', 'HATA': '✘'}.get(state, '–') } {name:<{width}}  {note}")
+    fails = [r for r in results if r[1] == "HATA"]
     print(f"\n{len(results) - len(fails)}/{len(results)} başarılı.")
     print("\nOtomatik denenmeyenler:")
     for n in skipped:

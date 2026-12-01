@@ -16,3 +16,8 @@ test("çağrı yoksa null", () => {
   assert.equal(wakeCommand("bugün hava nasıl"), null);
   assert.equal(wakeCommand("dün mira ile konuştum"), null);
 });
+
+test("adla başlayan başka kelimeler çağrı değildir (kalabalıkta yanlış açılma)", () => {
+  for (const said of ["miras kalmış", "Miraç geldi mi", "hey miralay", "okey mira"]) assert.equal(wakeCommand(said), null, said);
+  assert.equal(wakeCommand("tamam hey Mira sesi aç"), "tamam sesi aç");
+});
