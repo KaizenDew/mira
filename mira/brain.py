@@ -379,17 +379,28 @@ class MiraBrain:
         except Exception:
             pass  # istatistik yazılamadı diye cevap bozulmasın
 
-    def _build_system_prompt(self, user_text: str = "") -> str:
+    def _turn_context(self, user_text: str = "") -> str:
+        """Her istekte değişen bilgiler: saat ve bu mesajla ilgili anılar.
+
+        Sabit sistem isteminden ayrı tutulur: sistem istemi (ve ardından gelen araç tanımları) her istekte
+        aynı kalırsa model sunucusu onu önbellekten okur. Başına dakikalı saat yazmak her mesajda 17 bin
+        token'ın baştan işlenmesine (yerel sunucuda 20-40 sn) yol açıyordu.
+        """
+        now_str = datetime.now().strftime("%d.%m.%Y %H:%M (%A)")
+        return f"Şu anki tarih/saat: {now_str}.{recall.memories_block(self.memory, user_text)}"
+
+    def _build_system_prompt(self, user_text: str = "", with_context: bool = True) -> str:
+        """with_context=False: yalnız sabit kısım (sohbet turları _turn_context'i ayrı bir not olarak ekler)."""
         facts = self.memory.list_facts()
         fact_block = ""
         if facts:
             lines = "\n".join(f"- {f['key']}: {f['value']}" for f in facts)
             fact_block = f"\n\nKullanıcı hakkında hatırladığın bilgiler:\n{lines}"
 
-        now_str = datetime.now().strftime("%d.%m.%Y %H:%M (%A)")
+        context = f"\n\n{self._turn_context(user_text)}" if with_context else ""
         return (
             f"Sen '{self.settings.assistant_name}' adlı Jarvis tarzı kişisel yapay zekâ asistanısın. "
-            f"Şu anki tarih/saat: {now_str}.\n"
+            "Şu anki tarih/saat ve bu mesajla ilgili anılar her istekte ayrı bir notta verilir.\n"
             "Konuşma tarzın (ÇOK ÖNEMLİ):\n"
             "- Gerçek bir insan gibi sıcak, doğal ve akıcı Türkçe konuş. Resmi, robotik veya ansiklopedik ifadeler kullanma.\n"
             "- Cevapların sesli okunacağı için kısa ve ritmik cümleler kur (detay istenmedikçe 1-2 cümle). "
@@ -452,8 +463,8 @@ class MiraBrain:
             "'benim hakkımda ne biliyorsun', 'X'i hatırlıyor musun' sorularında `recall_memory` çağır, uydurma. "
             "Kullanıcı bir anının yanlış olduğunu söylerse `forget_memory` ile sil ve doğrusunu kaydet."
             f"{fact_block}"
-            f"{recall.memories_block(self.memory, user_text)}"
             f"{recall.prompt_block(self.memory)}"
+            f"{context}"
         )
 
     async def chat(
@@ -697,9 +708,9 @@ class MiraBrain:
             self.memory.add_message("user", user_text)
 
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self._build_system_prompt(user_text) + (phone_mode.PROMPT if phone else "")},
+            {"role": "system", "content": self._build_system_prompt(with_context=False) + (phone_mode.PROMPT if phone else "")},
             *history,
-            *([{"role": "system", "content": HISTORY_NOTE}] if history else []),
+            {"role": "system", "content": (f"{HISTORY_NOTE}\n\n" if history else "") + self._turn_context(user_text)},
             {"role": "user", "content": user_content},
         ]
         routines = self.memory.list_routines()

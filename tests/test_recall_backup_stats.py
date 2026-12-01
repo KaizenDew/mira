@@ -256,3 +256,20 @@ def test_stats_and_backup_endpoints(tmp_path: Path):
         assert client.get("/api/backup").json()["count"] == 1
         # Başka bir siteden gelen yedek isteği reddedilir
         assert client.post("/api/backup", headers={"Origin": "https://kotu.example"}).status_code == 403
+
+
+def test_chat_system_prompt_stays_identical_so_servers_can_cache_it(tmp_path: Path):
+    """Saat ve mesaja göre seçilen anılar sabit sistem isteminde değil, kullanıcı mesajından hemen önceki notta."""
+    from unittest import mock
+
+    cfg = _make_settings(tmp_path)
+    mem = MemoryStore(cfg.db_path)
+    brain = MiraBrain(cfg, mem, client=_FakeOpenAI([]))
+    with mock.patch("mira.brain.datetime") as dt:
+        dt.now.return_value.strftime.return_value = "01.12.2026 09:00 (Tuesday)"
+        first = brain._build_system_prompt(with_context=False)
+        note = brain._turn_context("kahve")
+        dt.now.return_value.strftime.return_value = "01.12.2026 23:59 (Tuesday)"
+        assert brain._build_system_prompt(with_context=False) == first
+    assert "09:00" in note and "09:00" not in first
+    assert "09:00" not in brain._build_system_prompt() and "Şu anki tarih/saat:" in brain._build_system_prompt()
