@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from mira import desktop_voice as dv
 from mira.desktop_voice import NoiseGate, UtteranceDetector, is_end_phrase, wake_confirmed
 
 
@@ -81,6 +82,24 @@ def test_second_stage_accepts_only_mira_like_words():
     # Kalabalıkta geçen gündelik Türkçe kelimeler de uyandırmamalı
     for heard in ("hey kira", "on lira", "hey nida"):
         assert not mira_like(heard), heard
+
+
+def test_reset_keeps_counting_time_like_vosk_does():
+    """Vosk Reset() kelime zamanlarını sıfırlamaz; atılan ses sayılmazsa doğrulama boş sesi keser."""
+
+    class FakeRec:
+        def Reset(self):
+            pass
+
+    det = dv.WakeDetector.__new__(dv.WakeDetector)
+    det.rec, det.audio, det.dropped = FakeRec(), bytearray(2 * 16000 * 2), 0  # 2 sn ses duyuldu
+    det.reset()
+    hey_mira = bytes(range(256)) * 50
+    det.audio += bytes(2 * 16000) + hey_mira  # reset'ten sonra 1 sn sessizlik + "hey mira"
+    # Vosk zamanı baştan sayar: "hey" 3. saniyede
+    hey, mira = {"start": 3.0}, {"end": 3.0 + len(hey_mira) / 2 / 16000}
+    seg = dv.verify_segment(bytes(det.audio), det.dropped, hey, mira, before=0, after=0)
+    assert seg == hey_mira
 
 
 def test_verify_segment_uses_word_times_and_dropped_samples():

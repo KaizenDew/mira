@@ -350,6 +350,9 @@ export function useMira() {
           case "browse_status":
             note(msg.text, "muted");
             break;
+          case "voice_notice":
+            note(msg.text, "info");
+            break;
           case "phone_open":
             break;
           case "reminder_due":

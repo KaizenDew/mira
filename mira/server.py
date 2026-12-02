@@ -20,7 +20,20 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from mira import app_update, backup, cloud_backup, handoff, live, phone_control, proactive, providers, recall, screen_coach
+from mira import (
+    app_update,
+    backup,
+    cloud_backup,
+    handoff,
+    live,
+    live_tts,
+    model_health,
+    phone_control,
+    proactive,
+    providers,
+    recall,
+    screen_coach,
+)
 from mira.brain import MiraBrain
 from mira.config import PROJECT_ROOT, Settings, load_settings
 from mira.eklenti import yonetici as eklenti_yonetici
@@ -42,9 +55,12 @@ from mira.tools.spotify import (
 from mira.tools.system import get_system_status, launch_work_profile
 from mira.voice import (
     ELEVENLABS_VOICES,
+    GEMINI_TTS_CHUNK_CHARS,
+    GEMINI_TTS_MODELS,
     GEMINI_VOICES,
     VOICE_PRESETS,
     SentenceBuffer,
+    gemini_voice_notice,
     synthesize_speech_audio,
     synthesize_speech_b64,
 )
@@ -1002,8 +1018,30 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         async def handle_chat_turn(
             text: str, thinking: bool, speak: bool, voice: str, client: str = "", images: list[str] | None = None
         ) -> None:
-            sentence_buf = SentenceBuffer()
+            # Gemini sesinde her istek günlük kotadan (ücretsiz: günde 10) düşer: cevap tek parça seslendirilir
+            sentence_buf = SentenceBuffer(min_chars=GEMINI_TTS_CHUNK_CHARS if voice.startswith("gemini:") else 80)
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+            async def stream_live_voice(sentence: str) -> bool | None:
+                """Gemini sesi seçili ve TTS kotası doluysa aynı sesi canlı sohbet modeliyle, geldikçe parça parça çalar.
+
+                True: okundu (en az bir parça gönderildi). False: denendi ama ses gelmedi. None: denenmedi
+                (kota dolu olduğu henüz bilinmiyor); o zaman normal yol Gemini TTS düşerse okuyucuyu kendisi dener.
+                """
+                key = runtime_tts["gemini_api_key"]
+                if not (key and voice.startswith("gemini:")) or model_health.wait_seconds(GEMINI_TTS_MODELS) <= 0:
+                    return None
+                if not live_tts.available():
+                    return False
+                sent = False
+                try:
+                    async for pcm in live_tts.speak_pcm(sentence, key, voice.split(":", 1)[1]):
+                        audio = base64.b64encode(live_tts.to_wav(pcm)).decode("ascii")
+                        await ws.send_json({"type": "audio_chunk", "audio_b64": audio, "audio_mime": "audio/wav"})
+                        sent = True
+                except Exception as exc:
+                    log.warning("Live okuyucu çalışmadı (%s: %s)", type(exc).__name__, exc)
+                return sent
 
             async def tts_worker() -> None:
                 while True:
@@ -1011,6 +1049,9 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                     if sentence is None:
                         break
                     try:
+                        streamed = await stream_live_voice(sentence)
+                        if streamed:
+                            continue
                         audio_b64, audio_mime = await synthesize_speech_b64(
                             sentence,
                             voice,
@@ -1019,7 +1060,16 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                             elevenlabs_api_key=runtime_tts["elevenlabs_api_key"],
                             elevenlabs_voice_id=cfg.elevenlabs_voice_id,
                             local_tts_url=runtime_tts["local_tts_url"],
+                            # Akışlı okuma denendiyse tekrar deneme. Denenmediyse (yeniden başlatma ya da 10 dakikalık
+                            # dinlenme bitti, kota hâlâ dolu) Gemini TTS düşünce aynı ses okuyucuyla gelsin; eskiden bu
+                            # ilk cümle doğrudan Emel'e (robotik ses) düşüyordu.
+                            use_live=streamed is None,
                         )
+                        notice = gemini_voice_notice(voice)
+                        if notice and session_state.get("voice_notice") != notice[:40]:
+                            # Ses sessizce değişmesin; aynı not bu bağlantıda bir kez gösterilir
+                            session_state["voice_notice"] = notice[:40]
+                            await ws.send_json({"type": "voice_notice", "text": notice})
                         if audio_b64:
                             await ws.send_json({"type": "audio_chunk", "audio_b64": audio_b64, "audio_mime": audio_mime})
                     except Exception as exc:

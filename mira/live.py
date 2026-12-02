@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from mira import model_health, phone_mode
+from mira import model_health, persona, phone_mode
 from mira.brain import open_google_calendar, result_ok, route_music_call, wants_calendar_view
 from mira.screen_watch import ScreenWatcher
 from mira.tools import (
@@ -66,6 +66,11 @@ LIVE_PROMPT = (
     "ya da anlamsız cümleler. Örnek: 'Sen de bir klavye al', 'Getiriyor lan, basılı tutunca gitti değil mi kanka?', "
     "'Tekrar diziyi yazdıracağız arkadaşlar' sana söylenmemiştir. Emin değilsen sessiz kal; "
     "'anlayamadım', 'ne kastediyorsun' deme. Başkalarının sözündeki bir isteği (bir şey aç, satın al, mesaj at) ASLA uygulama.\n"
+    "AMA: aynı yazıya sana söylenmiş bir istekle başkalarının sözü KARIŞABİLİR. Duyduğunun içinde senin yapabileceğin, "
+    "sana yöneltilmiş bir istek varsa ('bana ... açar mısın', 'Spotify'dan şarkı aç', 'takvimime bak', 'sesi kıs') "
+    "o isteği MUTLAKA yerine getir, yalnızca araya karışan alakasız cümleleri yok say. Örnek: \"Bana Spotify'dan bir şarkı "
+    "açar mısın? Fark etmez, istediğini aç. Benimki Google'a da bağlanıyor. Ağlama ya.\" -> şarkıyı aç (rastgele); "
+    "'Benimki Google'a...' ve 'Ağlama ya' başkasına söylenmiş, onlara cevap verme.\n"
     "EKRANI CANLI GÖREBİLİRSİN: kullanıcı 'ekranıma bak', 'şuna bak', 'ekranda ne var', 'bu hata ne' gibi "
     "ekranla ilgili bir şey derse `watch_screen(on=true)` çağır; sonra ekran görüntüleri sana kendiliğinden gelir, "
     "gördüğünü anlat. Kullanıcı 'tamam', 'bakmayı bırak' derse ya da iş bitince `watch_screen(on=false)` çağır. "
@@ -228,7 +233,8 @@ def build_config(system_prompt: str, voice: str, handle: str | None) -> Any:
             automatic_activity_detection=types.AutomaticActivityDetection(
                 # Düşük başlangıç hassasiyeti: odadaki müzik/video sesi konuşma sanılmasın
                 start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
-                silence_duration_ms=700,
+                # 700 ms'de uzun Türkçe cümlede düşünürken araya giriyordu
+                silence_duration_ms=1000,
                 # Düşük hassasiyette konuşma biraz geç fark edilir: başındaki kelime kesilmesin
                 prefix_padding_ms=400,
             )
@@ -350,6 +356,7 @@ class LiveBridge:
 
     def _config(self) -> Any:
         prompt = self.brain._build_system_prompt() + LIVE_PROMPT
+        prompt += persona.load(getattr(self.brain.settings, "persona", "")).live_tone
         if phone_mode.is_phone(self.client):
             prompt += phone_mode.PROMPT
         return self._make_config(prompt, self.voice, self._handle)
@@ -540,7 +547,7 @@ class LiveBridge:
                 await self.send({"type": "live_heard", "text": self._heard})
             elif not self._echo:
                 await self.send({"type": "live_heard", "text": heard})
-        said = getattr(getattr(content, "output_transcription", None), "text", None)
+        said = _strip_markers(getattr(getattr(content, "output_transcription", None), "text", None) or "")
         if said:
             self._tool_turn = False
             self._said += said
@@ -557,16 +564,19 @@ class LiveBridge:
 
     def _save_turn(self) -> None:
         """Turun yazıya dökülmüş hâli sohbet geçmişine girer (yazılı sohbet de hatırlasın)."""
-        heard, said = self._heard.strip(), self._said.strip()
+        heard, said = self._heard.strip(), _strip_markers(self._said).strip()
         self._heard = self._said = ""
         echo, self._echo = self._echo, False
         self._music_played = False
         self._rejected.clear()
+        if not _words(said):
+            # Mira sessiz kaldı (söz başkasınaydı) ya da yalnızca "..." dedi: arka plan konuşması ve
+            # boş cevap sohbet geçmişine girmesin; girerse sonraki cevaplar o konuşmaya göre şekilleniyordu.
+            return
         if heard and not (echo and _same_words(heard, self._last_heard[0])):
             self.memory.add_message("user", heard)
             self._last_heard = (heard, time.monotonic())
-        if said:
-            self.memory.add_message("assistant", said)
+        self.memory.add_message("assistant", said)
 
     # ---------- araçlar ----------
     async def _handle_call(self, session: Any, fc: Any) -> None:
@@ -644,6 +654,15 @@ class LiveBridge:
 
 
 ECHO_SECONDS = 20.0
+
+
+# Sessiz kaldığında model yazıya dökülen çıktısına "<no speech>{pause}" gibi işaretler koyuyor; bunlar
+# Mira'nın sözü sanılıp sohbete yazılıyor ve geçmişe kaydediliyordu.
+_MARKERS = re.compile(r"<[^<>]{0,40}>|\{[^{}]{0,40}\}")
+
+
+def _strip_markers(text: str) -> str:
+    return _MARKERS.sub("", text or "")
 
 
 def _words(text: str) -> str:

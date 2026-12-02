@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from mira.config import PROJECT_ROOT, load_settings
+from mira.ducking import Ducker
 
 log = logging.getLogger("mira.desktop_voice")
 
@@ -133,9 +134,12 @@ class WakeDetector:
         self.dropped = 0  # tampondan baştan atılan örnek sayısı (kelime zamanları baştan sayılır)
 
     def reset(self) -> None:
+        # Vosk Reset() kelime zamanlarını sıfırlamıyor, saymaya devam ediyor. Eskiden burada dropped=0
+        # yapılınca doğrulama sesin bittiği yerden sonrasını (boşluğu) kesiyor ve ilk uyanmadan sonraki
+        # her gerçek "Hey Mira" reddediliyordu (günlükte "duyulan: ' /  /  / '", 29 Kasım'dan beri).
         self.rec.Reset()
+        self.dropped += len(self.audio) // 2
         self.audio.clear()
-        self.dropped = 0
 
     def feed(self, pcm: bytes) -> bool:
         self.audio += pcm
@@ -541,6 +545,10 @@ class DesktopVoice:
         name = str(cfg.get("assistant_name") or "Mira")
         self.in_session = True
         self.end_requested.clear()
+        ducker = Ducker()
+        ducked = await asyncio.to_thread(ducker.duck)  # müzik açıkken Mira seni duyabilsin
+        if ducked:
+            log.info("Sohbet boyunca sesi kısıldı: %s", ", ".join(ducked))
         await asyncio.to_thread(chime, True)
         try:
             async with websockets.connect(self.ws_url, max_size=8 * 1024 * 1024, open_timeout=5) as ws:
@@ -556,6 +564,7 @@ class DesktopVoice:
             if self.mic:
                 self.mic.drain()
             await asyncio.to_thread(chime, False)
+            await asyncio.to_thread(ducker.restore)
 
     async def _live(self, ws: Any, voice: str, name: str) -> bool:
         """Gemini Live sohbeti. True dönerse yedek moda geçilmeli."""

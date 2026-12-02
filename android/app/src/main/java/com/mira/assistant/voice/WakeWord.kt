@@ -88,6 +88,9 @@ class WakeWord(
             running = false
             return
         }
+        // Yeni tanıyıcının zamanı sıfırdan başlar
+        heardLen = 0
+        dropped = 0
         val frame = ShortArray(FRAME)
         val preRoll = ArrayDeque<ShortArray>()
         var noiseFloor = 300f
@@ -191,9 +194,11 @@ class WakeWord(
     }
 
     private fun resetAll(recognizer: Recognizer) {
+        // Vosk reset() kelime zamanlarını sıfırlamıyor, saymaya devam ediyor: atılan ses de sayılmalı.
+        // Eskiden dropped=0 yapılınca doğrulama boş sesi kesiyor, ilk uyanmadan sonra "Hey Mira" reddediliyordu.
         recognizer.reset()
+        dropped += heardLen
         heardLen = 0
-        dropped = 0
     }
 
     private fun verified(json: String): Boolean {

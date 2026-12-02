@@ -41,6 +41,13 @@ def block(model: str, seconds: float) -> None:
     _cooldown[model] = time.monotonic() + seconds
 
 
+def wait_seconds(models: Iterable[str]) -> float:
+    """Listeden bir model yeniden denenebilene kadar kalan süre (biri hazırsa 0, hepsi ölüyse sonsuz)."""
+    now = time.monotonic()
+    left = [max(0.0, _cooldown.get(m, 0.0) - now) for m in models if m not in _dead]
+    return min(left) if left else float("inf")
+
+
 def mark_failed(model: str, status: int | None) -> None:
     if status in {404, 410}:
         _dead.add(model)

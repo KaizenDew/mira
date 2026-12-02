@@ -303,6 +303,18 @@ class MemoryStore:
             ).fetchall()
             return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
+    def last_message_before(self, seconds: int = 5) -> datetime | None:
+        """Şu andan en az `seconds` önce yazılmış son mesajın zamanı (az önce kaydedilen mesaj sayılmaz)."""
+        cutoff = (datetime.now() - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT created_at FROM messages WHERE created_at <= ? ORDER BY id DESC LIMIT 1", (cutoff,)
+            ).fetchone()
+        try:
+            return datetime.fromisoformat(row["created_at"]) if row else None
+        except ValueError:
+            return None
+
     def clear_messages(self) -> None:
         """Sohbet ekranını temizler; önceden çıkarılmış özetler (uzun süreli hafıza) kalır."""
         with self._lock, self._connect() as conn:

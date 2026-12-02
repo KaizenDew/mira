@@ -457,3 +457,10 @@ def test_same_tool_call_twice_in_one_turn_runs_once(tmp_path: Path):
     assert len(mem.list_notes()) == 1
     results = [e for e in events if e.get("type") == "tool_result"]
     assert any(_json.loads(e["result"]).get("duplicate") for e in results if isinstance(e.get("result"), str))
+
+
+def test_clean_for_speech_drops_bmp_emoji():
+    from mira.voice import clean_for_speech
+
+    assert clean_for_speech("Seni seviyorum ❤️ ✨ ☺ 💗") == "Seni seviyorum"
+    assert clean_for_speech("Hava 20°C, süper… ₺50") == "Hava 20°C, süper… ₺50"

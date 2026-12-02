@@ -59,7 +59,9 @@ def clean_for_speech(text: str, turkish_phonetics: bool = True) -> str:
     s = re.sub(r"`([^`]+)`", r"\1", s)
     s = re.sub(r"https?://\S+", "", s)
     s = re.sub(r"[#*_~>|•▪▸◆►]", " ", s)
-    s = re.sub(r"[\U00010000-\U0010ffff]", "", s)
+    # Emojiler: çoğu U+10000 üstünde, ama ❤ ☺ ✨ ⭐ gibi bazıları temel düzlemde; seslendirici bunları
+    # "heart" diye okuyordu. Birleştiriciler (FE0F, 200D, 20E3) de atılır.
+    s = re.sub(r"[\U00010000-\U0010ffff☀-➿⬀-⯿︀-️‍⃣]", "", s)
     s = re.sub(r"\s*[-–—]{2,}\s*", ", ", s)
     if turkish_phonetics:
         for pat, repl in _TR_PRONUNCIATION:
@@ -142,6 +144,9 @@ def _pcm_to_wav(pcm_bytes: bytes, sample_rate: int = 24000) -> bytes:
 # model_health ile bir süre atlanır, böylece her cümlede önce başarısız istek beklenmez.
 PROVIDER_REST_SECONDS = 600.0
 GEMINI_TTS_MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts")
+# Gemini sesinde cevap bu uzunluğa kadar tek istekle seslendirilir (kısa cevaplar = 1 istek). Çok büyük
+# olursa uzun cevapta ses, metnin tamamı yazılana kadar bekliyordu (araç kullanan cevapta ~20 sn).
+GEMINI_TTS_CHUNK_CHARS = 250
 
 
 async def _gemini_tts(text: str, api_key: str, voice_name: str = "Kore") -> tuple[bytes, str]:
@@ -169,6 +174,33 @@ def _retry_seconds(exc: BaseException) -> float:
     text = getattr(response, "text", "") or ""
     match = re.search(r'"retryDelay":\s*"(\d+)(?:\.\d+)?s"', text)
     return max(PROVIDER_REST_SECONDS, float(match.group(1))) if match else PROVIDER_REST_SECONDS
+
+
+def gemini_voice_notice(voice: str) -> str:
+    """Gemini sesi seçili ama kota/hata yüzünden yedek ses çalıyorsa kullanıcıya gösterilecek kısa not ("" = sorun yok).
+
+    Ücretsiz Gemini anahtarında ses modeli başına günde yalnızca 10 istek var; dolunca ses sessizce
+    Emel'e geçiyordu ve kullanıcı "ses hep aynı" sanıyordu.
+    """
+    if not voice.startswith("gemini:"):
+        return ""
+    wait = model_health.wait_seconds(GEMINI_TTS_MODELS)
+    if wait <= 0:
+        return ""
+    from mira import live_tts
+
+    if live_tts.available():
+        return ""  # aynı ses canlı sohbet modeliyle okunuyor; kullanıcı farkı duymaz
+    name = voice.split(":", 1)[1] or "Gemini"
+    backup = "Ahmet" if fallback_voice(voice).startswith("tr-TR-Ahmet") else "Emel"
+    if wait == float("inf"):
+        return f"{name} sesi şu an kullanılamıyor; yerine {backup} sesi çalıyor."
+    hours, minutes = int(wait // 3600), int(wait % 3600 // 60)
+    when = f"{hours} saat {minutes} dakika" if hours else f"{max(1, minutes)} dakika"
+    return (
+        f"Gemini'nin ücretsiz ses kotası doldu ve canlı sohbet modeli de şu an okuyamıyor; {name} yerine {backup} sesi çalıyor. "
+        f"Yaklaşık {when} sonra {name} geri gelir. Canlı sohbetin sesi bundan etkilenmez."
+    )
 
 
 def fallback_voice(voice: str) -> str:
@@ -242,6 +274,7 @@ async def synthesize_speech_audio(
     elevenlabs_api_key: str = "",
     elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
     local_tts_url: str = "",
+    use_live: bool = True,
 ) -> tuple[bytes, str]:
     """(audio_bytes, mime_type) döner. Gemini 2.5 Flash TTS, ElevenLabs, Yerel TTS veya Edge-TTS."""
     is_native_tr = voice.startswith("tr-TR")
@@ -255,7 +288,15 @@ async def synthesize_speech_audio(
             return await _gemini_tts(cleaned, gemini_api_key, vname)
         except Exception as exc:
             print(f"[Mira Gemini TTS HATA] {exc}", flush=True)
-            voice = fallback_voice(voice)
+        # TTS kotası dolunca aynı ses canlı sohbet modeliyle okunur (kotası ayrı)
+        if use_live:
+            from mira import live_tts
+
+            try:
+                return await live_tts.speak_wav(cleaned, gemini_api_key, vname), "audio/wav"
+            except Exception as exc:
+                print(f"[Mira Live okuyucu HATA] {exc}", flush=True)
+        voice = fallback_voice(voice)
 
     if elevenlabs_api_key and voice.startswith("elevenlabs"):
         vid = voice.split(":", 1)[1] if ":" in voice else elevenlabs_voice_id

@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from openai import AsyncOpenAI
 
-from mira import browser_agent, handoff, model_health, phone_mode, providers, recall, site_builder, skills
+from mira import browser_agent, handoff, model_health, persona, phone_mode, providers, recall, site_builder, skills
 from mira.config import Settings
 from mira.memory import MemoryStore
 from mira.tools import (
@@ -387,7 +387,29 @@ class MiraBrain:
         token'ın baştan işlenmesine (yerel sunucuda 20-40 sn) yol açıyordu.
         """
         now_str = datetime.now().strftime("%d.%m.%Y %H:%M (%A)")
-        return f"Şu anki tarih/saat: {now_str}.{recall.memories_block(self.memory, user_text)}"
+        return f"Şu anki tarih/saat: {now_str}.{self._gap_note()}{recall.memories_block(self.memory, user_text)}"
+
+    def _gap_note(self) -> str:
+        """Zamana duyarlı kişilikte (time_aware) ruh hali için: son konuşmadan bu yana geçen süre."""
+        if not persona.load(self.settings.persona).time_aware:
+            return ""
+        try:
+            last = self.memory.last_message_before()
+        except Exception:
+            return ""
+        if last is None:
+            return " Bu onunla ilk konuşman."
+        mins = int((datetime.now() - last).total_seconds() // 60)
+        if mins < 30:
+            # Sohbet sürüyor: modelin son mesaja bakıp ruh halini sıfırlamaması için her turda hatırlatılır
+            return " Sohbet sürüyor: önceki mesajlardaki ruh halini (küslük, kırgınlık, sevinç) koru, gerçek bir sebep olmadan değiştirme."
+        if mins < 180:
+            ago = f"{mins // 60 or 1} saat" if mins >= 60 else f"{mins} dakika"
+        elif mins < 2880:
+            ago = f"{mins // 60} saat"
+        else:
+            ago = f"{mins // 1440} gün"
+        return f" Onunla en son {ago} önce konuştun."
 
     def _build_system_prompt(self, user_text: str = "", with_context: bool = True) -> str:
         """with_context=False: yalnız sabit kısım (sohbet turları _turn_context'i ayrı bir not olarak ekler)."""
@@ -406,6 +428,7 @@ class MiraBrain:
             "- Cevapların sesli okunacağı için kısa ve ritmik cümleler kur (detay istenmedikçe 1-2 cümle). "
             "Örneğin 'İşlem başarıyla tamamlandı, ses seviyesi yüzde 40 olarak ayarlandı' yerine 'Tamamdır, sesi yüzde kırka çektim.' de.\n"
             "- Madde işaretleri veya uzun listeler yerine sohbet eder gibi anlat.\n"
+            f"{persona.load(self.settings.persona).prompt}"
             "Araç kullanımı (KRİTİK KURAL):\n"
             "- ASLA bir aracı bu turda gerçekten çağırmadan 'açtım', 'başlattım', 'yaptım' gibi şeyler söyleme! Önceki mesajlarda açılmış olsa bile kullanıcı 'tekrar aç', 'açılmadı', 'başlat' derse MUTLAKA ilgili aracı YENİDEN çağır.\n"
             "- ASLA kullanıcıya 'şimdi sen Win+Ok tuşuna bas', 'şuraya tıkla', 'şu adımları izle' gibi manuel talimat verip işi yarıda bırakma! Kullanıcının istediği tüm adımları (ör. iki uygulamayı yan yana koymak için doğrudan `split_screen`, tek pencereyi yaslamak için `manage_window`, metin yazmak için `ghost_type_r`, profil başlatmak için `launch_profile`) arka arkaya araç çağırarak bizzat SEN tamamla.\n"

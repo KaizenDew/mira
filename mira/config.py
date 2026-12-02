@@ -41,6 +41,7 @@ class Settings:
     google_client_secret: str = ""
     max_tokens: int = 4096
     max_tool_rounds: int = 8
+    persona: str = "normal"  # normal ya da kisilikler/<ad>.toml dosyasının adı
 
     @property
     def has_api_key(self) -> bool:
@@ -81,6 +82,7 @@ def load_settings() -> Settings:
         port=port,
         data_dir=data_dir,
         default_city=os.getenv("DEFAULT_CITY", "Istanbul").strip() or "Istanbul",
+        persona=os.getenv("MIRA_PERSONA", "normal").strip().lower() or "normal",
         security_mode=mode,
         spotify_client_id=os.getenv("SPOTIFY_CLIENT_ID", "").strip(),
         google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),

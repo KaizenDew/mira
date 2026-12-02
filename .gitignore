@@ -15,6 +15,9 @@ data/
 .playwright-mcp/
 # Kullanıcının kendi eklentileri (örnekler ve rehber depoda kalır)
 eklentiler/*.py
+# Kullanıcının kendi kişilikleri (rehber depoda kalır)
+kisilikler/*
+!kisilikler/README.md
 *.db
 *.db-journal
 *.mp3
