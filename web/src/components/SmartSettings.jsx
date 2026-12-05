@@ -89,7 +89,12 @@ export function ProvidersSection() {
           )}
           <label>
             Model
-            <input type="text" placeholder={current.model || current.default_model} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+            <input type="text" list={current.suggested_models?.length ? `models-${current.id}` : undefined} placeholder={current.model || current.default_model} value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+            {current.suggested_models?.length > 0 && (
+              <datalist id={`models-${current.id}`}>
+                {current.suggested_models.map((m) => <option key={m} value={m} />)}
+              </datalist>
+            )}
           </label>
           <div className="voice-row">
             <button type="submit" className="btn btn-accent" disabled={busy}>

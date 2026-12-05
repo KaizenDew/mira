@@ -43,6 +43,8 @@ class Provider:
     needs_key: bool = True
     # Model ailesine özel istek biçimi
     style: str = "openai"  # nvidia | openai | anthropic | plain
+    # Ayarlardaki model kutusunda öneri olarak gösterilir (elle başka model de yazılabilir)
+    suggested_models: tuple[str, ...] = ()
 
     @property
     def env_prefix(self) -> str:
@@ -56,6 +58,9 @@ PROVIDERS: dict[str, Provider] = {
             "nvidia", "NVIDIA NIM (ücretsiz)", "https://integrate.api.nvidia.com/v1",
             "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "https://build.nvidia.com", style="nvidia",
+            # Kimi K3.1 Pro: Türkçe ve araç çağırma çalışıyor; düşünme Mira'nın gönderdiği
+            # chat_template_kwargs.enable_thinking ile kapanıyor (açıkken cevap çok gecikiyor)
+            suggested_models=("nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3.1-pro"),
         ),
         Provider(
             "anthropic", "Anthropic Claude", "https://api.anthropic.com/v1/",
@@ -281,6 +286,7 @@ def describe() -> dict[str, Any]:
                 "model": model(pid),
                 "vision_model": model(pid, "vision"),
                 "default_model": p.model,
+                "suggested_models": list(p.suggested_models),
                 "key_url": p.key_url,
                 "base_url": base_url(pid) if pid in {"custom", "ollama"} else "",
             }
