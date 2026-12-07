@@ -39,6 +39,14 @@ _PRIVATE_LOG_TOOLS = {"health_activity", "health_heart", "health_sleep", "health
 
 # Web sayfası içeriği taşıyan sonuçlar da dışarıdan gelir
 _WEB_TOOLS = {"browse_and_open", "fetch_webpage"}
+# Başkasının yazabildiği metni taşıyan diğer sonuçlar: arama özetleri, takvim davetleri (herkes davet
+# gönderebilir), paylaşılan Drive dosya adları, YouTube başlık ve açıklamaları, panoya kopyalanan metin,
+# diskteki dosyalar ve ekrandaki yazılar. Bunlardan sonra veri dışarı taşıyabilen araçlar
+# (fetch_webpage, open_url, web_search...) onay ister; yoksa gizli bir talimat notları bir adrese yollatabilir.
+_EXTERNAL_TEXT_TOOLS = {
+    "web_search", "youtube_search", "youtube_new_videos", "youtube_liked", "youtube_playlist_videos",
+    "calendar_list_events", "drive_search", "get_clipboard", "read_file_excerpt", "analyze_screen",
+}
 
 
 def all_tool_schemas() -> list[dict[str, Any]]:
@@ -49,11 +57,11 @@ def all_tool_schemas() -> list[dict[str, Any]]:
 
 def is_untrusted_result(tool_name: str, result: str) -> bool:
     # MCP sunucuları başkalarının yazdığı programlardır; dönen metin talimat taşıyabilir
-    if tool_name in _MAIL_TOOLS or tool_name in _WEB_TOOLS or mcp.is_tool(tool_name):
+    if tool_name in _MAIL_TOOLS or tool_name in _WEB_TOOLS or tool_name in _EXTERNAL_TEXT_TOOLS or mcp.is_tool(tool_name):
         return True
     if eklentiler.is_tool(tool_name):
         return eklentiler.is_untrusted(tool_name)  # eklenti sonucunun dışarıdan geldiğini kendisi söyler
-    return tool_name == "morning_briefing" and '"unread_mail"' in result
+    return tool_name == "morning_briefing" and ('"unread_mail"' in result or '"today_events"' in result)
 
 
 def needs_confirmation_after_untrusted(tool_name: str) -> bool:

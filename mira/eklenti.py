@@ -399,7 +399,9 @@ class EklentiYoneticisi:
                         raise ImportError("dosya yüklenemedi")
                     module = importlib.util.module_from_spec(spec)
                     sys.modules[spec.name] = module
-                    spec.loader.exec_module(module)
+                    # Kaynaktan derle, __pycache__'e bakma: aynı saniyede aynı boyutta değişen dosyada
+                    # Python eski .pyc'yi geçerli sayar ve yeniden yükleme eski kodu çalıştırır.
+                    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
                     st.module = module
                     if not _pending:
                         st.status, st.error = "error", 'Dosyada @arac("...") ile işaretli bir fonksiyon yok.'

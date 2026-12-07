@@ -10,8 +10,8 @@ from __future__ import annotations
 import logging
 import os
 import platform
-from dataclasses import dataclass
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 log = logging.getLogger("mira.ducking")
 

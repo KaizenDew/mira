@@ -131,12 +131,18 @@ def test_same_name_in_two_files_gets_unique_names(plugins, tmp_path):
     assert sorted(s["function"]["name"] for s in plugins.schemas()) == ["ek_ortak", "ek_ortak_2"]
 
 
-def test_reload_picks_up_changes(plugins, tmp_path):
+def test_reload_picks_up_changes(plugins, tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)  # .pyc yazılan makinelerde (CI, çoğu kurulum) olur
     folder = tmp_path / "eklentiler"
     write(folder, "s.py", 'from mira.eklenti import arac\n\n@arac("eski")\ndef eski() -> str:\n    return "1"\n')
     plugins.load()
     assert plugins.is_tool("ek_eski")
+    mtime = (folder / "s.py").stat().st_mtime_ns
     write(folder, "s.py", 'from mira.eklenti import arac\n\n@arac("yeni")\ndef yeni() -> str:\n    return "2"\n')
+    # Aynı boyut ve aynı değişme saati (hızlı makinede olan bu): eski .pyc kullanılmamalı
+    os.utime(folder / "s.py", ns=(mtime, mtime))
     plugins.load()
     assert plugins.is_tool("ek_yeni") and not plugins.is_tool("ek_eski")
 

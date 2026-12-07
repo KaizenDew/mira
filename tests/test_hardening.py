@@ -235,7 +235,8 @@ def test_proc_helper_works_on_selector_loop():
     from mira.tools import _proc
 
     async def go():
-        return await _proc.run([sys.executable, "-c", "print('ğüş')"], timeout=20)
+        # -X utf8: borulu çıktıda Python ANSI kod sayfası kullanır; İngilizce Windows'ta (CI) 'ğ' yazılamaz
+        return await _proc.run([sys.executable, "-X", "utf8", "-c", "print('ğüş')"], timeout=20)
 
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
     code, out, _ = asyncio.run(go(), loop_factory=factory) if factory else asyncio.run(go())

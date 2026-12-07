@@ -319,8 +319,11 @@ def test_search_text_empty_when_every_backend_is_empty(monkeypatch):
     assert web.search_text("q") == []
 
 
-def test_decode_console_reads_oem_turkish_output():
+def test_decode_console_reads_oem_turkish_output(monkeypatch):
     from mira.tools import _proc
+
+    # Türkçe Windows'un OEM kod sayfası; CI makinesi İngilizce (cp437) olduğu için sabitlenir
+    monkeypatch.setattr(_proc, "_oem_codepage", lambda: "cp857")
 
     raw = "İstenen işlem için yükseltme gerekiyor.".encode("cp857")
     assert _proc.decode_console(raw) == "İstenen işlem için yükseltme gerekiyor."
