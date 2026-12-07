@@ -60,7 +60,9 @@ export default function App() {
         <div className="brand">
           <span className={`dot ${mira.connected ? "live" : ""}`} aria-hidden="true" />
           <span className="wordmark">{config.assistant_name}</span>
-          <span className="conn">{mira.connected ? "bağlı" : "bağlanıyor…"}</span>
+          <span className={`conn${mira.connected && !mira.config.has_api_key ? " conn-warn" : ""}`}>
+            {!mira.connected ? "bağlanıyor…" : mira.config.has_api_key ? "bağlı" : "kurulum gerekli"}
+          </span>
         </div>
         <div className="top-actions">
           <button type="button" className="pill" onClick={() => setPaletteOpen(true)} title="Komut paleti (Ctrl+K)">
@@ -75,15 +77,17 @@ export default function App() {
         </div>
       </header>
 
-      {!config.has_api_key && (
-        <div className="banner" role="alert">
-          <b>NVIDIA_API_KEY tanımlı değil.</b> Proje klasöründeki <code>.env</code> dosyasına anahtarını yazıp Mira'yı yeniden başlat.
-        </div>
-      )}
-
       <main className="layout">
         <Presence mira={mira} />
         <section className="conversation" aria-label="Sohbet">
+          {!config.has_api_key && (
+            <div className="banner" role="alert">
+              <span>
+                <b>Önce bir yapay zekâ anahtarı gir.</b> Claude, OpenAI, Gemini, NVIDIA ya da başka bir sağlayıcı olur; yeniden başlatman gerekmez.
+              </span>
+              <button type="button" className="btn btn-accent" onClick={openSettings}>Anahtar ekle</button>
+            </div>
+          )}
           <Transcript
             messages={mira.messages}
             name={config.assistant_name}

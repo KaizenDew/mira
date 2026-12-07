@@ -378,6 +378,16 @@ export function useMira() {
     };
   }, [enqueue, patchMsg, refreshMemory]);
 
+  // Anahtar girilince "kurulum gerekli" uyarısı yeniden başlatmadan kalksın diye.
+  const refreshConfig = useCallback(async () => {
+    try {
+      const cfg = await fetch("/api/config").then((r) => r.json());
+      setConfig((prev) => ({ ...prev, ...cfg, voices: cfg.voices?.length ? cfg.voices : prev.voices }));
+    } catch {
+      /* yoksay */
+    }
+  }, []);
+
   // ---------- İlk yükleme + telemetri ----------
   useEffect(() => {
     (async () => {
@@ -965,6 +975,6 @@ export function useMira() {
     liveChat, bargeIn, conversing, toggleLiveChat, toggleBargeIn, endConversation: hush,
     geminiLive, liveState, toggleGeminiLive, screenOn, toggleScreen,
     setSpeak, setThinking, chooseVoice, testVoice, saveVoiceKeys,
-    addRoutine, deleteRoutine, media, refreshMemory,
+    addRoutine, deleteRoutine, media, refreshMemory, refreshConfig,
   };
 }

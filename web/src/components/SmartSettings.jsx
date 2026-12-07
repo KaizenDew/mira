@@ -13,7 +13,7 @@ const post = (url, body, method = "POST") =>
 const TASK_LABELS = { chat: "Sohbet", code: "Kod", vision: "Ekranı görme", summary: "Arka plan özet" };
 
 /** Yapay zekâ sağlayıcıları: Claude, OpenAI, Gemini, NVIDIA, Groq, OpenRouter... */
-export function ProvidersSection() {
+export function ProvidersSection({ onChange }) {
   const [data, setData] = useState(null);
   const [edit, setEdit] = useState("");
   const [form, setForm] = useState({ api_key: "", model: "", base_url: "" });
@@ -32,6 +32,7 @@ export function ProvidersSection() {
     setBusy(false);
     if (!res.ok) return setMsg(res.error || "Kaydedilemedi.");
     setData(res);
+    onChange?.();
     return res;
   };
 

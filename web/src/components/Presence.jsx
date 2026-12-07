@@ -28,7 +28,7 @@ export default function Presence({ mira }) {
           <Orb phase={phase} analyserRef={analyserRef} micLevelRef={micLevelRef} live={liveState === "on"} />
         </div>
         <p className="phase" aria-live="polite">
-          {PHASE_LABEL[phase]}
+          {phase === "idle" && !config.has_api_key ? "Kurulum gerekli" : PHASE_LABEL[phase]}
           {wakeMode && phase === "idle" && <small className="wake-hint"> · "Hey {config.assistant_name}" açık</small>}
           {clapMode && phase === "idle" && <small className="wake-hint"> · alkış açık</small>}
           {conversing && <small className="wake-hint"> · {liveState === "on" ? "Gemini Live" : liveState === "connecting" ? "Gemini bağlanıyor…" : "sohbet sürüyor"}</small>}

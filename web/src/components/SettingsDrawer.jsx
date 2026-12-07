@@ -166,6 +166,9 @@ export default function SettingsDrawer({ open, onClose, mira }) {
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Kapat"><X size={18} /></button>
         </header>
 
+        {/* İlk kurulumda yapılacak iş bu: hep en üstte (kayıttan sonra yer değiştirirse deneme sonucu kaybolur) */}
+        <ProvidersSection onChange={mira.refreshConfig} />
+
         <section>
           <h3>Ses</h3>
           <div className="voice-row">
@@ -200,7 +203,6 @@ export default function SettingsDrawer({ open, onClose, mira }) {
           <Toggle label="Derin düşünme" hint="Daha yavaş ama daha dikkatli cevaplar" checked={mira.thinking} onChange={mira.setThinking} />
         </section>
 
-        <ProvidersSection />
         <ProactiveSection name={config.assistant_name} />
         <MemoriesSection />
         <BackupSection />

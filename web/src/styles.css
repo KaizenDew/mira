@@ -102,7 +102,10 @@ kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); borde
 .dot.live { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent); }
 .top-actions { display: flex; align-items: center; gap: 6px; }
 
-.banner { margin: 0 4px 10px; padding: 10px 14px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); font-size: 14px; }
+.banner { flex-shrink: 0; display: flex; align-items: center; gap: 12px; margin: 12px 12px 0; padding: 10px 12px 10px 14px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); font-size: 14px; line-height: 1.45; }
+.banner > span { flex: 1; min-width: 0; }
+.banner .btn { flex-shrink: 0; }
+.conn-warn { color: var(--warn); }
 
 .layout {
   flex: 1;
@@ -339,7 +342,10 @@ kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); borde
 .scrim:has(.drawer) { justify-content: flex-end; align-items: stretch; }
 .drawer { width: min(420px, 100%); height: 100%; background: var(--surface); border-left: 1px solid var(--line-strong); box-shadow: var(--shadow); padding: 18px 22px 28px; overflow-y: auto; animation: slide 0.25s var(--ease) both; }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
-.drawer-head { display: flex; align-items: center; justify-content: space-between; }
+/* Kapat düğmesi aşağı kaydırınca da görünsün */
+.drawer-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: -18px; z-index: 2; margin: -18px -22px 0; padding: 18px 22px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+/* Uzun klasör yolları ve adresler paneli yana kaydırmasın */
+.drawer code, .drawer dd { overflow-wrap: anywhere; }
 .drawer-head h2 { font-family: var(--font-voice); font-weight: 500; font-size: 26px; margin: 0; }
 .drawer section { padding: 18px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
 .drawer section:last-child { border-bottom: 0; }
@@ -386,6 +392,10 @@ kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); borde
   .conversation { order: 1; height: 72vh; height: calc(100dvh - 285px); min-height: 340px; }
   .status-panel { order: 2; }
   .transcript-inner { padding: 20px 16px 8px; }
+  .banner { flex-wrap: wrap; font-size: 13px; margin: 10px 10px 0; }
+  /* Dar ekranda yazı kutusu ilk ekrana sığsın: bağlantıyı nokta, kurulumu bant söylüyor;
+     medya tuşları telefonda zaten var. */
+  .conn, .presence .media-row { display: none; }
   .mira-text { font-size: 17px; }
   .turn-user { max-width: 90%; }
   .hide-sm { display: none; }
