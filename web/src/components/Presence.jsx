@@ -35,7 +35,7 @@ export default function Presence({ mira }) {
         </p>
         <div className="presence-actions">
           {speechSupported && (
-            <button type="button" className={`pill ${listening ? "pill-on" : ""}`} onClick={toggleMic}>
+            <button type="button" className={`pill mic-pill ${listening ? "pill-on" : ""}`} onClick={toggleMic}>
               {listening ? <MicOff size={15} /> : <Mic size={15} />} {listening ? "Dinlemeyi bitir" : "Konuş"}
             </button>
           )}

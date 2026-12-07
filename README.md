@@ -65,12 +65,14 @@ Mira bazı özellikler için başka şirketlerin servislerini kullanır. Bunlar 
 2. **`Kur.bat`'a çift tıkla.** Kurulum şunları kendisi yapar:
    - Eksikse **Python 3.12**, **Node.js LTS** (ve gerekirse Git) programlarını `winget` ile kurar,
    - `.venv` sanal ortamını ve paketleri (`requirements.txt`, test edilmiş sürümler `constraints.txt`) kurar, web arayüzünü derler (`npm ci` + `npm run build`),
-   - `NVIDIA_API_KEY` ([build.nvidia.com](https://build.nvidia.com), ücretsiz) ve isteğe bağlı `GEMINI_API_KEY` ([aistudio.google.com/apikey](https://aistudio.google.com/apikey), canlı sohbet ve ekranı görme için) anahtarlarını sorup `.env`'ye yazar,
-   - Masaüstüne **Mira** kısayolu koyar ve Windows açılışında otomatik başlasın mı diye sorar (varsayılan: hayır; sonradan açmak için `.\autostart.ps1`, kapatmak için `.\autostart.ps1 -Off`),
+   - **Kolay kurulum sihirbazını** açar. Terminalde adım adım yapay zekâ anahtarı (Gemini, NVIDIA, Claude, OpenAI, Ollama…), ses, şehir, Google, Spotify, telefon bağlantısı, yedek ve açılışta başlatmayı sorar. Anahtar girilince hemen dener ve çalışıp çalışmadığını söyler. **Her adım Enter ile atlanabilir**; atladıklarını sonra web arayüzünün Ayarlar bölümünden ya da **`Ayarla.bat`** ile yaparsın,
+   - Masaüstüne **Mira** kısayolu koyar,
    - Mira'yı başlatır; tarayıcı `http://127.0.0.1:8765` adresinde **Mira HUD**'u açar.
 3. Sonradan güncellemek için `Kur.bat`'ı tekrar çalıştırman yeter (`git pull` + paketler + derleme). Başlatmadan kurmak için: `Kur.bat -NoStart`.
 
-Elle kurmak istersen: `.\setup.ps1` → `.env` içine anahtarları yaz → `.\start.ps1`.
+Ayarları sonradan değiştirmek için **`Ayarla.bat`**'a çift tıkla (yalnızca bir adım için: `Ayarla.bat --adim yapay-zeka`; adımlar: `yapay-zeka`, `ses`, `sehir`, `google`, `spotify`, `telefon`, `yedek`, `acilis`).
+
+Elle kurmak istersen: `.\setup.ps1` → `Ayarla.bat` (ya da `.env` içine anahtarları yaz) → `.\start.ps1`.
 
 **Çoklu ekran:** Ekranı görme modu, o an çalıştığın pencerenin bulunduğu ekranı izler ve ışıma da o ekranın kenarında belirir. "İki ekrana da bak" ya da "2. ekrana bak" diyebilirsin (ekranlar soldan sağa numaralanır). Masaüstü mini HUD'u istediğin ekrana sürükleyebilirsin; konumu hatırlanır, o ekran çıkarılırsa ana ekrana döner.
 

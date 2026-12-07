@@ -29,10 +29,10 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 
 ## Quick install
 1. `git clone https://github.com/KaizenDew/mira.git`
-2. Double-click **`Kur.bat`**. It installs Python/Node if missing, creates `.venv`, installs pinned packages (`requirements.txt` with `constraints.txt`), builds the web UI, asks for your API keys and writes them to `.env`, adds a desktop shortcut and starts Mira.
+2. Double-click **`Kur.bat`**. It installs Python/Node if missing, creates `.venv`, installs pinned packages (`requirements.txt` with `constraints.txt`), builds the web UI, then opens a step-by-step terminal setup wizard (AI key with a live check, voice, city, Google, Spotify, phone, backup, start with Windows; every step can be skipped with Enter), adds a desktop shortcut and starts Mira.
 3. Your browser opens the **Mira HUD** at `http://127.0.0.1:8765`.
 
-Run `Kur.bat` again to update. Manual setup: `.\setup.ps1`, fill in `.env` (see `.env.example`), then `.\start.ps1`.
+Run `Kur.bat` again to update, and `Ayarla.bat` to change settings later (the wizard is in Turkish). Manual setup: `.\setup.ps1`, fill in `.env` (see `.env.example`), then `.\start.ps1`.
 
 The Android app is built from source with `.\android\build.ps1`; see [android/README.md](android/README.md). Each install signs the APK with its own key, and the phone updates itself from your PC afterwards.
 

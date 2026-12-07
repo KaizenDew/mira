@@ -49,6 +49,52 @@ _TR_PRONUNCIATION: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bWhatsApp\b", re.I), "Vatsap"),
     (re.compile(r"\bAI\b"), "yapay zekâ"),
     (re.compile(r"%(\d+)"), r"yüzde \1"),
+    (re.compile(r"\biPhone\b", re.I), "ayfon"),
+    (re.compile(r"\bNetflix\b", re.I), "Netfliks"),
+    (re.compile(r"\bWindows\b"), "Vindovs"),
+    (re.compile(r"\bExcel\b"), "Eksel"),
+    (re.compile(r"\bChatGPT\b", re.I), "Çet Ci Pi Ti"),
+    (re.compile(r"\bOpenAI\b", re.I), "Open Ey Ay"),
+    (re.compile(r"\bGmail\b", re.I), "Ci meyl"),
+    (re.compile(r"\bUSB\b"), "yu es bi"),
+    (re.compile(r"\bSMS\b"), "es em es"),
+]
+
+# Kısaltmalar ve birimler: hangi ses okursa okusun Türkçe açılımı söylensin ("Dr." -> "Doktor").
+# Seslendirici "Prof." gibi kısaltmaları harf harf ya da İngilizce okuyabiliyordu. Kesme işaretli ek
+# alanlar ("TL'ye") olduğu gibi bırakılır; açılım eki bozardı.
+_TR_ABBREVIATIONS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bProf\.\s*"), "Profesör "),
+    (re.compile(r"\bDoç\.\s*"), "Doçent "),
+    (re.compile(r"\bDr\.\s*"), "Doktor "),
+    (re.compile(r"\bAv\.\s*"), "Avukat "),
+    (re.compile(r"\bUzm\.\s*"), "Uzman "),
+    (re.compile(r"\bMüh\.\s*"), "Mühendis "),
+    (re.compile(r"\bSn\.\s*"), "Sayın "),
+    (re.compile(r"\bvb\.?(?=[\s,;)]|$)"), "ve benzeri"),
+    (re.compile(r"\bvs\.?(?=[\s,;)]|$)"), "vesaire"),
+    (re.compile(r"\b[öÖ]rn?\.\s*"), "örneğin "),
+    (re.compile(r"\bbkz\.\s*"), "bakınız "),
+    (re.compile(r"\bMah\.\s*"), "Mahallesi "),
+    (re.compile(r"\bCad\.\s*"), "Caddesi "),
+    (re.compile(r"\bSok\.\s*"), "Sokağı "),
+    (re.compile(r"\bApt\.\s*"), "Apartmanı "),
+    (re.compile(r"\bNo:\s*(\d)"), r"numara \1"),
+    (re.compile(r"(\d+(?:[.,]\d+)*)\s*km/sa?\b"), r"saatte \1 kilometre"),
+    (re.compile(r"(\d)\s*m²"), r"\1 metrekare"),
+    (re.compile(r"(\d)\s*km\b(?!')"), r"\1 kilometre"),
+    (re.compile(r"(\d)\s*kg\b(?!')"), r"\1 kilogram"),
+    (re.compile(r"(\d)\s*cm\b(?!')"), r"\1 santimetre"),
+    (re.compile(r"(\d)\s*dk\b\.?(?!')"), r"\1 dakika"),
+    (re.compile(r"(\d)\s*sn\b\.?(?!')"), r"\1 saniye"),
+    (re.compile(r"(\d)\s*°\s*C\b(?!')"), r"\1 derece"),
+    (re.compile(r"(\d)\s*°(?!\s*C)"), r"\1 derece"),
+    (re.compile(r"(\d)\s*TL\b(?!')"), r"\1 lira"),
+    (re.compile(r"₺\s*(\d+(?:[.,]\d+)*)"), r"\1 lira"),
+    (re.compile(r"(\d+(?:[.,]\d+)*)\s*₺"), r"\1 lira"),
+    (re.compile(r"\$\s*(\d+(?:[.,]\d+)*)"), r"\1 dolar"),
+    (re.compile(r"€\s*(\d+(?:[.,]\d+)*)"), r"\1 avro"),
+    (re.compile(r"(\d+(?:[.,]\d+)*)\s*€"), r"\1 avro"),
 ]
 
 
@@ -63,6 +109,8 @@ def clean_for_speech(text: str, turkish_phonetics: bool = True) -> str:
     # "heart" diye okuyordu. Birleştiriciler (FE0F, 200D, 20E3) de atılır.
     s = re.sub(r"[\U00010000-\U0010ffff☀-➿⬀-⯿︀-️‍⃣]", "", s)
     s = re.sub(r"\s*[-–—]{2,}\s*", ", ", s)
+    for pat, repl in _TR_ABBREVIATIONS:
+        s = pat.sub(repl, s)
     if turkish_phonetics:
         for pat, repl in _TR_PRONUNCIATION:
             s = pat.sub(repl, s)
@@ -73,7 +121,11 @@ def clean_for_speech(text: str, turkish_phonetics: bool = True) -> str:
 class SentenceBuffer:
     """Akış halindeki token'ları doğal tonlamayı bozmadan cümle bloklarına böler."""
 
-    _END_RE = re.compile(r"([.!?…]+(?:\s+|$)|\n+)")
+    # "Dr. Ayşe" ya da "Prof. Dr." gibi kısaltmaların noktası cümle sonu sayılmasın (yoksa araya duraklama girer)
+    _END_RE = re.compile(
+        r"((?<!\bDr)(?<!\bProf)(?<!\bDoç)(?<!\bAv)(?<!\bSn)(?<!\bMah)(?<!\bCad)(?<!\bSok)(?<!\bvb)(?<!\bvs)(?<!\börn)"
+        r"[.!?…]+(?:\s+|$)|\n+)"
+    )
 
     def __init__(self, min_chars: int = 80) -> None:
         self.min_chars = min_chars

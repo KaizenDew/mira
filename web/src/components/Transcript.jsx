@@ -92,7 +92,8 @@ export default function Transcript({ messages, name, onApprove, onSuggest, routi
           <p className="welcome-sub">{name} bilgisayarını senin yerine kullanabilir: uygulama açar, müzik çalar, ekranına bakar, hatırlatır.</p>
           <div className="ideas">
             {ideas.map((t) => (
-              <button type="button" key={t} onClick={() => onSuggest(t)}>{t}</button>
+              // Kartlarda sondaki nokta atılır (bazıları soru, bazıları rutin metni): görünüm tutarlı olsun
+              <button type="button" key={t} onClick={() => onSuggest(t)}>{t.replace(/\.\s*$/, "")}</button>
             ))}
           </div>
         </div>

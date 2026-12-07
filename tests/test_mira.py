@@ -463,4 +463,21 @@ def test_clean_for_speech_drops_bmp_emoji():
     from mira.voice import clean_for_speech
 
     assert clean_for_speech("Seni seviyorum ❤️ ✨ ☺ 💗") == "Seni seviyorum"
-    assert clean_for_speech("Hava 20°C, süper… ₺50") == "Hava 20°C, süper… ₺50"
+    # Emoji temizliği derece ve lira işaretini silmez; açılımları okunur
+    assert clean_for_speech("Hava 20°C, süper… ₺50") == "Hava 20 derece, süper… 50 lira"
+
+
+def test_abbreviations_and_units_are_read_in_turkish():
+    from mira.voice import SentenceBuffer, clean_for_speech
+
+    said = clean_for_speech("Prof. Dr. Ayşe Mah. Gül Sok. No: 5'te, 12 km uzakta; elma, armut vb. 150 TL ve $20.")
+    assert said == ("Profesör Doktor Ayşe Mahallesi Gül Sokağı numara 5'te, 12 kilometre uzakta; "
+                    "elma, armut ve benzeri 150 lira ve 20 dolar.")
+    assert clean_for_speech("15 dk. sonra 90 km/sa hızla") == "15 dakika sonra saatte 90 kilometre hızla"
+    # Ek almış kısaltmaya dokunulmaz (açılım eki bozar)
+    assert clean_for_speech("100 TL'ye aldım") == "100 TL'ye aldım"
+    assert clean_for_speech("Windows'ta PDF aç") == "Vindovs'ta pi di ef aç"
+    # Cümle bölücü kısaltma noktasında kesmez
+    sb = SentenceBuffer(min_chars=5)
+    parts = sb.push("Dr. Ayşe yarın geliyor. Sonra da ")
+    assert parts == ["Doktor Ayşe yarın geliyor."]

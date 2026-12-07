@@ -1,6 +1,6 @@
 ﻿# Mira — yeni bir Windows bilgisayara (ör. evdeki) tek tıkla kurulum.
 # Kur.bat'a çift tıkla. Eksikse Git, Python 3.12 ve Node.js LTS'i winget ile kurar, projeyi hazırlar,
-# API anahtarlarını sorar, masaüstüne kısayol koyar, açılışta başlatmayı sorar ve Mira'yı başlatır. Tekrar çalıştırmak güvenlidir (günceller).
+# kolay kurulum sihirbazını açar (Ayarla.bat), masaüstüne kısayol koyar ve Mira'yı başlatır. Tekrar çalıştırmak güvenlidir (günceller).
 #   Kur.bat -NoStart         kurulumdan sonra başlatma
 #   Kur.bat -Dir D:\mira     proje bu dosyanın yanında değilse nereye indirileceği
 param([switch]$NoStart, [string]$Dir = (Join-Path $HOME "mira"))
@@ -65,85 +65,11 @@ if (-not (Test-Path (Join-Path $root ".venv\Scripts\python.exe"))) {
     exit 1
 }
 
-# ---- 4) API anahtarları (.env). Boş bırakılan alan sonra .env'den ya da web arayüzünün ayarlarından girilebilir.
+# ---- 4) Kolay kurulum sihirbazı: yapay zekâ anahtarı, ses, şehir, Google, Spotify, telefon, yedek, açılış.
+# Her adım Enter ile atlanabilir; sonra Ayarla.bat ile ya da web arayüzünün Ayarlar bölümünden yapılır.
 $envPath = Join-Path $root ".env"
 if (-not (Test-Path $envPath)) { Copy-Item (Join-Path $root ".env.example") $envPath }
-$envText = [IO.File]::ReadAllText($envPath)
-
-function Set-EnvValue([string]$Name, [string]$Value) {
-    $line = "$Name=$Value"
-    $re = [regex]"(?m)^[ \t]*#?[ \t]*$Name[ \t]*=[^\r\n]*"
-    if ($re.IsMatch($script:envText)) {
-        # İlk eşleşen satırı (yorum satırı da olabilir) değiştir; anahtar '$' içerse de olduğu gibi yazılır
-        $script:envText = $re.Replace($script:envText, [Text.RegularExpressions.MatchEvaluator]({ param($m) $line }.GetNewClosure()), 1)
-    } else {
-        $script:envText = $script:envText.TrimEnd() + "`r`n$line`r`n"
-    }
-}
-
-# 4a) Yapay zekâ: istediğin kadar sağlayıcı. İlk girilen ana sağlayıcı olur, diğerleri yedek.
-$providers = @(
-    @{ Id = "anthropic"; Name = "Anthropic Claude";        Url = "https://console.anthropic.com/settings/keys" },
-    @{ Id = "openai";    Name = "OpenAI (ChatGPT)";        Url = "https://platform.openai.com/api-keys" },
-    @{ Id = "gemini";    Name = "Google Gemini (ücretsiz katman, canlı ses ve ekranı görme)"; Url = "https://aistudio.google.com/apikey" },
-    @{ Id = "nvidia";    Name = "NVIDIA NIM (ücretsiz)";   Url = "https://build.nvidia.com" },
-    @{ Id = "groq";      Name = "Groq (çok hızlı)";        Url = "https://console.groq.com/keys" },
-    @{ Id = "openrouter";Name = "OpenRouter (yüzlerce model tek anahtar)"; Url = "https://openrouter.ai/keys" },
-    @{ Id = "deepseek";  Name = "DeepSeek";                Url = "https://platform.deepseek.com/api_keys" },
-    @{ Id = "mistral";   Name = "Mistral AI";              Url = "https://console.mistral.ai/api-keys" },
-    @{ Id = "xai";       Name = "xAI Grok";                Url = "https://console.x.ai" }
-)
-$configured = @()
-foreach ($p in $providers) {
-    $var = ($p.Id.ToUpper()) + "_API_KEY"
-    if ($envText -match "(?m)^\s*$var\s*=\s*(?!nvapi-BURAYA)\S{8,}") { $configured += $p.Id }
-}
-Write-Host "`n[?] Yapay zekâ sağlayıcıları. Mira birini ana model, kalanları yedek olarak kullanır (biri düşerse ötekine geçer)." -ForegroundColor Yellow
-if ($configured.Count -gt 0) { Write-Host "    Zaten girilmiş: $($configured -join ', ')" -ForegroundColor Gray }
-for ($i = 0; $i -lt $providers.Count; $i++) { Write-Host ("    {0}) {1}" -f ($i + 1), $providers[$i].Name) }
-Write-Host "    Ayrıca: Ollama (bu bilgisayarda, internetsiz) için 'o' yaz." -ForegroundColor Gray
-$pick = (Read-Host "    Hangilerini ekleyelim? (ör. 1,3 — boş Enter: atla)").Trim()
-$order = @()
-foreach ($tok in ($pick -split "[,\s]+" | Where-Object { $_ })) {
-    if ($tok -eq "o") {
-        Set-EnvValue "OLLAMA_ENABLED" "true"
-        $m = (Read-Host "    Ollama modeli (boş: qwen3:8b)").Trim()
-        if ($m) { Set-EnvValue "OLLAMA_MODEL" $m }
-        $order += "ollama"; continue
-    }
-    $n = 0
-    if (-not [int]::TryParse($tok, [ref]$n) -or $n -lt 1 -or $n -gt $providers.Count) { continue }
-    $p = $providers[$n - 1]
-    Write-Host "    $($p.Name) anahtarı: $($p.Url)" -ForegroundColor Gray
-    $k = (Read-Host "    Anahtarı yapıştır").Trim()
-    if ($k) { Set-EnvValue (($p.Id.ToUpper()) + "_API_KEY") $k; $order += $p.Id }
-}
-if ($order.Count -gt 0 -and ($envText -notmatch "(?m)^\s*AI_PROVIDER\s*=\s*\S+")) { Set-EnvValue "AI_PROVIDER" $order[0] }
-if ($order -contains "anthropic" -and ($envText -notmatch "(?m)^\s*AI_CODE_PROVIDER\s*=\s*\S+")) {
-    $c = (Read-Host "    Kod istekleri Claude'a gitsin mi? (E/h)").Trim().ToLower()
-    if ($c -ne "h") { Set-EnvValue "AI_CODE_PROVIDER" "anthropic" }
-}
-
-# 4b) Yedek: yerel, bulut ya da ikisi birden
-if ($envText -notmatch "(?m)^\s*BACKUP_MODE\s*=\s*\S+") {
-    $cloud = @()
-    if ($env:OneDrive -and (Test-Path $env:OneDrive)) { $cloud += "OneDrive" }
-    foreach ($d in @("$HOME\Google Drive", "$HOME\My Drive")) { if (Test-Path $d) { $cloud += "Google Drive"; break } }
-    if (Test-Path (Join-Path $env:LOCALAPPDATA "Dropbox\info.json")) { $cloud += "Dropbox" }
-    $found = if ($cloud.Count) { "bulunan bulut: " + ($cloud -join ", ") } else { "bulut klasörü bulunamadı; Google'a bağlanırsan doğrudan Google Drive'a yüklenir" }
-    Write-Host "`n[?] Hafıza yedeği nereye alınsın? ($found)" -ForegroundColor Yellow
-    Write-Host "    1) Bu bilgisayar (yerel)"
-    Write-Host "    2) Bulut"
-    Write-Host "    3) İkisi birden (önerilen)"
-    $b = (Read-Host "    Seçim (boş: 3)").Trim()
-    $mode = switch ($b) { "1" { "local" } "2" { "cloud" } default { "both" } }
-    Set-EnvValue "BACKUP_MODE" $mode
-    if ($mode -ne "local" -and $cloud.Count -eq 0) {
-        Set-EnvValue "BACKUP_CLOUD" "gdrive"
-        Write-Host "    Kurulumdan sonra Google'a bağlan (http://127.0.0.1:8765/api/google/login); yedek Drive'daki 'Mira-Yedek' klasörüne gider." -ForegroundColor Gray
-    }
-}
-[IO.File]::WriteAllText($envPath, $envText, (New-Object Text.UTF8Encoding($false)))
+& (Join-Path $root ".venv\Scripts\python.exe") -m mira.kurulum --kurulum-icinde
 
 # ---- 5) Kısayollar: masaüstü + (istenirse) Windows açılışında otomatik başlatma
 $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -158,18 +84,8 @@ $lnk.Description = "Mira asistanı"
 $lnk.Save()
 Write-Host "[+] Masaüstüne 'Mira' kısayolu kondu." -ForegroundColor Green
 
-# Açılışta başlatma yalnızca kullanıcı isterse açılır. Daha önce açıldıysa (güncelleme) sormadan yenilenir.
-$startupLink = Join-Path ([Environment]::GetFolderPath("Startup")) "Mira.lnk"
-if (Test-Path $startupLink) {
-    & (Join-Path $root "autostart.ps1")
-} else {
-    $a = (Read-Host "`n[?] Windows açılınca Mira otomatik başlasın mı? (e/H)").Trim().ToLower()
-    if ($a -in @("e", "evet", "y", "yes")) {
-        & (Join-Path $root "autostart.ps1")
-    } else {
-        Write-Host "    Otomatik başlatma kapalı. Sonra açmak için: .\autostart.ps1" -ForegroundColor Gray
-    }
-}
+# Açılışta başlatma sihirbazda soruldu (Ayarla.bat ile değişir). Açıksa yolu güncel kalsın diye yenile.
+if (Test-Path (Join-Path ([Environment]::GetFolderPath("Startup")) "Mira.lnk")) { & (Join-Path $root "autostart.ps1") | Out-Null }
 
 # ---- 6) Başlat
 Write-Host "`n[+] Kurulum tamam. Mira: $root" -ForegroundColor Green

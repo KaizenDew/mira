@@ -378,6 +378,9 @@ export function useMira() {
     };
   }, [enqueue, patchMsg, refreshMemory]);
 
+  // Ayarlar'da denenen sağlayıcı çalışmadıysa ana ekranda da görünsün (anahtar kayıtlı olsa bile)
+  const [aiProblem, setAiProblem] = useState("");
+
   // Anahtar girilince "kurulum gerekli" uyarısı yeniden başlatmadan kalksın diye.
   const refreshConfig = useCallback(async () => {
     try {
@@ -975,6 +978,6 @@ export function useMira() {
     liveChat, bargeIn, conversing, toggleLiveChat, toggleBargeIn, endConversation: hush,
     geminiLive, liveState, toggleGeminiLive, screenOn, toggleScreen,
     setSpeak, setThinking, chooseVoice, testVoice, saveVoiceKeys,
-    addRoutine, deleteRoutine, media, refreshMemory, refreshConfig,
+    addRoutine, deleteRoutine, media, refreshMemory, refreshConfig, aiProblem, setAiProblem,
   };
 }

@@ -13,7 +13,7 @@ const post = (url, body, method = "POST") =>
 const TASK_LABELS = { chat: "Sohbet", code: "Kod", vision: "Ekranı görme", summary: "Arka plan özet" };
 
 /** Yapay zekâ sağlayıcıları: Claude, OpenAI, Gemini, NVIDIA, Groq, OpenRouter... */
-export function ProvidersSection({ onChange }) {
+export function ProvidersSection({ onChange, onTested }) {
   const [data, setData] = useState(null);
   const [edit, setEdit] = useState("");
   const [form, setForm] = useState({ api_key: "", model: "", base_url: "" });
@@ -50,7 +50,10 @@ export function ProvidersSection({ onChange }) {
     setBusy(true);
     const t = await post(`/api/providers/${edit}/test`);
     setBusy(false);
-    setMsg(t.ok ? `${p.label} çalışıyor (${t.model}).` : `${p.label} denenemedi: ${t.error}`);
+    // Teknik ayrıntı (t.error) yerine anlaşılır açıklama; ana ekrandaki uyarı da bunu gösterir
+    const problem = t.ok ? "" : t.message || `${p.label} denenemedi: ${t.error}`;
+    setMsg(t.ok ? `${p.label} çalışıyor (${t.model}).` : problem);
+    onTested?.(problem);
   };
 
   const current = data.providers.find((p) => p.id === edit);

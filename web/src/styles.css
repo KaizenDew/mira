@@ -23,7 +23,7 @@
   --line-strong: #40392f;
   --text: #f1e8dc;
   --text-2: #c9bdae;
-  --muted: #8d8274;
+  --muted: #a09482; /* koyu yüzeyde en az 4.5:1 okunurluk */
   --accent: #e8a36a;
   --accent-ink: #1a120a;
   --accent-soft: #e8a36a22;
@@ -51,7 +51,7 @@
   --line-strong: #d3c5b0;
   --text: #2a2219;
   --text-2: #54483a;
-  --muted: #8a7c6a;
+  --muted: #6f6252; /* açık yüzeyde en az 4.5:1 okunurluk */
   --accent: #b9662d;
   --accent-ink: #fffaf2;
   --accent-soft: #b9662d1c;
@@ -472,3 +472,10 @@ kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); borde
 .crash h1 { margin: 0; font-family: var(--font-voice); font-weight: 500; font-size: 28px; }
 .crash p { margin: 0; line-height: 1.5; }
 .crash pre { max-width: 100%; margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Tek mikrofon düğmesi: masaüstünde kürenin altındaki "Konuş", dar ekranda yazı kutusundaki mikrofon
+   (ikisi aynı işi yapıyordu ve yan yana görünüyordu) */
+@media (min-width: 821px) { .composer .icon-btn.mic { display: none; } }
+@media (max-width: 820px) { .presence .mic-pill { display: none; } }
+/* Sol ve sağ paneller kendi içinde kayar: çubuk sohbetteki gibi ince olsun (iki kalın çubuk yan yana görünmesin) */
+.panel { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }

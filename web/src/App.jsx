@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, Command, Moon, Settings2, Sun, Trash2 } from "lucide-react";
+import { Activity, Moon, Search, Settings2, Sun, Trash2 } from "lucide-react";
 import { useMira } from "./useMira.js";
 import Presence from "./components/Presence.jsx";
 import Transcript from "./components/Transcript.jsx";
@@ -66,7 +66,8 @@ export default function App() {
         </div>
         <div className="top-actions">
           <button type="button" className="pill" onClick={() => setPaletteOpen(true)} title="Komut paleti (Ctrl+K)">
-            <Command size={14} /> <span className="hide-sm">Komutlar</span> <kbd className="hide-sm">Ctrl K</kbd>
+            {/* ⌘ simgesi Mac'e özgü; Windows'ta arama simgesi daha tanıdık */}
+            <Search size={14} /> <span className="hide-sm">Komutlar</span> <kbd className="hide-sm">Ctrl K</kbd>
           </button>
           <button type="button" className="icon-btn" onClick={mira.clear} title="Sohbeti temizle" aria-label="Sohbeti temizle"><Trash2 size={17} /></button>
           <button type="button" className="icon-btn" onClick={toggleTheme} title="Tema" aria-label="Temayı değiştir">
@@ -86,6 +87,12 @@ export default function App() {
                 <b>Önce bir yapay zekâ anahtarı gir.</b> Claude, OpenAI, Gemini, NVIDIA ya da başka bir sağlayıcı olur; yeniden başlatman gerekmez.
               </span>
               <button type="button" className="btn btn-accent" onClick={openSettings}>Anahtar ekle</button>
+            </div>
+          )}
+          {config.has_api_key && mira.aiProblem && (
+            <div className="banner" role="alert">
+              <span><b>Yapay zekâ denemesi başarısız.</b> {mira.aiProblem}</span>
+              <button type="button" className="btn btn-accent" onClick={openSettings}>Ayarlara git</button>
             </div>
           )}
           <Transcript

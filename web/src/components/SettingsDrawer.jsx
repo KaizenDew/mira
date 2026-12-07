@@ -167,7 +167,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
         </header>
 
         {/* İlk kurulumda yapılacak iş bu: hep en üstte (kayıttan sonra yer değiştirirse deneme sonucu kaybolur) */}
-        <ProvidersSection onChange={mira.refreshConfig} />
+        <ProvidersSection onChange={mira.refreshConfig} onTested={mira.setAiProblem} />
 
         <section>
           <h3>Ses</h3>

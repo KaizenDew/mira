@@ -336,6 +336,27 @@ def env_updates(data: dict[str, Any]) -> dict[str, str]:
     return updates
 
 
+def explain_error(pid: str, status: int | None, error: str) -> str:
+    """Deneme hatasını kullanıcının anlayacağı tek cümleye çevirir (teknik ayrıntı 'error'da kalır)."""
+    label = PROVIDERS[pid].label if pid in PROVIDERS else pid
+    low = error.lower()
+    if status in (401, 403) or "invalid api key" in low or "unauthorized" in low or "api key not valid" in low:
+        return "Anahtar kabul edilmedi. Eksiksiz kopyaladığından ve doğru sağlayıcıyı seçtiğinden emin ol."
+    if status == 402 or "insufficient" in low or "billing" in low or "credit" in low:
+        return f"{label} hesabında bakiye ya da ödeme yöntemi yok."
+    if status == 429 or "rate limit" in low or "quota" in low:
+        return f"{label} kotası dolmuş ya da çok sık istek gitti. Biraz sonra yeniden dene."
+    if status == 404 or "model_not_found" in low or "does not exist" in low:
+        return f"Model bulunamadı ({model(pid) if pid in PROVIDERS else '?'}). Model adını kontrol et."
+    if status is None and ("connect" in low or "timeout" in low or "timed out" in low):
+        if pid == "ollama":
+            return "Ollama'ya ulaşılamadı. Ollama kurulu ve açık mı? (ollama.com/download, sonra: ollama pull " + model(pid) + ")"
+        return f"{label} adresine ulaşılamadı. İnternet bağlantını kontrol et."
+    if status is not None and status >= 500:
+        return f"{label} şu an hata veriyor (sunucu tarafı). Biraz sonra yeniden dene."
+    return f"{label} denenemedi."
+
+
 async def test(pid: str) -> dict[str, Any]:
     """Anahtarı denemek için tek kelimelik kısa bir istek."""
     if pid not in PROVIDERS:
@@ -351,7 +372,9 @@ async def test(pid: str) -> dict[str, Any]:
         model_health.mark_ok(f"provider:{pid}", m)
         return {"ok": True, "model": m, "reply": text[:60]}
     except Exception as exc:
-        return {"ok": False, "model": m, "status": model_health.status_of(exc), "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        status = model_health.status_of(exc)
+        error = f"{type(exc).__name__}: {str(exc)[:200]}"
+        return {"ok": False, "model": m, "status": status, "error": error, "message": explain_error(pid, status, error)}
 
 
 # Kod isteği: kullanıcı kod yazdırmak/açıklatmak istiyor (kod sağlayıcısı ayrıca seçildiyse ona gider)
