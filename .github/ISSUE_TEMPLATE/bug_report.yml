@@ -48,5 +48,5 @@ body:
     id: logs
     attributes:
       label: Kayıtlar / Logs
-      description: Sunucu çıktısı ya da `data/tool_calls.log`'dan ilgili satırlar. Kişisel bilgileri sil. / Relevant server output or lines from `data/tool_calls.log`, with personal data removed.
+      description: "`data/logs/mira.log` (sunucu kaydı) ya da `data/tool_calls.log`'dan ilgili satırlar. Kişisel bilgileri sil. / Relevant lines from `data/logs/mira.log` (server log) or `data/tool_calls.log`, with personal data removed."
       render: text

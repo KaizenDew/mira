@@ -172,7 +172,8 @@ async def speak_pcm(text: str, api_key: str, voice_name: str) -> AsyncIterator[b
                         if not checked and len(said) >= CHECK_AFTER_CHARS:
                             checked = True
                             if not matches(text, said):
-                                log.warning("Live okuyucu metinden saptı: %r", said[:80])
+                                # Metnin kendisi kayda yazılmaz (log dosyası hata bildirimine eklenebilir)
+                                log.warning("Live okuyucu metinden saptı (%d karakter duyuldu)", len(said))
                                 if sent:
                                     return  # çalınan kısım kalsın, devamı okunmasın
                                 raise LiveTTSError("model metni okumadı")

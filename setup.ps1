@@ -1,37 +1,42 @@
 ﻿# Mira — Tek Komutla Kurulum Scripti (Windows)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+# Çıktı bir dosyaya yönlendirildiğinde (kurulum kaydı) Türkçe harfler bozulmasın
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
 Write-Host "`n========================================" -ForegroundColor Cyan
 Write-Host "  MIRA - Kurulum Başlatılıyor" -ForegroundColor Cyan
 Write-Host "========================================`n" -ForegroundColor Cyan
 
+# Mira Python 3.12 ile test edilir (CI). Daha eskisi yarı yolda bozulabilir: kabul etme.
+# Dönen değer: çalıştırılacak program ve önüne eklenecek argümanlar (ör. "py" + "-3.12").
 function Find-Python {
-    $candidates = @("py", "python", "python3")
-    foreach ($cmd in $candidates) {
+    $candidates = @(@("py", "-3.13"), @("py", "-3.12"), @("python"), @("python3"))
+    foreach ($c in $candidates) {
+        $cmd = $c[0]; $pre = @($c | Select-Object -Skip 1)
         try {
-            $out = & $cmd --version 2>&1
-            if ($LASTEXITCODE -eq 0 -and $out -match "Python 3\.(1[0-9]|[2-9][0-9])") {
-                return $cmd
+            $out = & $cmd @pre --version 2>&1
+            if ($LASTEXITCODE -eq 0 -and "$out" -match "Python 3\.(1[2-9]|[2-9][0-9])\b") {
+                $found = @($cmd) + $pre
+                return , $found
             }
         } catch {}
     }
     $paths = @(
-        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
         "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
-        "C:\Program Files\Python312\python.exe",
-        "C:\Program Files\Python313\python.exe"
+        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+        "C:\Program Files\Python313\python.exe",
+        "C:\Program Files\Python312\python.exe"
     )
     foreach ($p in $paths) {
-        if (Test-Path $p) { return $p }
+        if (Test-Path $p) { return , @($p) }
     }
     return $null
 }
 
 $py = Find-Python
 if (-not $py) {
-    Write-Host "[!] Python 3.10+ bulunamadı." -ForegroundColor Yellow
+    Write-Host "[!] Python 3.12 ya da daha yenisi bulunamadı." -ForegroundColor Yellow
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "[*] winget ile Python 3.12 kuruluyor..." -ForegroundColor Cyan
         winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements --silent
@@ -45,11 +50,12 @@ if (-not $py) {
     }
 }
 
-Write-Host "[+] Python bulundu: $py" -ForegroundColor Green
+Write-Host "[+] Python bulundu: $($py -join ' ')" -ForegroundColor Green
 
 if (-not (Test-Path ".venv")) {
     Write-Host "[*] Sanal ortam (.venv) oluşturuluyor..." -ForegroundColor Cyan
-    if ($py -eq "py") { & py -3 -m venv .venv } else { & $py -m venv .venv }
+    $pyExe = $py[0]; $pyPre = @($py | Select-Object -Skip 1)
+    & $pyExe @pyPre -m venv .venv
 }
 
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
@@ -76,8 +82,9 @@ if (Get-Command npm -ErrorAction SilentlyContinue) {
 
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.example" ".env"
-    Write-Host "`n[!] .env dosyası oluşturuldu. Lütfen NVIDIA_API_KEY alanına anahtarını yaz:" -ForegroundColor Yellow
-    Write-Host "    $PSScriptRoot\.env" -ForegroundColor White
+    Write-Host "`n[+] Ayar dosyası oluşturuldu: $PSScriptRoot\.env" -ForegroundColor Green
 }
 
-Write-Host "`n[+] Kurulum tamamlandı! Başlatmak için: .\start.ps1`n" -ForegroundColor Green
+Write-Host "`n[+] Kurulum tamamlandı! Başlatmak için: .\start.ps1" -ForegroundColor Green
+Write-Host "    İlk açılışta Ayarlar > Yapay zekâ bölümünden bir anahtar gir (Claude, OpenAI, Gemini, NVIDIA..." -ForegroundColor White
+Write-Host "    ya da internetsiz Ollama). Yeniden başlatmak gerekmez.`n" -ForegroundColor White

@@ -1,4 +1,6 @@
 ﻿# Mira — Başlatma Scripti (Windows)
+# Geliştirirken kod değişince sunucunun kendini yenilemesi için: .\start.ps1 -Dev
+param([switch]$Dev)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -32,7 +34,18 @@ $allProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
 # "mira" geçmez ve ebeveyni kapatılınca kendisi kapanmaz; portu devraldığı için eski (ör. anahtarsız) ayarlarla
 # istek almaya devam eder. Bu yüzden Mira sunucularının yanında işçilerini de kapat: ebeveyni bir Mira
 # sunucusu olan ya da ebeveyni ölmüş olup portu hâlâ o ölü süreç adına tutan işçiler.
-$miraPids = @($allProcs | Where-Object { $_.CommandLine -match "mira\.(lan|server)" } | ForEach-Object { [int]$_.ProcessId })
+# Yalnızca bu klasördeki Mira'yı (ya da portumuzu tutanı) kapat: başka klasörden çalışan ikinci bir Mira'ya
+# veya bir teste dokunma. venv'in python.exe'si asıl yorumlayıcıyı alt süreç olarak açtığı için ebeveyne de bakılır.
+$venvRoot = (Join-Path $PSScriptRoot ".venv\").ToLower()
+$fromHere = {
+    param($proc)
+    if ($proc.ExecutablePath -and $proc.ExecutablePath.ToLower().StartsWith($venvRoot)) { return $true }
+    $parent = $allProcs | Where-Object { $_.ProcessId -eq $proc.ParentProcessId } | Select-Object -First 1
+    return [bool]($parent -and $parent.ExecutablePath -and $parent.ExecutablePath.ToLower().StartsWith($venvRoot))
+}
+$miraPids = @($allProcs | Where-Object {
+        $_.CommandLine -match "mira\.(lan|server)" -and ((& $fromHere $_) -or ($owners -contains [int]$_.ProcessId))
+    } | ForEach-Object { [int]$_.ProcessId })
 $stalePids = @($miraPids)
 foreach ($p in $allProcs) {
     if ($p.CommandLine -match "spawn_main\(parent_pid=(\d+)") {
@@ -124,6 +137,9 @@ if ($tunnelToken -or (Test-Path $tunnelConfig)) {
 if ($lanMode) {
     # Telefon asistanı için ek HTTPS dinleyici (aynı Wi-Fi). Bu modda kod değişikliğinde otomatik yenileme yok.
     & $venvPy -m mira.lan
-} else {
+} elseif ($Dev) {
+    # Geliştirme: kod değişince yenilenir (uvicorn sunucuyu ayrı bir işçi süreçte çalıştırır)
     & $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port --reload --reload-dir mira
+} else {
+    & $venvPy -m uvicorn mira.server:app --host 127.0.0.1 --port $port
 }

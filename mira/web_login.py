@@ -6,7 +6,8 @@ Telefon uygulaması erişim anahtarıyla (Authorization: Bearer) bağlanır. Tar
 - Şifre düz metin olarak saklanmaz: data/web_login.json içinde yalnızca scrypt özeti durur.
   Şifreyi belirlemek için bilgisayarda: `.venv\\Scripts\\python.exe -m mira.web_login`
 - Oturum çerezi = bitiş zamanı + rastgele değer + HMAC imzası. İmza anahtarı da aynı dosyadadır;
-  şifre değişince anahtar yenilenir ve bütün eski oturumlar geçersiz olur.
+  şifre değişince anahtar yenilenir ve bütün eski oturumlar geçersiz olur. Çıkış yapılan oturum
+  sunucuda da iptal listesine girer (süresi dolana kadar).
 - Çerez HttpOnly, Secure ve SameSite=Strict: sayfadaki betikler okuyamaz, başka bir site
   isteğe ekletemez.
 - Kaba kuvvete karşı: aynı adresten 15 dakikada 5, toplamda saatte 20 hatalı denemeden sonra
@@ -140,31 +141,60 @@ class WebLogin:
             payload = f"{expires}.{nonce}"
             if not hmac.compare_digest(sig, self._sign(payload)):
                 return False
+            if nonce in self._state.get("revoked", {}):
+                return False
             return int(expires) > (time.time() if now is None else now)
         except (ValueError, KeyError):
             return False
 
-    def valid_request(self, scope: dict[str, Any]) -> bool:
+    def revoke(self, token: str) -> None:
+        """Çıkışta oturumu sunucuda da kapat: çerez bir yerde kopyalanmış olsa bile artık açmaz."""
+        if not self.valid(token):
+            return
+        expires, nonce, _ = token.split(".")
+        now = time.time()
+        revoked = {n: e for n, e in self._state.get("revoked", {}).items() if e > now}  # süresi dolanlar atılır
+        revoked[nonce] = int(expires)
+        state = {**self._state, "revoked": revoked}
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(tmp, self.path)
+        self._state = state
+
+    @staticmethod
+    def request_token(scope: dict[str, Any]) -> str:
         raw = dict(scope.get("headers") or []).get(b"cookie", b"").decode("latin-1")
-        if not raw or not self.enabled:
-            return False
+        if not raw:
+            return ""
         jar = SimpleCookie()
         try:
             jar.load(raw)
         except Exception:
-            return False
+            return ""
         morsel = jar.get(COOKIE_NAME)
-        return bool(morsel and self.valid(morsel.value))
+        return morsel.value if morsel else ""
+
+    def valid_request(self, scope: dict[str, Any]) -> bool:
+        return self.enabled and self.valid(self.request_token(scope))
+
+
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
 def client_key(scope: dict[str, Any]) -> str:
-    """Deneme sayacı için adres: tünelden gelende Cloudflare'in yazdığı gerçek istemci adresi."""
-    headers = dict(scope.get("headers") or [])
-    cf = headers.get(b"cf-connecting-ip", b"").decode("latin-1").strip()
-    if cf:
-        return cf
+    """Deneme sayacı için adres.
+
+    Tünel (cloudflared) bu bilgisayarda çalışır ve Mira'ya 127.0.0.1'den bağlanır; gerçek istemciyi
+    cf-connecting-ip'ye yazar. Bu başlığa yalnızca o durumda güvenilir: Wi-Fi'deki bir cihaz başlığı
+    her denemede değiştirerek adres başına sınırı aşamasın.
+    """
     client = scope.get("client")
-    return client[0] if client else "?"
+    peer = client[0] if client else "?"
+    if peer in _LOOPBACK:
+        cf = dict(scope.get("headers") or []).get(b"cf-connecting-ip", b"").decode("latin-1").strip()
+        if cf:
+            return cf
+    return peer
 
 
 def main() -> None:

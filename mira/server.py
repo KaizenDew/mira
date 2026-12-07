@@ -27,6 +27,7 @@ from mira import (
     handoff,
     live,
     live_tts,
+    logfile,
     model_health,
     phone_control,
     proactive,
@@ -225,6 +226,12 @@ class TTSRequest(BaseModel):
     voice: str | None = None
 
 
+class ClientErrorReport(BaseModel):
+    message: str = Field(default="", max_length=500)
+    stack: str = Field(default="", max_length=2000)
+    component: str = Field(default="", max_length=1500)
+
+
 class SpotifyClientIdRequest(BaseModel):
     client_id: str = ""
 
@@ -314,6 +321,7 @@ def _upsert_env_var(key: str, value: str) -> None:
 
 def create_app(settings: Settings | None = None, brain_override: MiraBrain | None = None) -> FastAPI:
     cfg = settings or load_settings()
+    logfile.setup(cfg.data_dir)
     memory = MemoryStore(cfg.db_path)
     brain = brain_override or MiraBrain(cfg, memory)
     hub = ConnectionHub()
@@ -473,7 +481,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
         return response
 
     @app.post("/logout", include_in_schema=False)
-    async def logout():
+    async def logout(request: Request):
+        web_login.revoke(web_login.request_token(request.scope))
         response = RedirectResponse("/login", status_code=303)
         response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
         return response
@@ -936,6 +945,12 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     @app.post("/api/clear")
     async def api_clear():
         memory.clear_messages()
+        return {"ok": True}
+
+    @app.post("/api/client-error")
+    async def api_client_error(req: ClientErrorReport):
+        # Arayüz çökünce (web ErrorBoundary) ayrıntı data/logs/mira.log'a düşsün
+        log.error("Arayüz hatası: %s\n%s\n%s", req.message, req.stack, req.component)
         return {"ok": True}
 
     @app.post("/api/tts")

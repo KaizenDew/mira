@@ -20,11 +20,18 @@ Hepsi `data/` klasöründe (ya da `.env`'deki `DATA_DIR` ile seçtiğin yerde) d
 |---|---|
 | `memory.db` | Sohbet geçmişi ve özetleri, notlar, hatırlatıcılar, öğrendiği kalıcı bilgiler, beceriler |
 | `tool_calls.log` | Hangi aracın ne zaman çalıştığı (uzun metinler kısaltılır; sağlık ve rehber bilgisi yazılmaz) |
+| `logs/mira.log` | Sunucu kaydı: açılış, bağlantılar, hatalar. Sohbet ve mail metni yazılmaz. En fazla 4 MB tutulur |
 | `google_token.json`, `spotify_token.json` | Google ve Spotify bağlantı jetonları |
 | `web_login.json` | Tarayıcı şifrenin özeti (şifrenin kendisi saklanmaz) |
 | `vosk-wake/`, `vosk-tr/` | "Hey Mira"yı internetsiz tanıyan ses modelleri |
 
 `.env` dosyasında da API anahtarların durur. `.env` ve `data/` hiçbir zaman GitHub'a gönderilmez (`.gitignore`).
+
+**Bu dosyalar şifrelenmez.** Hafıza (`memory.db`), API anahtarları (`.env`) ve Google/Spotify jetonları diskte düz metin durur. Koruması Windows hesabının korumasıdır: bilgisayarına senin oturumunla erişen biri (ya da senin hesabınla çalışan bir program) bunları okuyabilir. Bu yüzden:
+
+- Windows hesabına şifre koy, bilgisayarın taşınabilirse disk şifrelemeyi (BitLocker ya da Cihaz şifrelemesi) aç.
+- `data/` klasörünü başka bir yere kopyalarken ya da paylaşırken içinde bunların olduğunu unutma. Bulut yedeğine jetonlar varsayılan olarak girmez.
+- Bilgisayarın çalınırsa ya da emin olamazsan Google ve Spotify hesaplarından Mira'nın erişimini kaldır, API anahtarlarını sağlayıcının sitesinden yenile.
 
 **Ekran görüntüleri diske kaydedilmez.** Bellekte alınır, yapay zekâya gönderilir ve atılır.
 
@@ -96,6 +103,6 @@ Bulut yedeği seçtiysen hafıza yedeği OneDrive, Google Drive ya da Dropbox'a 
 
 ## English summary
 
-Mira has **no server of its own and no telemetry**: nobody, including the maintainer, sees your data. Memory, notes, chat history and tokens stay in the local `data/` folder. Screenshots are never written to disk.
+Mira has **no server of its own and no telemetry**: nobody, including the maintainer, sees your data. Memory, notes, chat history and tokens stay in the local `data/` folder. Screenshots are never written to disk. These files (`memory.db`, `.env` API keys, Google/Spotify tokens) are **not encrypted**: anyone or anything with access to your Windows account can read them, so use an account password and disk encryption (BitLocker / Device encryption). The server log (`data/logs/mira.log`) records events and errors, not chat or mail text.
 
 What leaves your computer: your messages, relevant memory facts, tool results (mail, files, web pages, calendar) and screenshots you ask about go to the **AI provider you choose**. Background summaries also go to a provider (configurable via `AI_SUMMARY_PROVIDER`). How that data is stored or used for training depends on the provider's own policy, especially on free tiers. Gemini Live sends your voice, plus screen frames when screen sharing is on. Mira's spoken replies are sent as text to Microsoft's Edge text-to-speech service. The "Hey Mira" wake word is detected fully offline (Vosk). Browser and phone dictation use the browser's or phone's speech service, usually Google or Microsoft. Web searches go to DuckDuckGo, weather lookups to wttr.in, and music searches to iTunes and YouTube. Remote access, if you enable it, goes through Cloudflare. MCP servers you add in `data/mcp.json` receive the arguments of their tool calls, and what they do with them is up to each server; none are configured by default. With Ollama selected, conversations stay on your computer.

@@ -17,9 +17,12 @@ git clone https://github.com/KaizenDew/mira.git
 cd mira
 # .venv, paketler (constraints.txt ile), web arayüzü, .env.example'dan .env
 .\setup.ps1
-# .env'ye en az bir yapay zekâ anahtarı yaz, sonra:
-.\start.ps1
+# Geliştirirken -Dev: Python kodu değişince sunucu kendini yeniler
+# (anahtarı ilk açılışta Ayarlar > Yapay zekâ'dan girebilirsin)
+.\start.ps1 -Dev
 ```
+
+Sunucu kayıtları `data/logs/mira.log` dosyasına da yazılır.
 
 Android uygulaması için JDK 17, Android SDK 35 ve Gradle 8.11.1 gerekir; ayrıntılar [android/README.md](android/README.md)'de.
 

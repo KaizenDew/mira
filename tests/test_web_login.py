@@ -116,6 +116,30 @@ def test_forged_cookie_does_not_open_websocket(tmp_path: Path, monkeypatch):
                 ws.receive_json()
 
 
+def test_logout_revokes_session_on_server(tmp_path: Path, monkeypatch):
+    with _app(tmp_path, monkeypatch) as client:
+        form = {**TUNNEL, "origin": PUBLIC, "content-type": "application/x-www-form-urlencoded"}
+        client.post("/login", headers=form, content=f"password={PASSWORD}", follow_redirects=False)
+        stolen = client.cookies[COOKIE_NAME]
+        assert client.get("/api/memory", headers=TUNNEL).status_code == 200
+        r = client.post("/logout", headers={**TUNNEL, "origin": PUBLIC}, follow_redirects=False)
+        assert r.status_code == 303
+        # Kopyalanmış çerez çıkıştan sonra da açmamalı (yeniden başlatma sonrası dahil)
+        client.cookies.set(COOKIE_NAME, stolen, domain="mira.example.com")
+        assert client.get("/api/memory", headers=TUNNEL).status_code == 401
+        assert not WebLogin(client.app.state.web_login.path.parent).valid(stolen)
+
+
+def test_spoofed_cloudflare_header_counts_only_through_local_tunnel():
+    from mira.web_login import client_key
+
+    lan = {"client": ("192.168.1.50", 5000), "headers": [(b"cf-connecting-ip", b"1.2.3.4")]}
+    assert client_key(lan) == "192.168.1.50"  # Wi-Fi'deki cihaz başlığı değiştirerek sınırı aşamaz
+    tunnel = {"client": ("127.0.0.1", 5000), "headers": [(b"cf-connecting-ip", b"203.0.113.7")]}
+    assert client_key(tunnel) == "203.0.113.7"
+    assert client_key({"client": ("127.0.0.1", 5000), "headers": []}) == "127.0.0.1"
+
+
 def test_login_is_closed_until_password_is_set(tmp_path: Path, monkeypatch):
     with _app(tmp_path, monkeypatch, password=None) as client:
         assert client.get("/login", headers=TUNNEL).status_code == 503
