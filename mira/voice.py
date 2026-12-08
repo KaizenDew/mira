@@ -98,9 +98,12 @@ _TR_ABBREVIATIONS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
-def clean_for_speech(text: str, turkish_phonetics: bool = True) -> str:
-    """Markdown, kod blokları, emojiler ve yabancı kelimeleri doğal Türkçe okuma için temizler."""
-    s = re.sub(r"```[\s\S]*?```", " Kod bloğu ekranda gösteriliyor. ", text)
+def clean_for_speech(text: str, turkish_phonetics: bool = True, turkish_text: bool = True) -> str:
+    """Markdown, kod blokları, emojiler ve yabancı kelimeleri doğal Türkçe okuma için temizler.
+
+    turkish_text=False: metin İngilizce (arayüz dili English); Türkçe kısaltma açılımları (km/sa → saatte…) uygulanmaz.
+    """
+    s = re.sub(r"```[\s\S]*?```", " Kod bloğu ekranda gösteriliyor. " if turkish_text else " The code is on the screen. ", text)
     s = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", s)
     s = re.sub(r"`([^`]+)`", r"\1", s)
     s = re.sub(r"https?://\S+", "", s)
@@ -109,9 +112,10 @@ def clean_for_speech(text: str, turkish_phonetics: bool = True) -> str:
     # "heart" diye okuyordu. Birleştiriciler (FE0F, 200D, 20E3) de atılır.
     s = re.sub(r"[\U00010000-\U0010ffff☀-➿⬀-⯿︀-️‍⃣]", "", s)
     s = re.sub(r"\s*[-–—]{2,}\s*", ", ", s)
-    for pat, repl in _TR_ABBREVIATIONS:
-        s = pat.sub(repl, s)
-    if turkish_phonetics:
+    if turkish_text:
+        for pat, repl in _TR_ABBREVIATIONS:
+            s = pat.sub(repl, s)
+    if turkish_phonetics and turkish_text:
         for pat, repl in _TR_PRONUNCIATION:
             s = pat.sub(repl, s)
     s = re.sub(r"\s+", " ", s).strip()
@@ -317,6 +321,18 @@ async def _local_tts(text: str, url: str) -> tuple[bytes, str]:
         return resp.content, mime
 
 
+# Arayüz İngilizceyken Türkçe Edge sesleri (Emel/Ahmet) İngilizce cevabı Türkçe aksanla okur:
+# aynı cinsiyetten çok dilli bir sese geçilir. Gemini, ElevenLabs ve yerel sesler zaten çok dilli.
+_ENGLISH_EDGE_VOICES = {"tr-TR-AhmetNeural": "en-US-AndrewMultilingualNeural"}
+_ENGLISH_EDGE_DEFAULT = "en-US-AvaMultilingualNeural"
+
+
+def voice_for_language(voice: str, lang: str) -> str:
+    if lang != "en" or not voice.startswith("tr-TR-"):
+        return voice
+    return _ENGLISH_EDGE_VOICES.get(voice, _ENGLISH_EDGE_DEFAULT)
+
+
 async def synthesize_speech_audio(
     text: str,
     voice: str = "tr-TR-EmelNeural",
@@ -327,10 +343,11 @@ async def synthesize_speech_audio(
     elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL",
     local_tts_url: str = "",
     use_live: bool = True,
+    lang: str = "tr",
 ) -> tuple[bytes, str]:
     """(audio_bytes, mime_type) döner. Gemini 2.5 Flash TTS, ElevenLabs, Yerel TTS veya Edge-TTS."""
     is_native_tr = voice.startswith("tr-TR")
-    cleaned = clean_for_speech(text, turkish_phonetics=is_native_tr)
+    cleaned = clean_for_speech(text, turkish_phonetics=is_native_tr, turkish_text=lang != "en")
     if not cleaned:
         return b"", "audio/mpeg"
 

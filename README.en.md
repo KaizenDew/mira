@@ -4,7 +4,7 @@
 
 Mira is a personal desktop assistant that listens to you, speaks Turkish, controls your Windows PC and your Android phone, and can see your screen. The easiest start is a free **Google Gemini** key ([aistudio.google.com](https://aistudio.google.com/apikey)); to run offline, use a **local model** on your PC with Ollama. Claude, OpenAI, Groq, OpenRouter, DeepSeek, Mistral, xAI and any OpenAI-compatible endpoint also work.
 
-> **Language note:** Mira's interface, voice commands and most documentation are in Turkish. The code and its comments are mostly Turkish too. Contributions that add other languages are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Language note:** Mira starts in Turkish. Switch the web UI to English in **Settings → Dil / Language**, and Mira then replies, listens and speaks in English too. The setup wizard, the Android app, Gemini Live voice chat and most documentation are still in Turkish, and so are most code comments. Contributions that add other languages are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Features
 - **Voice and text:** say *"Hey Mira"* (offline wake word on PC and phone) and get spoken answers sentence by sentence. Live conversation mode lets you keep talking without repeating the wake word; with a Gemini key it uses Gemini Live.
@@ -19,6 +19,9 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 - **Hand-off between devices:** *"send this to my phone"* moves the playing music or open page.
 - **Your own plugins:** drop a single Python file into `eklentiler/` to add a tool, e.g. "mc aç" opens Minecraft and joins your last world. See [eklentiler/README.md](eklentiler/README.md).
 - **New abilities through MCP:** connect existing MCP servers (the same ones Claude Desktop and Cursor use: files, GitHub, smart home…) by adding them to `data/mcp.json`. No code needed; their tools ask for approval by default. See [MCP.md](MCP.md) (English summary at the bottom).
+- **English or Turkish:** pick the language in Settings; replies, speech recognition and the voice follow it.
+- **Encrypted at rest:** API keys and service tokens are encrypted with Windows DPAPI, and memory, chat history and logs with Windows EFS (Pro/Enterprise/Education editions). See [GIZLILIK.md](GIZLILIK.md).
+- **Slow-model hint and update notice:** the UI tells you when your model is slow or keeps failing and suggests a faster one you have configured, and shows a small note when a new Mira version is out (`MIRA_UPDATE_CHECK=0` turns it off).
 - **Balanced safety:** safe actions run automatically; risky ones (PowerShell, writing files, closing apps, sending mail, calling) ask for approval first.
 
 ## Requirements
@@ -30,7 +33,7 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 ## Quick install
 1. `git clone https://github.com/KaizenDew/mira.git`
 2. Double-click **`Kur.bat`**. It installs Python/Node if missing, creates `.venv`, installs pinned packages (`requirements.txt` with `constraints.txt`), builds the web UI, then opens a step-by-step terminal setup wizard (AI key with a live check, voice, city, Google, Spotify, phone, backup, start with Windows; every step can be skipped with Enter), adds a desktop shortcut and starts Mira.
-3. Your browser opens the **Mira HUD** at `http://127.0.0.1:8765`. The web UI starts in Turkish; to switch it to English, open **Settings** (gear icon, top right) and pick **English** under **Dil / Language** at the top. The choice is saved in the browser. Mira's own replies and voice stay Turkish.
+3. Your browser opens the **Mira HUD** at `http://127.0.0.1:8765`. The web UI starts in Turkish; to switch it to English, open **Settings** (gear icon, top right) and pick **English** under **Dil / Language** at the top. The choice is saved in the browser. With English selected, Mira replies in English, listens for English voice commands and reads aloud with a multilingual English voice.
 
 Run `Kur.bat` again to update, and `Ayarla.bat` to change settings later (the wizard is in Turkish). Manual setup: `.\setup.ps1`, fill in `.env` (see `.env.example`), then `.\start.ps1`.
 

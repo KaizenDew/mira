@@ -3,12 +3,20 @@
 Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
 *Notable user-facing changes. From 0.9.0-beta on, the PC, web and Android apps share one version number. Older entries are grouped by date, with the old Android app version in brackets.*
 
-## Yayınlanmadı / Unreleased
-- Yeni kurulumlarda önerilen yapay zekâ ücretsiz Gemini anahtarı ya da internetsiz yerel model (Ollama): kurulum sihirbazı, `.env.example`, ilk açılış bandı ve Ayarlar'daki sıra bunlarla başlar. Ana sağlayıcı seçilmemişse Gemini kullanılır. Diğer sağlayıcılar aynen duruyor.
-- API anahtarları, erişim anahtarı, tünel jetonu ve Google/Spotify jetonları artık diskte Windows'un kullanıcı şifrelemesiyle (DPAPI) saklanıyor; eski düz `.env` ilk açılışta kendiliğinden şifrelenir (`MIRA_ENCRYPT_SECRETS=0` ile kapanır). Hafıza veritabanı hâlâ şifresiz.
-- Seçtiğin yapay zekâ modeli yavaşsa (son cevaplarda ilk kelime 15 sn'den geç geliyorsa) ya da sık sık başarısız oluyorsa arayüz bunu söyler; ayarlı başka bir model belirgin şekilde hızlıysa onu önerir. Bant bir gün için kapatılabilir.
+## 0.9.1-beta — 2026-12-08
+
+**İngilizce**
+- Web arayüzü İngilizce de kullanılabiliyor: Ayarlar'ın en üstündeki **Dil / Language** seçeneğinden Türkçe ya da English seçilir, seçim tarayıcıda saklanır. Varsayılan Türkçe. *The web UI is now also available in English (Settings → Dil / Language).*
+- Arayüz İngilizceyken Mira da İngilizce cevap verir, sesli komutu İngilizce dinler ve Emel/Ahmet yerine çok dilli bir sesle okur (Gemini sesleri zaten çok dilli). *With the English UI, Mira replies, listens and speaks in English.*
+
+**Güvenlik**
+- API anahtarları, erişim anahtarı, tünel jetonu ve Google/Spotify jetonları diskte Windows'un kullanıcı şifrelemesiyle (DPAPI) saklanıyor; eski düz `.env` ilk açılışta kendiliğinden şifrelenir (`MIRA_ENCRYPT_SECRETS=0` ile kapanır).
+- Hafıza, sohbet geçmişi ve günlükler (`data/`) Windows dosya şifrelemesiyle (EFS) korunuyor; arama ve yedekleme aynen çalışır. Windows Pro/Enterprise/Education gerekir, Home'da şifresiz kalır (`MIRA_ENCRYPT_DATA=0` ile kapanır).
+
+**Kullanım**
+- Seçtiğin yapay zekâ modeli yavaşsa (son cevaplarda ilk kelime 15 sn'den geç geliyorsa) ya da sık sık başarısız oluyorsa arayüz bunu söyler; ayarlı başka bir model belirgin şekilde hızlıysa onu önerir.
 - Mira'nın yeni sürümü çıkınca arayüzde ve Ayarlar'ın altında küçük bir not çıkar (GitHub'a 12 saatte bir yalnızca sürüm numarası sorulur; `MIRA_UPDATE_CHECK=0` ile kapanır). Güncellemek için `Kur.bat`'ı yeniden çalıştırman yeter.
-- Web arayüzü artık İngilizce de kullanılabiliyor: Ayarlar'ın en üstündeki **Dil / Language** seçeneğinden Türkçe ya da English seçilir, seçim tarayıcıda saklanır. Varsayılan Türkçe; Mira'nın cevapları ve sesi Türkçe kalır. *The web UI is now also available in English (Settings → Dil / Language); Turkish stays the default.*
+- Yeni kurulumlarda önerilen yapay zekâ ücretsiz Gemini anahtarı ya da internetsiz yerel model (Ollama). Ana sağlayıcı seçilmemişse Gemini kullanılır.
 
 ## 0.9.0-beta — 2026-12-08
 İlk açık beta. Bilgisayar, web arayüzü ve Android uygulaması artık aynı sürüm numarasını kullanıyor (Android'deki eski 1.8.x numarası yerine 0.9.0-beta; telefon güncellemeyi yine silmeden üzerine kurar).

@@ -115,6 +115,13 @@ _CLAIM_HINTS = (
 )
 # Sohbet geçmişinde yalnızca cevap metinleri durur, araç çağrıları durmaz. Model geçmişteki
 # "Bilgisayar kilitlendi." gibi bir cevabı görüp aynısını araçsız tekrarlamasın.
+# Arayüz İngilizceyken (web'de Ayarlar > Dil) her mesajın yanına eklenir. Sabit sistem istemi Türkçe kalır,
+# böylece model sunucusunun önbelleği bozulmaz; yalnız cevap dili değişir.
+ENGLISH_NOTE = (
+    " The user has set Mira's interface to English: reply in natural English (keep replies short and spoken-friendly),"
+    " unless the user writes to you in another language, then reply in that language."
+)
+
 HISTORY_NOTE = (
     "Not: Yukarıdaki geçmiş yalnızca cevap metinlerini içerir; o cevaplarda kullanılan araç çağrıları gösterilmez. "
     "Yeni istekteki her işlemi (açma, kapatma, kilitleme, komut çalıştırma, dosya yazma, ayar değiştirme) ve her güncel "
@@ -745,7 +752,8 @@ class MiraBrain:
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": self._build_system_prompt(with_context=False) + (phone_mode.PROMPT if phone else "")},
             *history,
-            {"role": "system", "content": (f"{HISTORY_NOTE}\n\n" if history else "") + self._turn_context(user_text)},
+            {"role": "system", "content": (f"{HISTORY_NOTE}\n\n" if history else "") + self._turn_context(user_text)
+            + (ENGLISH_NOTE if state.get("lang") == "en" else "")},
             {"role": "user", "content": user_content},
         ]
         routines = self.memory.list_routines()

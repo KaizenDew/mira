@@ -27,6 +27,9 @@ Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kon
 - **Web & Medya:** Web araması, link/haber özetleme, YouTube'da müzik/video açma.
 - **Kendi Eklentin:** `eklentiler/` klasörüne tek bir Python dosyası bırakarak Mira'ya kendi aracını eklersin; örneğin *"mc aç"* deyince Minecraft'ı açıp son dünyana girmek. Nasıl yazılacağı: **[eklentiler/README.md](eklentiler/README.md)**.
 - **Yeni Yetenekler (MCP):** Claude Desktop ve Cursor'da kullanılan hazır MCP sunucularını (dosyalar, GitHub, akıllı ev…) `data/mcp.json`'a ekleyerek Mira'ya yeni araçlar kazandırırsın; kod yazmak gerekmez. Araçları varsayılan olarak onay ister. Nasıl yapılacağı ve kendi sunucunu yazmak: **[MCP.md](MCP.md)**.
+- **İngilizce:** Ayarlar'ın en üstündeki **Dil / Language** ile arayüz İngilizce olur; o zaman Mira da İngilizce cevap verir, İngilizce dinler ve çok dilli bir sesle okur.
+- **Şifreli Saklama:** API anahtarları ve bağlantı jetonları Windows'un kullanıcı şifrelemesiyle (DPAPI), hafıza, sohbet geçmişi ve günlükler Windows dosya şifrelemesiyle (EFS, Pro/Enterprise/Education) diskte şifreli durur. Ayrıntı: [GIZLILIK.md](GIZLILIK.md).
+- **Yavaş Model Uyarısı ve Güncelleme Notu:** Seçtiğin model yavaşsa ya da sık hata veriyorsa arayüz söyler ve ayarlı daha hızlı bir model varsa önerir; yeni Mira sürümü çıkınca küçük bir not gösterir (`MIRA_UPDATE_CHECK=0` ile kapanır).
 - **Sistem Tepsisi Modu:** `.\start-tray.ps1` ile sağ alt köşedeki Windows tepsisinde arka planda çalışır.
 
 ## Neler Yapabilir?

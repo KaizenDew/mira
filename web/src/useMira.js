@@ -3,7 +3,7 @@ import { startClapListener } from "./clap.js";
 import { createBargeInDetector, createConversation, isEndPhrase } from "./conversation.js";
 import { createDictation } from "./dictation.js";
 import { hudText } from "./hud.js";
-import { t } from "./i18n.js";
+import { getLang, getLocale, t } from "./i18n.js";
 import { createChunker, createPcmPlayer } from "./live.js";
 import { startMicMeter } from "./mic.js";
 import { wakeCommand } from "./wake.js";
@@ -198,7 +198,7 @@ export function useMira() {
     setMessages((prev) => [...prev, { id: uid(), role: "user", text: clean, images: pics }]);
     setBusy(true);
     setPhase("thinking");
-    ws.send(JSON.stringify({ type: "chat", text: clean, thinking, speak, voice, ...(pics.length ? { images: pics } : {}) }));
+    ws.send(JSON.stringify({ type: "chat", text: clean, thinking, speak, voice, lang: getLang(), ...(pics.length ? { images: pics } : {}) }));
     return true;
   }, [hushAudio, thinking, speak, voice]);
 
@@ -481,7 +481,7 @@ export function useMira() {
     if (!speechSupported) return undefined;
     const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new Rec();
-    rec.lang = "tr-TR";
+    rec.lang = getLocale(); // arayüz dili: tr-TR ya da en-US
     rec.interimResults = true;
     rec.continuous = true; // kısa bir duraksamada oturum kapanmasın
     recRef.current = rec;
@@ -735,7 +735,7 @@ export function useMira() {
             // "Hey Mira, ışıkları aç" gibi çağrıyla birlikte söylenen kısım
             setMessages((prev) => [...prev, { id: uid(), role: "user", text: L.seed }]);
             L.heardText = L.seed;
-            wsRef.current?.send(JSON.stringify({ type: "chat", text: L.seed }));
+            wsRef.current?.send(JSON.stringify({ type: "chat", text: L.seed, lang: getLang() }));
             L.seed = "";
           }
           armLiveIdle();

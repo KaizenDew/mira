@@ -25,6 +25,7 @@ from mira import (
     app_update,
     backup,
     cloud_backup,
+    data_protect,
     handoff,
     live,
     live_tts,
@@ -68,6 +69,7 @@ from mira.voice import (
     gemini_voice_notice,
     synthesize_speech_audio,
     synthesize_speech_b64,
+    voice_for_language,
 )
 from mira.web_login import COOKIE_NAME, SESSION_SECONDS, WebLogin, client_key
 
@@ -1069,7 +1071,13 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                 await bridge.stop(reason)
 
         async def handle_chat_turn(
-            text: str, thinking: bool, speak: bool, voice: str, client: str = "", images: list[str] | None = None
+            text: str,
+            thinking: bool,
+            speak: bool,
+            voice: str,
+            client: str = "",
+            images: list[str] | None = None,
+            lang: str = "tr",
         ) -> None:
             # Gemini sesinde her istek günlük kotadan (ücretsiz: günde 10) düşer: cevap tek parça seslendirilir
             sentence_buf = SentenceBuffer(min_chars=GEMINI_TTS_CHUNK_CHARS if voice.startswith("gemini:") else 80)
@@ -1113,6 +1121,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                             elevenlabs_api_key=runtime_tts["elevenlabs_api_key"],
                             elevenlabs_voice_id=cfg.elevenlabs_voice_id,
                             local_tts_url=runtime_tts["local_tts_url"],
+                            lang=lang,
                             # Akışlı okuma denendiyse tekrar deneme. Denenmediyse (yeniden başlatma ya da 10 dakikalık
                             # dinlenme bitti, kota hâlâ dolu) Gemini TTS düşünce aynı ses okuyucuyla gelsin; eskiden bu
                             # ilk cümle doğrudan Emel'e (robotik ses) düşüyordu.
@@ -1197,9 +1206,11 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
                         active_task.cancel()
                     thinking = bool(data.get("thinking", cfg.enable_thinking))
                     speak = bool(data.get("speak", True))
-                    voice = str(data.get("voice") or cfg.tts_voice)
+                    lang = "en" if data.get("lang") == "en" else "tr"
+                    session_state["lang"] = lang
+                    voice = voice_for_language(str(data.get("voice") or cfg.tts_voice), lang)
                     client = str(data.get("client") or "")
-                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice, client, images))
+                    active_task = asyncio.create_task(handle_chat_turn(text, thinking, speak, voice, client, images, lang))
                 elif msg_type == "hud":
                     phase = str(data.get("phase", "idle"))
                     try:
@@ -1259,6 +1270,7 @@ def __getattr__(name: str) -> Any:
     if name == "app":
         if _default_app is None:
             secure_env_file()  # eski .env'deki düz metin anahtarlar şifrelensin
+            data_protect.protect_data_dir(load_settings().data_dir)  # hafıza ve geçmiş de
             _default_app = create_app()
         return _default_app
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
