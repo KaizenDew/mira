@@ -95,6 +95,15 @@ def _cached(key: str, ttl: float, fn: Any) -> Any:
         return val
 
 
+def peek_cached(key: str, ttl: float) -> Any:
+    """Taze önbellek değeri varsa kilitsiz ve iş parçacığı açmadan döner, yoksa None.
+    Sık yoklanan /api/status her istekte iş parçacığı havuzunu beklemesin diye."""
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    return None
+
+
 def _top_processes(limit: int = 5) -> list[dict[str, Any]]:
     total = psutil.virtual_memory().total
     procs = [{"name": p.name, "ram_pct": round(p.rss / total * 100, 1)} for p in _winproc.list_processes()]

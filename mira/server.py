@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from mira import (
     app_update,
@@ -53,7 +54,7 @@ from mira.tools.spotify import (
     exchange_pkce_code,
     spotify_status,
 )
-from mira.tools.system import get_system_status, launch_work_profile
+from mira.tools.system import get_system_status, launch_work_profile, peek_cached
 from mira.voice import (
     ELEVENLABS_VOICES,
     GEMINI_TTS_CHUNK_CHARS,
@@ -319,6 +320,17 @@ def _upsert_env_var(key: str, value: str) -> None:
     env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
+class _HashedAssets(StaticFiles):
+    """Vite dosya adlarına içeriğin özetini koyar (index-DB0f4oFj.js): ad değişmeden içerik değişmez,
+    tarayıcı bu dosyaları bir daha sormadan önbellekten kullanabilir. index.html önbelleğe alınmaz."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 def create_app(settings: Settings | None = None, brain_override: MiraBrain | None = None) -> FastAPI:
     cfg = settings or load_settings()
     logfile.setup(cfg.data_dir)
@@ -452,6 +464,14 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
     web_login = WebLogin(cfg.data_dir)
     app.state.web_login = web_login
     app.add_middleware(RemoteAccessMiddleware, web_login=web_login)
+    # Arayüz dosyaları telefona (Wi-Fi ya da tünel) sıkıştırılarak gider: 323 KB'lık JS ~100 KB olur.
+    # Zaten sıkıştırılmış biçimler (ses, resim, APK) olduğu gibi kalır; APK'nın indirme ilerlemesi bozulmaz.
+    app.add_middleware(
+        GZipMiddleware,
+        minimum_size=4096,  # küçük API cevaplarını sıkıştırmak kazandırmaz, işlemci harcar
+        compresslevel=6,
+        exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/vnd.android.package-archive"),
+    )
 
     @app.get("/login", include_in_schema=False)
     async def login_page(request: Request):
@@ -521,7 +541,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     assets_dir = WEB_DIST_DIR / "assets"
     if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+        app.mount("/assets", _HashedAssets(directory=str(assets_dir)), name="assets")
 
     @app.get("/")
     async def index():
@@ -721,7 +741,8 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     @app.get("/api/status")
     async def api_status():
-        return await asyncio.to_thread(get_system_status)
+        fresh = peek_cached("system_status", 2.5)
+        return fresh if fresh is not None else await asyncio.to_thread(get_system_status)
 
     @app.get("/api/stats")
     async def api_stats(days: int = 7):

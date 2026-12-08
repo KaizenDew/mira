@@ -146,3 +146,19 @@ def test_stuck_provider_falls_through_to_next_quickly(tmp_path, monkeypatch):
     started = time.perf_counter()
     answer, _ = _run(brain, "Merhaba", [])
     assert "Buradayım" in answer and time.perf_counter() - started < 5
+
+
+def test_stuck_provider_rests_so_next_message_skips_it(tmp_path, monkeypatch):
+    import time
+
+    from mira import brain as brain_mod
+
+    monkeypatch.setattr(brain_mod, "STREAM_START_TIMEOUT", 0.5)
+    brain = MiraBrain(_make_settings(tmp_path), MemoryStore(tmp_path / "m.db"))
+    gemini = _FakeOpenAI([_text_round("Bir."), _text_round("İki.")])
+    monkeypatch.setattr(brain, "candidates", lambda task="chat": [("nvidia", _Hanging(), "nv"), ("gemini", gemini, "gm")])
+    _run(brain, "Merhaba", [])  # nvidia takılır, gemini cevaplar
+    started = time.perf_counter()
+    answer, _ = _run(brain, "Nasılsın", [])
+    # İkinci mesajda takılan sağlayıcı beklenmez: doğrudan yedek cevaplar
+    assert "İki" in answer and time.perf_counter() - started < 0.4

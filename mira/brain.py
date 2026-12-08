@@ -34,6 +34,11 @@ MODEL_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 # Yedek sağlayıcı varken akışlı isteğin ilk yanıtı (başlıklar) en çok bu kadar beklenir
 STREAM_START_TIMEOUT = 40.0
 
+
+def _health_key(cand: tuple[str, Any, str]) -> str:
+    """Sohbet sağlayıcısının sağlık kaydı (ses ve görsel modellerinin kayıtlarıyla karışmasın)."""
+    return f"chat:{cand[0]}:{cand[2]}"
+
 log = logging.getLogger("mira.brain")
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -348,6 +353,11 @@ class MiraBrain:
         """İsteği sıradaki sağlayıcılarla dener. Dönüş: (cevap/akış, kullanılan sağlayıcı, başlangıç)."""
         last_exc: BaseException | None = None
         cands = pinned or self.candidates(task)
+        if not pinned and len(cands) > 1:
+            # Az önce takılan ya da hata veren sağlayıcı bir süre sona alınır: her mesajda önce onu
+            # bekleyip (40 sn'ye kadar) sonra yedeğe geçmek yerine doğrudan çalışan yedekle başlanır.
+            # Yine de listede kalır; yedekler de çalışmazsa en son o denenir.
+            cands = sorted(cands, key=lambda c: model_health.resting(_health_key(c)))
         for i, cand in enumerate(cands):
             pid, client, model = cand
             started = time.perf_counter()
@@ -359,6 +369,7 @@ class MiraBrain:
                 else:
                     result = await request
                 self._last_model = model
+                model_health.mark_ok("chat", _health_key(cand))
                 return result, cand, started
             except Exception as exc:
                 self._last_model = model
@@ -366,6 +377,7 @@ class MiraBrain:
                 last_exc = exc
                 if (pinned and len(pinned) == 1) or not providers.retryable(exc):
                     raise
+                model_health.mark_failed(_health_key(cand), model_health.status_of(exc))
                 log.warning("%s (%s) cevap vermedi (%s); sıradaki sağlayıcı deneniyor.", pid, model, model_health.status_of(exc) or type(exc).__name__)
         if last_exc is not None:
             raise last_exc

@@ -27,6 +27,8 @@ Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
 **Hız ve sağlayıcılar**
 - Sistem istemi sabit kaldığı için yerel ve uzak model sunucuları önbelleği kullanabiliyor (ölçümde yanıtlar 22–47 sn'den 3–5 sn'ye indi).
 - Qwen şablonlu llama.cpp/Ollama sunucularında yazılı sohbet artık HTTP 500 vermiyor; takılan sağlayıcıdan 40 sn sonra yedeğe geçiliyor.
+- Takılan ya da hata veren sağlayıcı 10 dakika sona alınır: sonraki mesajlar onu beklemeden (40 sn'ye kadar) doğrudan çalışan yedekle başlar.
+- Arayüz dosyaları sıkıştırılarak gider (JS 323 KB → 101 KB) ve tarayıcı önbelleğinde kalır: telefondan açılış daha hızlı.
 - NVIDIA için Kimi K3.1 Pro önerisi.
 
 **Arayüz**

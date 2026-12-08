@@ -41,6 +41,11 @@ def block(model: str, seconds: float) -> None:
     _cooldown[model] = time.monotonic() + seconds
 
 
+def resting(model: str) -> bool:
+    """Model şu an dinlenmede ya da bu oturumda ölü mü (yeniden denemeden önce sona alınmalı)."""
+    return model in _dead or _cooldown.get(model, 0.0) > time.monotonic()
+
+
 def wait_seconds(models: Iterable[str]) -> float:
     """Listeden bir model yeniden denenebilene kadar kalan süre (biri hazırsa 0, hepsi ölüyse sonsuz)."""
     now = time.monotonic()
