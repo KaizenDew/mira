@@ -1,5 +1,6 @@
 // Sohbete eklenen görselleri hazırlar: büyükleri küçültür (yazılar okunur kalır), JPEG'e çevirir.
 // Sunucu bir mesajda en fazla 4 görsel ve görsel başına ~5 MB kabul eder.
+import { t } from "./i18n.js";
 
 export const MAX_IMAGES = 4;
 export const MAX_SIDE = 1600;
@@ -12,7 +13,7 @@ export function isImageFile(file) {
 /** Görseli MAX_SIDE sınırına küçültüp "data:image/jpeg;base64,..." döner. */
 export function prepareImage(file, maxSide = MAX_SIDE, quality = 0.85) {
   return new Promise((resolve, reject) => {
-    if (!isImageFile(file)) return reject(new Error("Yalnızca PNG, JPEG, WEBP, GIF ya da BMP görsel eklenebilir."));
+    if (!isImageFile(file)) return reject(new Error(t("images.unsupported")));
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -31,7 +32,7 @@ export function prepareImage(file, maxSide = MAX_SIDE, quality = 0.85) {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("Görsel açılamadı."));
+      reject(new Error(t("images.openFailed")));
     };
     img.src = url;
   });

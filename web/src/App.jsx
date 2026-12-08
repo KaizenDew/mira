@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Activity, Moon, Search, Settings2, Sun, Trash2 } from "lucide-react";
 import { useMira } from "./useMira.js";
+import { t, useLang } from "./i18n.js";
 import Presence from "./components/Presence.jsx";
 import Transcript from "./components/Transcript.jsx";
 import Composer from "./components/Composer.jsx";
@@ -20,6 +21,7 @@ function initialTheme() {
 }
 
 export default function App() {
+  useLang();
   const mira = useMira();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -61,38 +63,38 @@ export default function App() {
           <span className={`dot ${mira.connected ? "live" : ""}`} aria-hidden="true" />
           <span className="wordmark">{config.assistant_name}</span>
           <span className={`conn${mira.connected && !mira.config.has_api_key ? " conn-warn" : ""}`}>
-            {!mira.connected ? "bağlanıyor…" : mira.config.has_api_key ? "bağlı" : "kurulum gerekli"}
+            {!mira.connected ? t("top.connecting") : mira.config.has_api_key ? t("common.connected") : t("top.setupNeeded")}
           </span>
         </div>
         <div className="top-actions">
-          <button type="button" className="pill" onClick={() => setPaletteOpen(true)} title="Komut paleti (Ctrl+K)">
+          <button type="button" className="pill" onClick={() => setPaletteOpen(true)} title={t("top.paletteTitle")}>
             {/* ⌘ simgesi Mac'e özgü; Windows'ta arama simgesi daha tanıdık */}
-            <Search size={14} /> <span className="hide-sm">Komutlar</span> <kbd className="hide-sm">Ctrl K</kbd>
+            <Search size={14} /> <span className="hide-sm">{t("top.commands")}</span> <kbd className="hide-sm">Ctrl K</kbd>
           </button>
-          <button type="button" className="icon-btn" onClick={mira.clear} title="Sohbeti temizle" aria-label="Sohbeti temizle"><Trash2 size={17} /></button>
-          <button type="button" className="icon-btn" onClick={toggleTheme} title="Tema" aria-label="Temayı değiştir">
+          <button type="button" className="icon-btn" onClick={mira.clear} title={t("top.clearChat")} aria-label={t("top.clearChat")}><Trash2 size={17} /></button>
+          <button type="button" className="icon-btn" onClick={toggleTheme} title={t("top.theme")} aria-label={t("top.toggleTheme")}>
             {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
           </button>
-          <button type="button" className="icon-btn" onClick={openStats} title="Durum ve kullanım" aria-label="Durum ve kullanım"><Activity size={17} /></button>
-          <button type="button" className="icon-btn" onClick={openSettings} title="Ayarlar" aria-label="Ayarlar"><Settings2 size={17} /></button>
+          <button type="button" className="icon-btn" onClick={openStats} title={t("top.stats")} aria-label={t("top.stats")}><Activity size={17} /></button>
+          <button type="button" className="icon-btn" onClick={openSettings} title={t("top.settings")} aria-label={t("top.settings")}><Settings2 size={17} /></button>
         </div>
       </header>
 
       <main className="layout">
         <Presence mira={mira} />
-        <section className="conversation" aria-label="Sohbet">
+        <section className="conversation" aria-label={t("app.conversation")}>
           {!config.has_api_key && (
             <div className="banner" role="alert">
               <span>
-                <b>Önce bir yapay zekâ anahtarı gir.</b> Claude, OpenAI, Gemini, NVIDIA ya da başka bir sağlayıcı olur; yeniden başlatman gerekmez.
+                <b>{t("banner.noKeyTitle")}</b> {t("banner.noKeyBody")}
               </span>
-              <button type="button" className="btn btn-accent" onClick={openSettings}>Anahtar ekle</button>
+              <button type="button" className="btn btn-accent" onClick={openSettings}>{t("banner.addKey")}</button>
             </div>
           )}
           {config.has_api_key && mira.aiProblem && (
             <div className="banner" role="alert">
-              <span><b>Yapay zekâ denemesi başarısız.</b> {mira.aiProblem}</span>
-              <button type="button" className="btn btn-accent" onClick={openSettings}>Ayarlara git</button>
+              <span><b>{t("banner.aiFailedTitle")}</b> {mira.aiProblem}</span>
+              <button type="button" className="btn btn-accent" onClick={openSettings}>{t("banner.openSettings")}</button>
             </div>
           )}
           <Transcript

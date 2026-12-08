@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowUp, ImagePlus, Mic, MicOff, Square, X } from "lucide-react";
 import { MAX_IMAGES, imageFilesFrom, prepareImage } from "../images.js";
+import { t, useLang } from "../i18n.js";
 
 // Dokunmatik ekranda klavye kısayolu ipucu gereksiz ve dar ekranda yazı kutusuna sığmıyor
 const TOUCH = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
 
 export default function Composer({ onSend, onCancel, busy, connected, listening, speechSupported, onToggleMic, name }) {
+  useLang();
   const [text, setText] = useState("");
   const [images, setImages] = useState([]);
   const [imgError, setImgError] = useState("");
@@ -36,13 +38,13 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
     if (!picked.length) return;
     setImgError("");
     const room = MAX_IMAGES - images.length;
-    if (room <= 0) return setImgError(`Bir mesajda en fazla ${MAX_IMAGES} görsel.`);
-    if (picked.length > room) setImgError(`Bir mesajda en fazla ${MAX_IMAGES} görsel; fazlası eklenmedi.`);
+    if (room <= 0) return setImgError(t("composer.maxImages", { n: MAX_IMAGES }));
+    if (picked.length > room) setImgError(t("composer.maxImagesDropped", { n: MAX_IMAGES }));
     try {
       const ready = await Promise.all(picked.slice(0, room).map((f) => prepareImage(f)));
       setImages((prev) => [...prev, ...ready].slice(0, MAX_IMAGES));
     } catch (err) {
-      setImgError(err.message || "Görsel eklenemedi.");
+      setImgError(err.message || t("composer.imageFailed"));
     }
     ref.current?.focus();
   };
@@ -81,8 +83,8 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
         <div className="composer-thumbs">
           {images.map((src, i) => (
             <figure key={i} className="thumb">
-              <img src={src} alt={`Eklenen görsel ${i + 1}`} />
-              <button type="button" className="thumb-x" onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))} aria-label="Görseli kaldır">
+              <img src={src} alt={t("composer.attachedImage", { n: i + 1 })} />
+              <button type="button" className="thumb-x" onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))} aria-label={t("composer.removeImage")}>
                 <X size={12} />
               </button>
             </figure>
@@ -95,8 +97,8 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
           type="button"
           className={`icon-btn mic ${listening ? "on" : ""}`}
           onClick={onToggleMic}
-          aria-label={listening ? "Dinlemeyi durdur" : "Sesle konuş"}
-          title={listening ? "Dinlemeyi durdur" : "Sesle konuş"}
+          aria-label={listening ? t("composer.stopListening") : t("composer.talk")}
+          title={listening ? t("composer.stopListening") : t("composer.talk")}
         >
           {listening ? <MicOff size={18} /> : <Mic size={18} />}
         </button>
@@ -106,8 +108,8 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
         className="icon-btn"
         onClick={() => fileRef.current?.click()}
         disabled={images.length >= MAX_IMAGES}
-        aria-label="Görsel ekle"
-        title="Görsel ekle (yapıştırabilir ya da sürükleyebilirsin)"
+        aria-label={t("composer.addImage")}
+        title={t("composer.addImageTitle")}
       >
         <ImagePlus size={18} />
       </button>
@@ -129,11 +131,11 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
         placeholder={
           connected
             ? listening
-              ? "Dinliyorum…"
+              ? t("composer.listening")
               : images.length
-                ? "Görselle ilgili ne sormak istersin?"
-                : `${name}'ya bir şey söyle…${TOUCH ? "" : "  ( / ile odaklan )"}`
-            : "Sunucuya bağlanılıyor…"
+                ? t("composer.askAboutImage")
+                : `${t("composer.placeholder", { name })}${TOUCH ? "" : t("composer.focusHint")}`
+            : t("composer.connecting")
         }
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
@@ -151,11 +153,11 @@ export default function Composer({ onSend, onCancel, busy, connected, listening,
         }}
       />
       {busy ? (
-        <button type="button" className="icon-btn send stop" onClick={onCancel} aria-label="Durdur" title="Durdur">
+        <button type="button" className="icon-btn send stop" onClick={onCancel} aria-label={t("composer.stop")} title={t("composer.stop")}>
           <Square size={14} fill="currentColor" />
         </button>
       ) : (
-        <button type="submit" className="icon-btn send" disabled={!canSend} aria-label="Gönder" title="Gönder (Enter)">
+        <button type="submit" className="icon-btn send" disabled={!canSend} aria-label={t("composer.send")} title={t("composer.sendTitle")}>
           <ArrowUp size={18} />
         </button>
       )}

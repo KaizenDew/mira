@@ -3,6 +3,9 @@
 Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
 *Notable user-facing changes. From 0.9.0-beta on, the PC, web and Android apps share one version number. Older entries are grouped by date, with the old Android app version in brackets.*
 
+## Yayınlanmadı / Unreleased
+- Web arayüzü artık İngilizce de kullanılabiliyor: Ayarlar'ın en üstündeki **Dil / Language** seçeneğinden Türkçe ya da English seçilir, seçim tarayıcıda saklanır. Varsayılan Türkçe; Mira'nın cevapları ve sesi Türkçe kalır. *The web UI is now also available in English (Settings → Dil / Language); Turkish stays the default.*
+
 ## 0.9.0-beta — 2026-12-08
 İlk açık beta. Bilgisayar, web arayüzü ve Android uygulaması artık aynı sürüm numarasını kullanıyor (Android'deki eski 1.8.x numarası yerine 0.9.0-beta; telefon güncellemeyi yine silmeden üzerine kurar).
 

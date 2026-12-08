@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CornerDownLeft, Search } from "lucide-react";
+import { t, useLang } from "../i18n.js";
 
 // Ctrl+K: rutinler, profiller, hazır komutlar ve ayarlar tek yerde. Yazdığın şey hiçbirine
 // uymuyorsa Enter doğrudan Mira'ya gönderir.
 export default function CommandPalette({ open, onClose, mira, onOpenSettings, onOpenStats, onToggleTheme }) {
+  const lang = useLang();
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef(null);
@@ -18,24 +20,24 @@ export default function CommandPalette({ open, onClose, mira, onOpenSettings, on
 
   const items = useMemo(() => {
     const list = [
-      ...mira.memory.routines.map((r) => ({ group: "Beceri", label: r.name, hint: r.prompt, run: () => mira.send(r.prompt) })),
-      ...mira.memory.profiles.map((p) => ({ group: "Profil", label: `${p.name} profilini başlat`, hint: (p.apps || []).join(", "), run: () => mira.send(`'${p.name}' çalışma profilini başlat.`) })),
-      { group: "Komut", label: "Ekranıma bak", run: () => mira.send("Ekranıma bak, ne görüyorsun?") },
-      { group: "Komut", label: "Bilgisayarı tara", run: () => mira.send("Sistemimi tara ve sorun varsa söyle.") },
-      { group: "Komut", label: "Şu an ne çalıyor?", run: () => mira.send("Spotify'da şu an ne çalıyor?") },
-      { group: "Komut", label: "Günlük özet", run: () => mira.send("Bugünkü özetimi ver.") },
-      { group: "Ayar", label: mira.speak ? "Sesli yanıtı kapat" : "Sesli yanıtı aç", run: () => mira.setSpeak(!mira.speak) },
-      { group: "Ayar", label: mira.wakeMode ? `"Hey ${mira.config.assistant_name}" modunu kapat` : `"Hey ${mira.config.assistant_name}" modunu aç`, run: () => mira.toggleWake(!mira.wakeMode) },
-      { group: "Ayar", label: "Temayı değiştir", run: onToggleTheme },
-      { group: "Ayar", label: "Ses ve ayarlar…", run: onOpenSettings },
-      { group: "Ayar", label: "Durum ve kullanım", hint: "araçlar, hatalar, yanıt süresi, yedek", run: onOpenStats },
-      { group: "Ayar", label: "Durum ve kullanım…", hint: "araçlar, hatalar, yanıt süresi, yedek", run: onOpenStats },
-      { group: "Ayar", label: "Sohbeti temizle", run: mira.clear },
+      ...mira.memory.routines.map((r) => ({ group: t("palette.groupSkill"), label: r.name, hint: r.prompt, run: () => mira.send(r.prompt) })),
+      ...mira.memory.profiles.map((p) => ({ group: t("palette.groupProfile"), label: t("palette.startProfile", { name: p.name }), hint: (p.apps || []).join(", "), run: () => mira.send(t("presence.startProfilePrompt", { name: p.name })) })),
+      { group: t("palette.groupCommand"), label: t("palette.lookAtScreen"), run: () => mira.send(t("palette.lookAtScreenPrompt")) },
+      { group: t("palette.groupCommand"), label: t("palette.scan"), run: () => mira.send(t("palette.scanPrompt")) },
+      { group: t("palette.groupCommand"), label: t("palette.nowPlaying"), run: () => mira.send(t("palette.nowPlayingPrompt")) },
+      { group: t("palette.groupCommand"), label: t("palette.briefing"), run: () => mira.send(t("palette.briefingPrompt")) },
+      { group: t("palette.groupSetting"), label: mira.speak ? t("palette.speakOff") : t("palette.speakOn"), run: () => mira.setSpeak(!mira.speak) },
+      { group: t("palette.groupSetting"), label: mira.wakeMode ? t("palette.wakeOff", { name: mira.config.assistant_name }) : t("palette.wakeOn", { name: mira.config.assistant_name }), run: () => mira.toggleWake(!mira.wakeMode) },
+      { group: t("palette.groupSetting"), label: t("top.toggleTheme"), run: onToggleTheme },
+      { group: t("palette.groupSetting"), label: t("palette.voiceSettings"), run: onOpenSettings },
+      { group: t("palette.groupSetting"), label: t("top.stats"), hint: t("palette.statsHint"), run: onOpenStats },
+      { group: t("palette.groupSetting"), label: t("palette.statsMore"), hint: t("palette.statsHint"), run: onOpenStats },
+      { group: t("palette.groupSetting"), label: t("top.clearChat"), run: mira.clear },
     ];
     const needle = q.trim().toLocaleLowerCase("tr");
     if (!needle) return list;
     return list.filter((i) => `${i.label} ${i.hint || ""} ${i.group}`.toLocaleLowerCase("tr").includes(needle));
-  }, [mira, q, onOpenSettings, onOpenStats, onToggleTheme]);
+  }, [mira, q, onOpenSettings, onOpenStats, onToggleTheme, lang]);
 
   useEffect(() => { setIdx(0); }, [q]);
 
@@ -49,13 +51,13 @@ export default function CommandPalette({ open, onClose, mira, onOpenSettings, on
 
   return (
     <div className="scrim" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-label="Komut paleti" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-label={t("palette.aria")} onMouseDown={(e) => e.stopPropagation()}>
         <div className="palette-input">
           <Search size={16} />
           <input
             ref={inputRef}
             value={q}
-            placeholder="Bir komut ara ya da doğrudan yaz…"
+            placeholder={t("palette.placeholder")}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setIdx((i) => Math.min(i + 1, items.length - 1)); }
@@ -80,7 +82,7 @@ export default function CommandPalette({ open, onClose, mira, onOpenSettings, on
           {!items.length && q.trim() && (
             <li className="palette-send">
               <button type="button" className="on" onClick={() => run(null)}>
-                <span className="pg">Gönder</span>
+                <span className="pg">{t("palette.groupSend")}</span>
                 <span className="pl">“{q.trim()}”</span>
                 <CornerDownLeft size={13} className="pe" />
               </button>

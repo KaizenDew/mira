@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Loader2, Play, X } from "lucide-react";
 import { BackupSection, McpSection, PluginsSection, MemoriesSection, ProactiveSection, ProvidersSection } from "./SmartSettings.jsx";
+import { LANGUAGES, setLang, t, useLang } from "../i18n.js";
 
 function Toggle({ checked, onChange, label, hint }) {
   return (
@@ -15,7 +16,25 @@ function Toggle({ checked, onChange, label, hint }) {
   );
 }
 
+// Bilerek çevrilmez: hangi dilde olursa olsun okunabilsin
+function LanguageSection() {
+  const lang = useLang();
+  return (
+    <section>
+      <h3>{t("settings.language")}</h3>
+      <div className="range-tabs" role="radiogroup" aria-label={t("settings.language")}>
+        {LANGUAGES.map((l) => (
+          <button key={l.id} type="button" role="radio" aria-checked={lang === l.id} className={lang === l.id ? "on" : ""} lang={l.id} onClick={() => setLang(l.id)}>
+            {l.label}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function ClapSection({ mira }) {
+  useLang();
   const [justHeard, setJustHeard] = useState(false);
 
   useEffect(() => {
@@ -27,15 +46,15 @@ function ClapSection({ mira }) {
 
   return (
     <>
-      <Toggle label="Alkışla uyandır" hint="İki kez alkışlayınca bip sesiyle dinlemeye başlar" checked={mira.clapMode} onChange={mira.toggleClap} />
+      <Toggle label={t("settings.clap")} hint={t("settings.clapHint")} checked={mira.clapMode} onChange={mira.toggleClap} />
       {mira.clapMode && (
         <div className="voice-row">
-          <select value={mira.clapSensitivity} onChange={(e) => mira.chooseClapSensitivity(e.target.value)} aria-label="Alkış hassasiyeti">
-            <option value="low">Hassasiyet: düşük (gürültülü ortam)</option>
-            <option value="medium">Hassasiyet: orta</option>
-            <option value="high">Hassasiyet: yüksek (uzaktan alkış)</option>
+          <select value={mira.clapSensitivity} onChange={(e) => mira.chooseClapSensitivity(e.target.value)} aria-label={t("settings.clapSensitivity")}>
+            <option value="low">{t("settings.clapLow")}</option>
+            <option value="medium">{t("settings.clapMedium")}</option>
+            <option value="high">{t("settings.clapHigh")}</option>
           </select>
-          <span className="muted" aria-live="polite">{justHeard ? "Alkış duyuldu" : "Dene: alkışla"}</span>
+          <span className="muted" aria-live="polite">{justHeard ? t("settings.clapHeard") : t("settings.clapTry")}</span>
         </div>
       )}
       {mira.clapError && <p className="muted" role="alert">{mira.clapError}</p>}
@@ -46,6 +65,7 @@ function ClapSection({ mira }) {
 const REDIRECT_URI = "http://127.0.0.1:8765/api/spotify/callback";
 
 function SpotifySection() {
+  useLang();
   const [st, setSt] = useState(null);
   const [cid, setCid] = useState("");
   const [err, setErr] = useState("");
@@ -69,9 +89,9 @@ function SpotifySection() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ client_id: cid }),
-    }).then((r) => r.json()).catch(() => ({ ok: false, error: "Sunucuya ulaşılamadı." }));
+    }).then((r) => r.json()).catch(() => ({ ok: false, error: t("common.serverUnreachable") }));
     setBusy(false);
-    if (!res.ok) return setErr(res.error || "Kaydedilemedi.");
+    if (!res.ok) return setErr(res.error || t("common.saveFailed"));
     setErr(res.warning || "");
     setCid("");
     setSt((prev) => ({ ...(prev || {}), api_configured: true }));
@@ -89,32 +109,32 @@ function SpotifySection() {
     <section>
       <h3>Spotify</h3>
       {!st ? (
-        <p className="muted"><Loader2 size={14} className="spin" /> Durum kontrol ediliyor…</p>
+        <p className="muted"><Loader2 size={14} className="spin" /> {t("spotify.checking")}</p>
       ) : st.api_connected ? (
         <>
           <p className="muted">
-            Bağlı. Şarkılar Spotify'ın kendi API'siyle, pencere açılmadan çalınıyor.
-            {devices.length ? ` Cihazlar: ${devices.join(", ")}.` : ""}
+            {t("spotify.connected")}
+            {devices.length ? t("spotify.devices", { list: devices.join(", ") }) : ""}
           </p>
-          <button type="button" className="btn btn-quiet" onClick={disconnect}>Bağlantıyı kes</button>
+          <button type="button" className="btn btn-quiet" onClick={disconnect}>{t("spotify.disconnect")}</button>
         </>
       ) : st.api_configured ? (
         <>
-          <p className="muted">Client ID kayıtlı. Bir kez Spotify hesabınla izin vermen yeterli (Premium gerekir).</p>
-          <a className="btn btn-accent" href="/api/spotify/login" target="_blank" rel="noreferrer">Spotify'a bağlan</a>
+          <p className="muted">{t("spotify.idSaved")}</p>
+          <a className="btn btn-accent" href="/api/spotify/login" target="_blank" rel="noreferrer">{t("spotify.connect")}</a>
         </>
       ) : (
         <form onSubmit={saveId} className="keys">
           <p className="muted">
-            <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com</a>'da
-            bir uygulama oluştur, Redirect URI olarak <code>{REDIRECT_URI}</code> yaz, "Web API"yi seç ve Client ID'yi buraya yapıştır.
+            {t("spotify.setup1")}<a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com</a>{t("spotify.setup2")}
+            <code>{REDIRECT_URI}</code>{t("spotify.setup3")}
           </p>
           <label>
             Client ID
-            <input type="text" autoComplete="off" spellCheck={false} placeholder="32 karakterlik kod" value={cid} onChange={(e) => setCid(e.target.value)} />
+            <input type="text" autoComplete="off" spellCheck={false} placeholder={t("spotify.idPlaceholder")} value={cid} onChange={(e) => setCid(e.target.value)} />
           </label>
           <button type="submit" className="btn btn-accent" disabled={busy || !cid.trim()}>
-            {busy ? <Loader2 size={15} className="spin" /> : null} Kaydet
+            {busy ? <Loader2 size={15} className="spin" /> : null} {t("common.save")}
           </button>
         </form>
       )}
@@ -124,6 +144,7 @@ function SpotifySection() {
 }
 
 export default function SettingsDrawer({ open, onClose, mira }) {
+  useLang();
   const { config } = mira;
   const [keys, setKeys] = useState({ gemini_api_key: "", elevenlabs_api_key: "", local_tts_url: "" });
   const [saving, setSaving] = useState(false);
@@ -155,52 +176,54 @@ export default function SettingsDrawer({ open, onClose, mira }) {
   const providers = [
     config.has_gemini_tts && "Gemini",
     config.has_elevenlabs && "ElevenLabs",
-    config.has_local_tts && "Yerel TTS",
+    config.has_local_tts && t("settings.localTts"),
   ].filter(Boolean);
 
   return (
     <div className="scrim" onMouseDown={onClose}>
-      <aside className="drawer" role="dialog" aria-label="Ayarlar" onMouseDown={(e) => e.stopPropagation()}>
+      <aside className="drawer" role="dialog" aria-label={t("top.settings")} onMouseDown={(e) => e.stopPropagation()}>
         <header className="drawer-head">
-          <h2>Ayarlar</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Kapat"><X size={18} /></button>
+          <h2>{t("top.settings")}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}><X size={18} /></button>
         </header>
+
+        <LanguageSection />
 
         {/* İlk kurulumda yapılacak iş bu: hep en üstte (kayıttan sonra yer değiştirirse deneme sonucu kaybolur) */}
         <ProvidersSection onChange={mira.refreshConfig} onTested={mira.setAiProblem} />
 
         <section>
-          <h3>Ses</h3>
+          <h3>{t("settings.voice")}</h3>
           <div className="voice-row">
-            <select value={mira.voice} onChange={(e) => mira.chooseVoice(e.target.value)} aria-label="Ses seçimi">
+            <select value={mira.voice} onChange={(e) => mira.chooseVoice(e.target.value)} aria-label={t("settings.voiceSelect")}>
               {(config.voices || []).map((v) => (
                 <option key={v.id} value={v.id}>{v.label}</option>
               ))}
             </select>
             <button type="button" className="btn btn-quiet" onClick={test} disabled={testing}>
-              {testing ? <Loader2 size={15} className="spin" /> : <Play size={15} />} Dinle
+              {testing ? <Loader2 size={15} className="spin" /> : <Play size={15} />} {t("settings.listen")}
             </button>
           </div>
-          <Toggle label="Sesli yanıt" hint="Cevapları cümle cümle okur" checked={mira.speak} onChange={mira.setSpeak} />
-          <Toggle label={`"Hey ${config.assistant_name}" modu`} hint="Mikrofon sürekli açık kalır, adını duyunca dinler" checked={mira.wakeMode} onChange={mira.toggleWake} />
-          <Toggle label="Canlı sohbet" hint={`Bir kez çağırınca her cevaptan sonra yeniden dinler. "Görüşürüz" deyince ya da sessiz kalınca biter`} checked={mira.liveChat} onChange={mira.toggleLiveChat} />
+          <Toggle label={t("settings.speak")} hint={t("settings.speakHint")} checked={mira.speak} onChange={mira.setSpeak} />
+          <Toggle label={t("settings.wake", { name: config.assistant_name })} hint={t("settings.wakeHint")} checked={mira.wakeMode} onChange={mira.toggleWake} />
+          <Toggle label={t("settings.liveChat")} hint={t("settings.liveChatHint")} checked={mira.liveChat} onChange={mira.toggleLiveChat} />
           {mira.liveChat && (
-            <Toggle label="Araya girebilme" hint={`${config.assistant_name} konuşurken konuşmaya başlarsan susar ve seni dinler. Hoparlörde kendi sesine takılırsa kapat`} checked={mira.bargeIn} onChange={mira.toggleBargeIn} />
+            <Toggle label={t("settings.bargeIn")} hint={t("settings.bargeInHint", { name: config.assistant_name })} checked={mira.bargeIn} onChange={mira.toggleBargeIn} />
           )}
           {mira.liveChat && config.has_gemini_tts && (
             <Toggle
               label="Gemini Live"
               hint={
                 config.has_gemini_live
-                  ? "Canlı sohbet Gemini ile daha hızlı ve doğal olur (ücretsiz kota). Kota bitince ücretsiz sese kendiliğinden döner"
-                  : "Şu an kullanılamıyor (kota dolu ya da bağlantı yok); canlı sohbet ücretsiz sesle sürüyor"
+                  ? t("settings.geminiLiveHint")
+                  : t("settings.geminiLiveUnavailable")
               }
               checked={mira.geminiLive}
               onChange={mira.toggleGeminiLive}
             />
           )}
           {mira.speechSupported && <ClapSection mira={mira} />}
-          <Toggle label="Derin düşünme" hint="Daha yavaş ama daha dikkatli cevaplar" checked={mira.thinking} onChange={mira.setThinking} />
+          <Toggle label={t("settings.thinking")} hint={t("settings.thinkingHint")} checked={mira.thinking} onChange={mira.setThinking} />
         </section>
 
         <ProactiveSection name={config.assistant_name} />
@@ -208,28 +231,28 @@ export default function SettingsDrawer({ open, onClose, mira }) {
         <BackupSection />
 
         <section>
-          <h3>Doğal ses sağlayıcıları</h3>
+          <h3>{t("settings.ttsTitle")}</h3>
           <p className="muted">
-            {providers.length ? `Etkin: ${providers.join(", ")}. ` : "Şu an ücretsiz Edge sesleri kullanılıyor. "}
-            Anahtarlar yalnızca bu bilgisayardaki <code>.env</code> dosyasına yazılır. Boş bıraktığın alan değişmez.
+            {providers.length ? t("settings.ttsActive", { list: providers.join(", ") }) : t("settings.ttsFree")}
+            {t("settings.keysNoteBefore")}<code>.env</code>{t("settings.keysNoteAfter")}
           </p>
           <form onSubmit={save} className="keys">
             <label>
-              Gemini API anahtarı <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">al</a>
-              <input type="password" autoComplete="off" placeholder={config.has_gemini_tts ? "Kayıtlı · değiştirmek için yaz" : "AIza…"} value={keys.gemini_api_key} onChange={(e) => setKeys({ ...keys, gemini_api_key: e.target.value })} />
+              {t("settings.geminiKey")} <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">{t("common.getKey")}</a>
+              <input type="password" autoComplete="off" placeholder={config.has_gemini_tts ? t("common.savedPlaceholder") : "AIza…"} value={keys.gemini_api_key} onChange={(e) => setKeys({ ...keys, gemini_api_key: e.target.value })} />
             </label>
             <label>
-              ElevenLabs API anahtarı
-              <input type="password" autoComplete="off" placeholder={config.has_elevenlabs ? "Kayıtlı · değiştirmek için yaz" : "sk_…"} value={keys.elevenlabs_api_key} onChange={(e) => setKeys({ ...keys, elevenlabs_api_key: e.target.value })} />
+              {t("settings.elevenKey")}
+              <input type="password" autoComplete="off" placeholder={config.has_elevenlabs ? t("common.savedPlaceholder") : "sk_…"} value={keys.elevenlabs_api_key} onChange={(e) => setKeys({ ...keys, elevenlabs_api_key: e.target.value })} />
             </label>
             <label>
-              Yerel TTS adresi
-              <input type="text" placeholder={config.has_local_tts ? "Kayıtlı · değiştirmek için yaz" : "http://127.0.0.1:8880/v1/audio/speech"} value={keys.local_tts_url} onChange={(e) => setKeys({ ...keys, local_tts_url: e.target.value })} />
+              {t("settings.localTtsUrl")}
+              <input type="text" placeholder={config.has_local_tts ? t("common.savedPlaceholder") : "http://127.0.0.1:8880/v1/audio/speech"} value={keys.local_tts_url} onChange={(e) => setKeys({ ...keys, local_tts_url: e.target.value })} />
             </label>
             {saveWarn && <p className="muted" role="alert">{saveWarn}</p>}
             <button type="submit" className="btn btn-accent" disabled={saving}>
               {saving ? <Loader2 size={15} className="spin" /> : saved ? <Check size={15} /> : null}
-              {saved ? "Kaydedildi" : "Kaydet"}
+              {saved ? t("common.saved") : t("common.save")}
             </button>
           </form>
         </section>
@@ -239,12 +262,12 @@ export default function SettingsDrawer({ open, onClose, mira }) {
         <McpSection />
 
         <section>
-          <h3>Hakkında</h3>
+          <h3>{t("settings.about")}</h3>
           <dl className="about">
-            <dt>Model</dt><dd>{config.model || "—"}</dd>
-            <dt>Görsel model</dt><dd>{config.vision_model || "—"}</dd>
-            <dt>Güvenlik</dt><dd>{{ balanced: "Dengeli (riskli işlemler onay ister)", safe_only: "Sadece güvenli işlemler", autonomous: "Otonom (onay sormaz)" }[config.security_mode] || config.security_mode}</dd>
-            <dt>Veri klasörü</dt><dd>{config.data_dir || "—"}</dd>
+            <dt>{t("settings.model")}</dt><dd>{config.model || "—"}</dd>
+            <dt>{t("settings.visionModel")}</dt><dd>{config.vision_model || "—"}</dd>
+            <dt>{t("settings.security")}</dt><dd>{{ balanced: t("settings.securityBalanced"), safe_only: t("settings.securitySafeOnly"), autonomous: t("settings.securityAutonomous") }[config.security_mode] || config.security_mode}</dd>
+            <dt>{t("settings.dataDir")}</dt><dd>{config.data_dir || "—"}</dd>
           </dl>
         </section>
       </aside>
