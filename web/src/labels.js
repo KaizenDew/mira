@@ -1,4 +1,6 @@
-// Araç adlarını insanca Türkçe etiketlere çevirir.
+// Araç adlarını insanca Türkçe (ve İngilizce) etiketlere çevirir.
+import { getLang } from "./i18n.js";
+
 export const TOOL_LABELS = {
   get_system_status: "Sistem durumuna baktı",
   get_network_info: "Ağ bilgisini okudu",
@@ -104,11 +106,117 @@ export const TOOL_LABELS = {
   system_repair: "Sistem onarımı",
 };
 
+// English tool labels (same keys as TOOL_LABELS; web/test/i18n.test.mjs checks this).
+export const TOOL_LABELS_EN = {
+  get_system_status: "Checked system status",
+  get_network_info: "Read network info",
+  open_app: "Opened an app",
+  close_app: "Closed an app",
+  set_volume: "Set the volume",
+  list_audio_apps: "Listed apps playing audio",
+  set_app_volume: "Set an app's volume",
+  set_brightness: "Set the brightness",
+  power_action: "Power action",
+  run_powershell: "PowerShell command",
+  save_profile: "Saved a profile",
+  list_profiles: "Listed profiles",
+  launch_profile: "Started a profile",
+  delete_profile: "Deleted a profile",
+  analyze_screen: "Looked at the screen",
+  web_search: "Searched the web",
+  fetch_webpage: "Read a page",
+  open_url: "Opened in the browser",
+  add_note: "Took a note",
+  list_notes: "Checked notes",
+  delete_note: "Deleted a note",
+  add_reminder: "Set a reminder",
+  list_reminders: "Checked reminders",
+  save_memory: "Saved to memory",
+  morning_briefing: "Prepared the daily briefing",
+  save_routine: "Learned a skill",
+  list_routines: "Checked skills",
+  delete_routine: "Deleted a skill",
+  search_files: "Searched files",
+  inspect_file: "Inspected a file",
+  read_file_excerpt: "Read a file",
+  write_file: "Wrote a file",
+  copy_file: "Copied a file",
+  move_file: "Moved a file",
+  hash_file: "Hashed a file",
+  preview_downloads: "Checked Downloads",
+  cleanup_downloads: "Tidied up Downloads",
+  create_local_backup: "Made a backup",
+  get_clipboard: "Read the clipboard",
+  set_clipboard: "Copied to the clipboard",
+  clipboard_helper: "Clipboard helper",
+  play_music: "Played music",
+  spotify_play: "Played on Spotify",
+  spotify_now_playing: "Checked what's playing",
+  spotify_control: "Controlled Spotify",
+  spotify_queue: "Added to the queue",
+  calendar_list_events: "Checked the calendar",
+  calendar_add_event: "Added to the calendar",
+  calendar_delete_event: "Calendar delete",
+  calendar_delete_events: "Bulk calendar delete",
+  google_tasks_list: "Checked tasks",
+  google_tasks_add: "Added a task",
+  google_tasks_complete: "Completed a task",
+  google_tasks_delete: "Task delete",
+  gmail_search: "Checked mail",
+  gmail_read: "Read an email",
+  youtube_new_videos: "Checked subscriptions",
+  health_activity: "Checked activity data",
+  health_sleep: "Checked sleep data",
+  gmail_labels: "Checked mail labels",
+  gmail_create_draft: "Drafted an email",
+  gmail_send: "Sent an email",
+  search_conversations: "Searched past chats",
+  forget_conversations: "Deleted chat history",
+  backup_data: "Made a backup",
+  remember: "Saved to memory",
+  recall_memory: "Checked memory",
+  forget_memory: "Forgot a memory",
+  browse_and_open: "Searched online and opened",
+  build_website: "Built a website",
+  handoff: "Handed over to another device",
+  watch_screen_start: "Started watching the screen",
+  watch_screen_stop: "Stopped watching the screen",
+  phone_control: "Controlled the phone",
+  youtube_search: "Searched YouTube",
+  youtube_liked: "Checked liked videos",
+  youtube_my_playlists: "Checked YouTube playlists",
+  youtube_playlist_videos: "Checked playlist videos",
+  contacts_search: "Searched contacts",
+  drive_search: "Searched Drive",
+  health_heart: "Checked heart rate data",
+  health_weight: "Checked weight data",
+  spotify_my_playlists: "Checked Spotify playlists",
+  spotify_play_my_playlist: "Played your playlist",
+  spotify_play_nth: "Played a song from a playlist",
+  spotify_play_liked: "Played liked songs",
+  spotify_like: "Liked the song",
+  spotify_create_playlist: "Created a Spotify playlist",
+  spotify_add_to_playlist: "Added to a playlist",
+  spotify_remove_from_playlist: "Removed from a playlist",
+  spotify_status: "Checked Spotify status",
+  media_control: "Media control",
+  send_hotkey: "Sent a shortcut",
+  list_windows: "Listed windows",
+  focus_window: "Switched to a window",
+  manage_window: "Arranged a window",
+  close_window: "Closed a window",
+  split_screen: "Split the screen",
+  minimize_all_windows: "Minimized windows",
+  ghost_type_r: "Typed with the keyboard",
+  diagnose_system: "Scanned the system",
+  system_repair: "System repair",
+};
+
 // MCP araçları "mcp_<sunucu>_<araç>" adıyla gelir; arayüzde "MCP · sunucu araç" diye görünür
 export const toolLabel = (name) =>
-  TOOL_LABELS[name] ||
+  (getLang() === "en" ? TOOL_LABELS_EN[name] : TOOL_LABELS[name]) ||
   (typeof name === "string" && name.startsWith("mcp_") ? `MCP · ${name.slice(4).replace(/_/g, " ")}` : null) ||
-  (typeof name === "string" && name.startsWith("ek_") ? `Eklenti · ${name.slice(3).replace(/_/g, " ")}` : name);
+  (typeof name === "string" && name.startsWith("ek_") ? `${getLang() === "en" ? "Plugin" : "Eklenti"} · ${name.slice(3).replace(/_/g, " ")}` : name);
 
 export const PHASE_LABEL = {
   idle: "Hazır",
@@ -118,6 +226,17 @@ export const PHASE_LABEL = {
   working: "Çalışıyor",
   speaking: "Konuşuyor",
 };
+
+export const PHASE_LABEL_EN = {
+  idle: "Ready",
+  listening: "Listening",
+  thinking: "Thinking",
+  writing: "Writing",
+  working: "Working",
+  speaking: "Speaking",
+};
+
+export const phaseLabel = (phase) => (getLang() === "en" ? PHASE_LABEL_EN : PHASE_LABEL)[phase];
 
 export function prettyArgs(raw) {
   if (!raw) return "";

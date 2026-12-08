@@ -1,4 +1,5 @@
 import React from "react";
+import { t } from "../i18n.js";
 
 /** Arayüzde bir bileşen çökerse sayfa boş kalmasın: ne olduğunu söyle, yenileme düğmesi ver,
  *  hatayı sunucu kaydına (data/logs/mira.log) yaz ki bildirimde eklenebilsin. */
@@ -29,11 +30,11 @@ export default class ErrorBoundary extends React.Component {
     if (!this.state.error) return this.props.children;
     return (
       <div className="crash" role="alert">
-        <h1>Arayüzde bir hata oluştu</h1>
-        <p>Mira çalışmaya devam ediyor; yalnızca bu sayfa çöktü. Yenilemek çoğu zaman yeter.</p>
-        <p className="muted">Ayrıntı <code>data/logs/mira.log</code> dosyasına yazıldı; hata bildirirken ekleyebilirsin.</p>
+        <h1>{t("crash.title")}</h1>
+        <p>{t("crash.body")}</p>
+        <p className="muted">{t("crash.logBefore")}<code>data/logs/mira.log</code>{t("crash.logAfter")}</p>
         <pre>{String(this.state.error?.message || this.state.error)}</pre>
-        <button type="button" className="btn btn-accent" onClick={() => window.location.reload()}>Sayfayı yenile</button>
+        <button type="button" className="btn btn-accent" onClick={() => window.location.reload()}>{t("crash.reload")}</button>
       </div>
     );
   }

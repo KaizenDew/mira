@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Bell, Check, ChevronRight, Loader2, ShieldAlert, X } from "lucide-react";
 import StreamingText from "./StreamingText.jsx";
 import { prettyArgs, toolLabel } from "../labels.js";
+import { t, useLang } from "../i18n.js";
 
 function ToolTrail({ tools }) {
   if (!tools?.length) return null;
@@ -24,7 +25,7 @@ function Thought({ text }) {
   return (
     <div className={`thought ${open ? "open" : ""}`}>
       <button type="button" onClick={() => setOpen((o) => !o)}>
-        <ChevronRight size={13} /> Düşünce süreci
+        <ChevronRight size={13} /> {t("transcript.thought")}
       </button>
       {open && <p>{text}</p>}
     </div>
@@ -38,17 +39,17 @@ function Approval({ m, onApprove }) {
       <div className="approval-head">
         <ShieldAlert size={16} />
         <strong>{toolLabel(m.name)}</strong>
-        <span>için iznin gerekiyor</span>
+        <span>{t("approval.needsPermission")}</span>
       </div>
       <pre>{prettyArgs(m.args)}</pre>
       {pending ? (
         <div className="approval-actions">
-          <button type="button" className="btn btn-quiet" onClick={() => onApprove(m.callId, false)}>Reddet</button>
-          <button type="button" className="btn btn-accent" onClick={() => onApprove(m.callId, true)}>İzin ver</button>
+          <button type="button" className="btn btn-quiet" onClick={() => onApprove(m.callId, false)}>{t("approval.deny")}</button>
+          <button type="button" className="btn btn-accent" onClick={() => onApprove(m.callId, true)}>{t("approval.allow")}</button>
         </div>
       ) : (
         <p className="approval-result">
-          {m.decision === true ? "İzin verildi" : m.decision === "timeout" ? "Süre doldu, çalıştırılmadı" : "Reddedildi"}
+          {m.decision === true ? t("approval.allowed") : m.decision === "timeout" ? t("approval.timedOut") : t("approval.denied")}
         </p>
       )}
     </div>
@@ -56,6 +57,7 @@ function Approval({ m, onApprove }) {
 }
 
 export default function Transcript({ messages, name, onApprove, onSuggest, routines }) {
+  useLang();
   const boxRef = useRef(null);
   const stickRef = useRef(true);
 
@@ -77,19 +79,19 @@ export default function Transcript({ messages, name, onApprove, onSuggest, routi
 
   if (!messages.length) {
     const hour = new Date().getHours();
-    const greet = hour < 6 ? "İyi geceler" : hour < 12 ? "Günaydın" : hour < 18 ? "İyi günler" : "İyi akşamlar";
+    const greet = hour < 6 ? t("welcome.night") : hour < 12 ? t("welcome.morning") : hour < 18 ? t("welcome.day") : t("welcome.evening");
     const ideas = [
       ...routines.slice(0, 2).map((r) => r.prompt),
-      "Bilgisayarımın durumu nasıl?",
-      "10 dakika sonra su içmemi hatırlat",
-      "VS Code ile Chrome'u yan yana koy",
+      t("welcome.ideaStatus"),
+      t("welcome.ideaWater"),
+      t("welcome.ideaSideBySide"),
     ].slice(0, 4);
     return (
       <div className="transcript empty">
         <div className="welcome">
           <p className="eyebrow">{greet}</p>
-          <h1>Ne yapalım?</h1>
-          <p className="welcome-sub">{name} bilgisayarını senin yerine kullanabilir: uygulama açar, müzik çalar, ekranına bakar, hatırlatır.</p>
+          <h1>{t("welcome.title")}</h1>
+          <p className="welcome-sub">{t("welcome.sub", { name })}</p>
           <div className="ideas">
             {ideas.map((t) => (
               // Kartlarda sondaki nokta atılır (bazıları soru, bazıları rutin metni): görünüm tutarlı olsun
@@ -119,7 +121,7 @@ export default function Transcript({ messages, name, onApprove, onSuggest, routi
               <div key={m.id} className="turn turn-user">
                 {m.images?.length > 0 && (
                   <div className="turn-images">
-                    {m.images.map((src, i) => <img key={i} src={src} alt={`Gönderilen görsel ${i + 1}`} />)}
+                    {m.images.map((src, i) => <img key={i} src={src} alt={t("transcript.sentImage", { n: i + 1 })} />)}
                   </div>
                 )}
                 {m.text && <p>{m.text}</p>}

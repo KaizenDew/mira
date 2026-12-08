@@ -1,5 +1,6 @@
 // Mikrofonu ses iş parçacığında (AudioWorklet) dinler. Alkış algılama, araya girme (konuşma algılama)
 // ve Gemini Live'a ses akıtma aynı ölçüm düğümünü kullanır.
+import { t } from "./i18n.js";
 
 export const FRAME_MS = 10;
 
@@ -134,7 +135,7 @@ export function startMicMeter({ onFrame, onError, pcm = false, noiseSuppression 
       wake();
     } catch (err) {
       release();
-      if (!stopped) onError?.(err?.name === "NotAllowedError" ? "Mikrofon izni verilmedi." : "Mikrofon açılamadı.");
+      if (!stopped) onError?.(err?.name === "NotAllowedError" ? t("mic.denied") : t("mic.failed"));
     }
   })();
 

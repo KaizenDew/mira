@@ -3,6 +3,7 @@ import { startClapListener } from "./clap.js";
 import { createBargeInDetector, createConversation, isEndPhrase } from "./conversation.js";
 import { createDictation } from "./dictation.js";
 import { hudText } from "./hud.js";
+import { t } from "./i18n.js";
 import { createChunker, createPcmPlayer } from "./live.js";
 import { startMicMeter } from "./mic.js";
 import { wakeCommand } from "./wake.js";
@@ -335,7 +336,7 @@ export function useMira() {
             break;
           case "cancelled":
             finishTurn();
-            note("Durduruldu.", "muted");
+            note(t("note.stopped"), "muted");
             break;
           case "hud_command":
             if (msg.action === "hush") hudCmdRef.current.hush?.();
@@ -344,7 +345,7 @@ export function useMira() {
           case "proactive":
           case "interject":
           case "handoff":
-            note(msg.type === "handoff" ? `Devralındı: ${msg.text}` : msg.text, msg.type === "interject" ? "interject" : "reminder");
+            note(msg.type === "handoff" ? t("note.handoff", { text: msg.text }) : msg.text, msg.type === "interject" ? "interject" : "reminder");
             if (speakRef.current && msg.audio_b64) enqueue(msg.audio_b64, msg.audio_mime || "audio/mpeg");
             break;
           case "browse_status":
@@ -356,13 +357,13 @@ export function useMira() {
           case "phone_open":
             break;
           case "reminder_due":
-            note(`Hatırlatma: ${msg.text}`, "reminder");
+            note(t("note.reminder", { text: msg.text }), "reminder");
             if (speakRef.current && msg.audio_b64) enqueue(msg.audio_b64, msg.audio_mime || "audio/mpeg");
             refreshMemory(false);
             break;
           case "error":
             finishTurn();
-            note(msg.message || "Bilinmeyen hata", "error");
+            note(msg.message || t("note.unknownError"), "error");
             break;
           default:
             break;
@@ -772,8 +773,8 @@ export function useMira() {
         }
         case "live_screen":
           setScreenOn(Boolean(msg.on));
-          if (!msg.on && msg.reason === "timeout") addNote("Ekranı 5 dakikadır izliyordum, kapattım. Yeniden bakmamı istersen söyle.", "muted");
-          if (!msg.on && msg.reason === "error") addNote("Ekran görüntüsü alınamadı (kilit ekranı ya da yönetici penceresi olabilir).", "error");
+          if (!msg.on && msg.reason === "timeout") addNote(t("note.screenTimeout"), "muted");
+          if (!msg.on && msg.reason === "error") addNote(t("note.screenError"), "error");
           break;
         case "live_end_requested":
           // Gemini vedalaştığını anladı: veda cümlesi çalınıp bitince kapanır; ses hiç gelmezse kısa süre sonra
@@ -816,7 +817,7 @@ export function useMira() {
             // Kota dolu ya da bağlantı yok: bir süre denenmez, ücretsiz canlı sohbet devralır
             liveBlockedUntilRef.current = Date.now() + 10 * 60 * 1000;
             setConfig((prev) => ({ ...prev, has_gemini_live: false }));
-            addNote("Gemini Live şu an kullanılamıyor; ücretsiz sesle devam ediyorum.", "muted");
+            addNote(t("note.liveUnavailable"), "muted");
             startConversationRef.current?.();
             if (pendingSeed && convRef.current.heard(pendingSeed) === "send") sendRef.current(pendingSeed);
             else listenNowRef.current?.("", { continuing: true });

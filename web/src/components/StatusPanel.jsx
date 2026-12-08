@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Battery, BatteryCharging, Bell, HardDrive, StickyNote, Wifi, WifiOff } from "lucide-react";
+import { getLocale, t, useLang } from "../i18n.js";
 
 function Spark({ data, max = 100 }) {
   const w = 120;
@@ -33,22 +34,23 @@ function Meter({ label, value, sub, series }) {
 const fmtTime = (iso) => {
   try {
     const d = new Date(iso);
-    return d.toLocaleString("tr-TR", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+    return d.toLocaleString(getLocale(), { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
   } catch {
     return iso;
   }
 };
 
 export default function StatusPanel({ status, series, memory }) {
+  useLang();
   const [tab, setTab] = useState("reminders");
   const s = status || {};
   const net = s.network || {};
   const BatteryIcon = s.battery_plugged ? BatteryCharging : Battery;
 
   return (
-    <aside className="panel status-panel" aria-label="Sistem durumu">
+    <aside className="panel status-panel" aria-label={t("status.aria")}>
       <header className="panel-head">
-        <h2>Bilgisayar</h2>
+        <h2>{t("status.title")}</h2>
         <span className="muted">{s.os || ""}</span>
       </header>
 
@@ -58,33 +60,33 @@ export default function StatusPanel({ status, series, memory }) {
       </div>
 
       <div className="meters">
-        <Meter label="İşlemci" value={s.cpu_percent} series={series.cpu} />
-        <Meter label="Bellek" value={s.ram_percent} series={series.ram} sub={s.ram_total_gb ? `${s.ram_used_gb} / ${s.ram_total_gb} GB` : ""} />
+        <Meter label={t("status.cpu")} value={s.cpu_percent} series={series.cpu} />
+        <Meter label={t("status.ram")} value={s.ram_percent} series={series.ram} sub={s.ram_total_gb ? `${s.ram_used_gb} / ${s.ram_total_gb} GB` : ""} />
       </div>
 
       <ul className="facts">
         <li>
           <HardDrive size={14} />
-          <span>Disk</span>
-          <b>{s.disk_free_gb != null ? `${s.disk_free_gb} GB boş` : "—"}</b>
+          <span>{t("status.disk")}</span>
+          <b>{s.disk_free_gb != null ? t("status.diskFree", { n: s.disk_free_gb }) : "—"}</b>
         </li>
         {s.battery_percent != null && (
           <li>
             <BatteryIcon size={14} />
-            <span>Pil</span>
-            <b>{s.battery_percent}%{s.battery_plugged ? " · şarjda" : ""}</b>
+            <span>{t("status.battery")}</span>
+            <b>{s.battery_percent}%{s.battery_plugged ? t("status.charging") : ""}</b>
           </li>
         )}
         <li>
           {net.connected === false ? <WifiOff size={14} /> : <Wifi size={14} />}
-          <span>{net.wifi_ssid || "Ağ"}</span>
+          <span>{net.wifi_ssid || t("status.network")}</span>
           <b>{net.primary_ip || "—"}</b>
         </li>
       </ul>
 
       {s.top_processes?.length > 0 && (
         <div className="procs">
-          <h3>En çok bellek kullananlar</h3>
+          <h3>{t("status.topProcesses")}</h3>
           {s.top_processes.slice(0, 4).map((p, i) => (
             <div key={`${p.name}-${i}`} className="proc">
               <span>{p.name.replace(/\.exe$/i, "")}</span>
@@ -96,10 +98,10 @@ export default function StatusPanel({ status, series, memory }) {
 
       <div className="tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "reminders"} className={tab === "reminders" ? "on" : ""} onClick={() => setTab("reminders")}>
-          <Bell size={13} /> Hatırlatmalar <span className="count">{memory.reminders.length}</span>
+          <Bell size={13} /> {t("status.reminders")} <span className="count">{memory.reminders.length}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === "notes"} className={tab === "notes" ? "on" : ""} onClick={() => setTab("notes")}>
-          <StickyNote size={13} /> Notlar <span className="count">{memory.notes.length}</span>
+          <StickyNote size={13} /> {t("status.notes")} <span className="count">{memory.notes.length}</span>
         </button>
       </div>
       <div className="tab-body">
@@ -112,7 +114,7 @@ export default function StatusPanel({ status, series, memory }) {
               </div>
             ))
           ) : (
-            <p className="empty-hint">Bekleyen hatırlatma yok. "Yarın 9'da toplantıyı hatırlat" diyebilirsin.</p>
+            <p className="empty-hint">{t("status.noReminders")}</p>
           ))}
         {tab === "notes" &&
           (memory.notes.length ? (
@@ -123,7 +125,7 @@ export default function StatusPanel({ status, series, memory }) {
               </div>
             ))
           ) : (
-            <p className="empty-hint">Henüz not yok. "Not al: …" demen yeterli.</p>
+            <p className="empty-hint">{t("status.noNotes")}</p>
           ))}
       </div>
     </aside>

@@ -30,7 +30,7 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 ## Quick install
 1. `git clone https://github.com/KaizenDew/mira.git`
 2. Double-click **`Kur.bat`**. It installs Python/Node if missing, creates `.venv`, installs pinned packages (`requirements.txt` with `constraints.txt`), builds the web UI, then opens a step-by-step terminal setup wizard (AI key with a live check, voice, city, Google, Spotify, phone, backup, start with Windows; every step can be skipped with Enter), adds a desktop shortcut and starts Mira.
-3. Your browser opens the **Mira HUD** at `http://127.0.0.1:8765`.
+3. Your browser opens the **Mira HUD** at `http://127.0.0.1:8765`. The web UI starts in Turkish; to switch it to English, open **Settings** (gear icon, top right) and pick **English** under **Dil / Language** at the top. The choice is saved in the browser. Mira's own replies and voice stay Turkish.
 
 Run `Kur.bat` again to update, and `Ayarla.bat` to change settings later (the wizard is in Turkish). Manual setup: `.\setup.ps1`, fill in `.env` (see `.env.example`), then `.\start.ps1`.
 
