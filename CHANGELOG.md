@@ -1,9 +1,38 @@
 # Değişiklik Günlüğü / Changelog
 
 Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
-*Notable user-facing changes. Mira does not have numbered PC releases yet; entries are grouped by date. The Android app version is shown in brackets.*
+*Notable user-facing changes. From 0.9.0-beta on, the PC, web and Android apps share one version number. Older entries are grouped by date, with the old Android app version in brackets.*
 
-## Yayınlanmadı / Unreleased
+## 0.9.0-beta — 2026-12-08
+İlk açık beta. Bilgisayar, web arayüzü ve Android uygulaması artık aynı sürüm numarasını kullanıyor (Android'deki eski 1.8.x numarası yerine 0.9.0-beta; telefon güncellemeyi yine silmeden üzerine kurar).
+
+**Kurulum**
+- Terminalde adım adım kurulum sihirbazı: önce yapay zekâ anahtarı (gerekirse anında denenir), sonra ses, şehir, Google, Spotify, telefon, yedek ve Windows açılışı. Her adım atlanabilir. Sonradan `Ayarla.bat` ile yeniden açılır.
+- Yapay zekâ anahtarı yoksa arayüz bunu açıkça söyler ve Ayarlar'daki doğru bölüme götürür. Anahtar denemesi başarısız olursa nedeni anlaşılır bir dille gösterilir.
+- `setup.ps1` Python 3.12 ve üstünü arar, Türkçe karakterler bozulmuyor.
+
+**Güvenlik ve sağlamlık**
+- Arama sonuçları, takvim, Drive, YouTube, pano, yerel dosyalar ve ekran içeriği de "güvenilmez metin" sayılır: bunları okuduktan sonra Mira dışarıya veri göndermeden önce sorar.
+- Çıkış yapınca oturum çerezi sunucuda da geçersiz olur; Cloudflare başlığı yalnızca tünelden gelirse dikkate alınır.
+- `start.ps1` artık üretim modunda başlar (`-Dev` ile yeniden yükleme) ve yalnızca bu klasördeki Mira'yı kapatır.
+- Sunucu günlüğü `data/logs/mira.log` (dönüşümlü, en çok ~3 MB); konuşulan metin günlüğe yazılmaz. Arayüz çökerse yeniden yükleme ekranı çıkar ve hata günlüğe düşer.
+
+**Konuşma ve ses**
+- Kısaltmalar ve birimler doğru okunuyor: Prof., Dr., Mah., Sok., km/sa, °C, TL, ₺, $, € ve marka adları.
+- Gemini ses kotası bittiğinde seçili ses Live modeliyle okunur (beta; `MIRA_LIVE_TTS=0` ile kapanır). Yedek ses çalınca bildirilir.
+- Mira dinlerken ya da konuşurken müzik kısılır.
+- "Hey Mira" benzer adlara (kira, lira, nida, Miraç…) uyanmıyor; canlı sohbet arka plandaki konuşmalar yüzünden açık kalmıyor.
+- Spotify şarkıyı kullanıcının kendi sözlerinden bulur; ses aç/kıs tek adımda çalışır.
+
+**Hız ve sağlayıcılar**
+- Sistem istemi sabit kaldığı için yerel ve uzak model sunucuları önbelleği kullanabiliyor (ölçümde yanıtlar 22–47 sn'den 3–5 sn'ye indi).
+- Qwen şablonlu llama.cpp/Ollama sunucularında yazılı sohbet artık HTTP 500 vermiyor; takılan sağlayıcıdan 40 sn sonra yedeğe geçiliyor.
+- NVIDIA için Kimi K3.1 Pro önerisi.
+
+**Arayüz**
+- Telefonda ilk ekran sığıyor; daha okunur soluk metin rengi; ince kaydırma çubukları.
+
+**Eklentiler, MCP ve belgeler**
 - Eklentiler ve MCP sağlamlaştırıldı: donan, `async` içinde kilitleyen ya da `sys.exit()` çağıran eklentiler Mira'yı kilitleyemez; modelden gelen değerler doğru türe çevrilir; Türkçe adlar ve yükleme hataları anlaşılır. Çöken MCP sunucuları kendiliğinden yeniden başlar.
 - Eklentiler: `eklentiler/` klasörüne bırakılan Python dosyaları Mira'ya yeni araç ekler; Ayarlar'da **Eklentiler** bölümü ve örnek Minecraft eklentisi var. Rehber: [eklentiler/README.md](eklentiler/README.md).
 - MCP desteği: `data/mcp.json`'a eklenen MCP sunucularının araçları Mira'da kullanılabilir. Araçlar varsayılan olarak onay ister; onaysız çalışacaklar `autoApprove` ile seçilebilir. Ayarlar'da **Bağlantılar (MCP)** bölümü var. Rehber: [MCP.md](MCP.md).
