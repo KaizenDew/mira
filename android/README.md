@@ -58,6 +58,8 @@ JDK 17, Android SDK (platform 35, build-tools 34) ve Gradle 8.11.1 gerekir. Ara�
 .\android\build.ps1
 ```
 
+Android SDK başka bir klasördeyse önce `$env:ANDROID_HOME = "<SDK klasörü>"` yaz.
+
 İlk derlemede "Hey Mira" ses modeli ([Vosk](https://alphacephei.com/vosk/models) `vosk-model-small-en-us-0.15`,
 ~40 MB) bir kere indirilip `android\app\src\main\assets\vosk-model` klasörüne konur ve APK'ya gömülür.
 Betik birim testlerini çalıştırır ve optimize (R8) sürümü üretir:

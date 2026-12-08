@@ -6,9 +6,15 @@ $ErrorActionPreference = "Stop"
 $tools = Join-Path $env:LOCALAPPDATA "Programs\mira-build-tools"
 $jdk = Get-ChildItem (Join-Path $tools "jdk") -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue | Select-Object -First 1
 $gradle = Join-Path $tools "gradle\gradle-8.11.1\bin\gradle.bat"
-$sdk = Join-Path $env:LOCALAPPDATA "Android\Sdk"
-if (-not $jdk -or -not (Test-Path $gradle) -or -not (Test-Path $sdk)) {
-    throw "Derleme araclari bulunamadi (JDK 17, Gradle 8.11.1, Android SDK). android\README.md dosyasina bak."
+# SDK baska bir klasordeyse ANDROID_HOME (ya da ANDROID_SDK_ROOT) ile gosterilebilir
+$sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk")) |
+    Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$missing = @()
+if (-not $jdk) { $missing += "JDK 17 ($tools\jdk)" }
+if (-not (Test-Path $gradle)) { $missing += "Gradle 8.11.1 ($gradle)" }
+if (-not $sdk) { $missing += "Android SDK ($env:LOCALAPPDATA\Android\Sdk ya da ANDROID_HOME)" }
+if ($missing) {
+    throw "Derleme araclari bulunamadi: $($missing -join ', '). android\README.md dosyasina bak."
 }
 
 # "Hey Mira" ses modeli (Vosk, ~40 MB) uygulamaya gomulur; yoksa bir kere indirilir.
