@@ -30,6 +30,8 @@ from mira import (
     live_tts,
     logfile,
     model_health,
+    model_speed,
+    pc_update,
     phone_control,
     proactive,
     providers,
@@ -584,6 +586,17 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
             # Gemini Live: anahtar var ve dinlenmede olmayan bir model kaldıysa
             "has_gemini_live": live.is_available(cfg, runtime_tts["gemini_api_key"]),
         }
+
+    @app.get("/api/hints")
+    async def api_hints():
+        """Arayüzdeki küçük uyarılar: seçili model yavaş mı, bilgisayar uygulamasının yenisi çıktı mı."""
+        cands = brain.candidates("chat") if hasattr(brain, "candidates") else []
+        labeled = [
+            (pid, providers.PROVIDERS[pid].label if pid in providers.PROVIDERS else pid, model) for pid, _c, model in cands
+        ]
+        slow = model_speed.slow_model_hint(memory, labeled)
+        update = await asyncio.to_thread(pc_update.status, cfg.data_dir)
+        return {"slow_model": slow, "update": update}
 
     @app.get("/api/app/latest")
     async def api_app_latest():

@@ -546,6 +546,20 @@ class MemoryStore:
                 (model, int(ok), first_token_ms, int(duration_ms), self._now_iso()),
             )
 
+    def recent_model_calls(self, models: list[str], hours: int = 24, limit: int = 10) -> dict[str, list[dict[str, Any]]]:
+        """Her model için son `hours` saatteki en yeni `limit` çağrı (yeniden eskiye)."""
+        since = (datetime.now() - timedelta(hours=hours)).isoformat(timespec="seconds")
+        out: dict[str, list[dict[str, Any]]] = {}
+        with self._lock, self._connect() as conn:
+            for name in dict.fromkeys(m for m in models if m):
+                rows = conn.execute(
+                    "SELECT ok, first_token_ms, duration_ms FROM model_stats WHERE model = ? AND at >= ?"
+                    " ORDER BY id DESC LIMIT ?",
+                    (name, since, int(limit)),
+                ).fetchall()
+                out[name] = [dict(r) for r in rows]
+        return out
+
     def prune_stats(self, keep_days: int = 30) -> None:
         cutoff = (datetime.now() - timedelta(days=keep_days)).isoformat(timespec="seconds")
         with self._lock, self._connect() as conn:

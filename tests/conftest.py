@@ -39,3 +39,18 @@ def _no_real_live_reader(monkeypatch):
         raise ConnectionError("testte ağ yok")
 
     monkeypatch.setattr(live_tts, "speak_wav", _offline)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_update_check(monkeypatch):
+    """Testler GitHub'a sürüm sormasın. Güncelleme testleri _fetch'i kendisi değiştirir."""
+    from mira import pc_update
+
+    def _offline():
+        raise ConnectionError("testte ağ yok")
+
+    monkeypatch.setattr(pc_update, "_fetch", _offline)
+    monkeypatch.delenv("MIRA_UPDATE_CHECK", raising=False)
+    pc_update.reset()
+    yield
+    pc_update.reset()
