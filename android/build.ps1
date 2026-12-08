@@ -7,7 +7,10 @@ $tools = Join-Path $env:LOCALAPPDATA "Programs\mira-build-tools"
 $jdk = Get-ChildItem (Join-Path $tools "jdk") -Directory -Filter "jdk-17*" -ErrorAction SilentlyContinue | Select-Object -First 1
 $gradle = Join-Path $tools "gradle\gradle-8.11.1\bin\gradle.bat"
 # SDK baska bir klasordeyse ANDROID_HOME (ya da ANDROID_SDK_ROOT) ile gosterilebilir
-$sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk")) |
+# Claude masaüstü uygulamasının içinden kurulan SDK, Windows'un yönlendirmesiyle uygulamanın kendi klasörüne düşer
+$appSdk = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Packages") -Directory -Filter "Claude_*" -ErrorAction SilentlyContinue |
+    ForEach-Object { Join-Path $_.FullName "LocalCache\Local\Android\Sdk" }
+$sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, (Join-Path $env:LOCALAPPDATA "Android\Sdk")) + @($appSdk) |
     Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 $missing = @()
 if (-not $jdk) { $missing += "JDK 17 ($tools\jdk)" }
