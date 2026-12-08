@@ -3,6 +3,9 @@
 Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
 *Notable user-facing changes. From 0.9.0-beta on, the PC, web and Android apps share one version number. Older entries are grouped by date, with the old Android app version in brackets.*
 
+## Yayınlanmadı / Unreleased
+- API anahtarları, erişim anahtarı, tünel jetonu ve Google/Spotify jetonları artık diskte Windows'un kullanıcı şifrelemesiyle (DPAPI) saklanıyor; eski düz `.env` ilk açılışta kendiliğinden şifrelenir (`MIRA_ENCRYPT_SECRETS=0` ile kapanır). Hafıza veritabanı hâlâ şifresiz.
+
 ## 0.9.0-beta — 2026-12-08
 İlk açık beta. Bilgisayar, web arayüzü ve Android uygulaması artık aynı sürüm numarasını kullanıyor (Android'deki eski 1.8.x numarası yerine 0.9.0-beta; telefon güncellemeyi yine silmeden üzerine kurar).
 

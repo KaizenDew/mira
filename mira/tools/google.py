@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 from bs4 import BeautifulSoup
 
+from mira import secret_store
 from mira.config import Settings
 from mira.tools import calendar_view
 
@@ -74,14 +75,16 @@ def _token_path(settings: Settings) -> Path:
 
 
 def _load_token(settings: Settings) -> dict[str, Any] | None:
+    # Dosya Windows'un kullanıcı şifrelemesiyle (DPAPI) şifreli; eski düz JSON dosyalar da okunur
+    text = secret_store.read_secret_file(_token_path(settings))
     try:
-        return json.loads(_token_path(settings).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(text) if text else None
+    except ValueError:
         return None
 
 
 def _save_token(settings: Settings, data: dict[str, Any]) -> None:
-    _token_path(settings).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    secret_store.write_secret_file(_token_path(settings), json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def is_connected(settings: Settings) -> bool:

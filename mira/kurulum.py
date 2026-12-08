@@ -23,7 +23,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from mira.config import PROJECT_ROOT
+from mira import secret_store
+from mira.config import PROJECT_ROOT, secure_env_file
 
 # ---------------------------------------------------------------- .env
 
@@ -47,14 +48,14 @@ class EnvFile:
         for line in self.lines:
             m = re.match(rf"^\s*{re.escape(key)}\s*=(.*)$", line)
             if m:
-                value = m.group(1).split(" #")[0].strip()
+                value = secret_store.unprotect(m.group(1).split(" #")[0].strip())
                 return "" if _PLACEHOLDER.search(value) else value
         return ""
 
     def set(self, key: str, value: str) -> None:
         if any(ch in value for ch in "\r\n\x00"):
             raise ValueError("Değer satır sonu içeremez")
-        line = f"{key}={value}"
+        line = f"{key}={secret_store.env_value_for_file(key, value)}"  # anahtarlar şifreli yazılır
         pattern = re.compile(rf"^\s*(#\s*)?{re.escape(key)}\s*=")
         for i, old in enumerate(self.lines):
             if pattern.match(old):
@@ -66,9 +67,7 @@ class EnvFile:
         self.save()
 
     def save(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
+        secret_store.write_text_atomic(self.path, "\n".join(self.lines) + "\n")
 
 
 # ---------------------------------------------------------------- ekran
@@ -599,11 +598,13 @@ def _offer_restart() -> None:
 def run(env_path: Path | None = None, only: str | None = None, offer_restart: bool = False) -> int:
     _enable_ansi()
     env = EnvFile(env_path or PROJECT_ROOT / ".env")
+    if secure_env_file(env.path):  # eski düz metin anahtarlar şifrelendi: satırları yeniden oku
+        env = EnvFile(env.path)
     # Sağlayıcı modülü ortamdan okur: .env'deki değerler (yorum olmayanlar) ortama girsin
     for line in env.lines:
         m = re.match(r"^\s*([A-Z0-9_]+)\s*=(.*)$", line)
         if m and m.group(1) not in os.environ:
-            os.environ[m.group(1)] = m.group(2).split(" #")[0].strip()
+            os.environ[m.group(1)] = secret_store.unprotect(m.group(2).split(" #")[0].strip())
     steps = [s for s in STEPS if s.slug == only] if only else STEPS
     if only and not steps:
         out(f"Böyle bir adım yok: {only}. Adımlar: " + ", ".join(s.slug for s in STEPS))

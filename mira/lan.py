@@ -27,7 +27,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from mira import security
-from mira.config import load_settings
+from mira.config import load_settings, secure_env_file
 from mira.remote_access import MIN_KEY_LENGTH, is_local_request
 
 DEFAULT_LAN_PORT = 8766
@@ -190,6 +190,7 @@ def _pair_page(link: str, url: str, short_fp: str, remote_url: str = "") -> str:
 
 
 def main() -> None:
+    secure_env_file()  # eski .env'deki düz metin anahtarlar şifrelensin
     cfg = load_settings()
     if len(os.getenv("MIRA_ACCESS_KEY", "").strip()) < MIN_KEY_LENGTH:
         raise SystemExit(f".env dosyasında en az {MIN_KEY_LENGTH} karakterlik MIRA_ACCESS_KEY olmalı.")

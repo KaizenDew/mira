@@ -98,6 +98,18 @@ if ($desktopVoice -and (Test-Path $venvPyw)) {
 # Tünel yalnızca http://localhost:$port adresine iletir; giriş Cloudflare Access ve Mira'nın anahtarıyla yapılır.
 $tunnelToken = ""
 foreach ($line in $envFile) { if ($line -match "^\s*CLOUDFLARE_TUNNEL_TOKEN\s*=\s*(\S+)") { $tunnelToken = $Matches[1] } }
+# Mira jetonu Windows'un kullanıcı şifrelemesiyle (DPAPI) "dpapi:..." olarak saklar (mira\secret_store.py)
+if ($tunnelToken -like "dpapi:*") {
+    try {
+        Add-Type -AssemblyName System.Security
+        $blob = [Convert]::FromBase64String($tunnelToken.Substring(6))
+        $plain = [System.Security.Cryptography.ProtectedData]::Unprotect($blob, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $tunnelToken = [System.Text.Encoding]::UTF8.GetString($plain)
+    } catch {
+        Write-Host "  Uyarı: tünel jetonu çözülemedi (başka bilgisayardan kopyalanmış olabilir); Ayarla.bat ile yeniden gir." -ForegroundColor Yellow
+        $tunnelToken = ""
+    }
+}
 $tunnelConfig = Join-Path $PSScriptRoot "data\cloudflared.yml"
 if ($tunnelToken -or (Test-Path $tunnelConfig)) {
     $cloudflared = (Get-Command cloudflared -ErrorAction SilentlyContinue).Source

@@ -6,8 +6,28 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from mira import secret_store
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
+# Şifreli (dpapi:) anahtarlar ortamda yerinde çözülür: os.getenv kullanan her yer düz değeri görür
+secret_store.decrypt_environ()
+
+_env_secured = False
+
+
+def secure_env_file(path: Path | None = None) -> list[str]:
+    """Açılışta bir kez: eski `.env`'deki düz metin anahtarları şifreli yazar (MIRA_ENCRYPT_SECRETS=0 ile kapanır).
+
+    Yalnızca gerçek açılışta çağrılır (sunucu, telefon dinleyicisi, kurulum); modülü içe aktarmak dosyaya dokunmaz.
+    """
+    global _env_secured
+    if path is None:
+        if _env_secured:
+            return []
+        _env_secured = True
+        path = PROJECT_ROOT / ".env"
+    return secret_store.migrate_env_file(path)
 
 
 def _as_bool(val: str | None, default: bool = False) -> bool:

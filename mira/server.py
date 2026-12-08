@@ -35,9 +35,10 @@ from mira import (
     providers,
     recall,
     screen_coach,
+    secret_store,
 )
 from mira.brain import MiraBrain
-from mira.config import PROJECT_ROOT, Settings, load_settings
+from mira.config import PROJECT_ROOT, Settings, load_settings, secure_env_file
 from mira.eklenti import yonetici as eklenti_yonetici
 from mira.mcp_client import manager as mcp_manager
 from mira.memory import MemoryStore
@@ -302,22 +303,25 @@ def _upsert_env_var(key: str, value: str) -> None:
     """.env içindeki anahtarı günceller; dosya yoksa oluşturur. Hata olursa OSError fırlatır.
 
     Değerde satır sonu olamaz: yoksa tek bir alana yazılan metin .env'e yeni ayarlar ekleyebilirdi.
+    Gizli değişkenler (API anahtarı, jeton, client secret) Windows'un kullanıcı şifrelemesiyle
+    `dpapi:...` olarak yazılır; os.environ'a düz değeri çağıran koyar.
     """
     if any(ch in value for ch in _ENV_FORBIDDEN):
         raise ValueError(f"{key} değeri satır sonu içeremez")
     env_path = PROJECT_ROOT / ".env"
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    lines = env_path.read_text(encoding="utf-8-sig").splitlines() if env_path.exists() else []
+    stored = secret_store.env_value_for_file(key, value)
     updated = False
     out: list[str] = []
     for line in lines:
         if line.strip().startswith(f"{key}=") or line.strip().startswith(f"# {key}="):
-            out.append(f"{key}={value}")
+            out.append(f"{key}={stored}")
             updated = True
         else:
             out.append(line)
     if not updated:
-        out.append(f"{key}={value}")
-    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+        out.append(f"{key}={stored}")
+    secret_store.write_text_atomic(env_path, "\n".join(out) + "\n")
 
 
 class _HashedAssets(StaticFiles):
@@ -1241,6 +1245,7 @@ def __getattr__(name: str) -> Any:
     global _default_app
     if name == "app":
         if _default_app is None:
+            secure_env_file()  # eski .env'deki düz metin anahtarlar şifrelensin
             _default_app = create_app()
         return _default_app
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
