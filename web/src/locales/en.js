@@ -344,4 +344,26 @@ export default {
   "stats.uptime": "Uptime",
   "stats.clients": "Connected devices",
   "stats.summaries": "Chat summaries",
+
+  // Uyarı bantları ve sürüm
+  "notice.slowFail": "often fails to answer ({pct}% of the last {calls} tries failed)",
+  "notice.slowSlow": "is answering slowly (about {s} s on average)",
+  "notice.slowTitle": "Your chosen model {why}.",
+  "notice.slowAlt": " In recent replies, {provider} ({model}) answered in about {s} s.",
+  "notice.slowTip": " You can pick a faster one in Settings > AI.",
+  "notice.openSettings": "Open settings",
+  "notice.updateTitle": "A new version of Mira is out ({v}).",
+  "notice.updateHow": "Run Kur.bat again to update.",
+  "notice.whatsNew": "What's new?",
+  "notice.versionTitle": "Version",
+  "notice.thisPc": "Mira on this PC: {v}.",
+  "notice.updateAvailable": "A new version is out ({v}).",
+  "notice.checkOff": "Update check is off (MIRA_UPDATE_CHECK=0).",
+  "notice.upToDate": "You're on the latest version.",
+  // Sağlayıcı adları
+  "provider.nvidia": "NVIDIA NIM (free)",
+  "provider.groq": "Groq (very fast)",
+  "provider.openrouter": "OpenRouter (hundreds of models)",
+  "provider.ollama": "Ollama (on this PC, offline)",
+  "provider.custom": "Custom (OpenAI-compatible URL)",
 };

@@ -2,6 +2,13 @@ import React, { useEffect, useState } from "react";
 import { Check, Loader2, Pin, RefreshCw, Trash2 } from "lucide-react";
 import { t, useLang } from "../i18n.js";
 
+// Sağlayıcı adlarının açıklama kısmı (ücretsiz, çok hızlı…) sunucudan Türkçe gelir; arayüz dilinde gösterilir
+const providerLabel = (p) => {
+  const key = `provider.${p.id}`;
+  const text = t(key);
+  return text === key ? p.label : text;
+};
+
 const post = (url, body, method = "POST") =>
   fetch(url, {
     method,
@@ -54,8 +61,8 @@ export function ProvidersSection({ onChange, onTested }) {
     const probe = await post(`/api/providers/${edit}/test`);
     setBusy(false);
     // Teknik ayrıntı (probe.error) yerine anlaşılır açıklama; ana ekrandaki uyarı da bunu gösterir
-    const problem = probe.ok ? "" : probe.message || t("ai.testFailed", { label: p.label, error: probe.error });
-    setMsg(probe.ok ? t("ai.works", { label: p.label, model: probe.model }) : problem);
+    const problem = probe.ok ? "" : probe.message || t("ai.testFailed", { label: providerLabel(p), error: probe.error });
+    setMsg(probe.ok ? t("ai.works", { label: providerLabel(p), model: probe.model }) : problem);
     onTested?.(problem);
   };
 
@@ -75,7 +82,7 @@ export function ProvidersSection({ onChange, onTested }) {
             onClick={() => setEdit(edit === p.id ? "" : p.id)}
             title={p.configured ? t("ai.modelTitle", { model: p.model }) : t("ai.noKey")}
           >
-            {p.label}
+            {providerLabel(p)}
             {p.configured && <small>{p.key_hint || t("ai.ready")}{data.primary === p.id ? t("ai.primarySuffix") : ""}</small>}
           </button>
         ))}
@@ -84,7 +91,7 @@ export function ProvidersSection({ onChange, onTested }) {
         <form onSubmit={saveProvider} className="keys">
           {current.needs_key && (
             <label>
-              {t("ai.keyLabel", { label: current.label })} {current.key_url && <a href={current.key_url} target="_blank" rel="noreferrer">{t("common.getKey")}</a>}
+              {t("ai.keyLabel", { label: providerLabel(current) })} {current.key_url && <a href={current.key_url} target="_blank" rel="noreferrer">{t("common.getKey")}</a>}
               <input type="password" autoComplete="off" placeholder={current.configured ? t("common.savedPlaceholder") : t("ai.pasteKey")} value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} />
             </label>
           )}
@@ -120,7 +127,7 @@ export function ProvidersSection({ onChange, onTested }) {
               <span>{t(TASK_LABELS[task])}</span>
               <select value={data.tasks[task] === data.primary ? "" : data.tasks[task]} onChange={(e) => save({ [`${task}_provider`]: e.target.value })}>
                 <option value="">{t("ai.primaryProvider")}</option>
-                {configured.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                {configured.map((p) => <option key={p.id} value={p.id}>{providerLabel(p)}</option>)}
               </select>
             </label>
           ))}

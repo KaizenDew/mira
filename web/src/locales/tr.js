@@ -345,4 +345,26 @@ export default {
   "stats.uptime": "Çalışma süresi",
   "stats.clients": "Bağlı cihaz",
   "stats.summaries": "Sohbet özeti",
+
+  // Uyarı bantları ve sürüm
+  "notice.slowFail": "sık sık cevap veremiyor (son {calls} denemenin %{pct}'i başarısız)",
+  "notice.slowSlow": "yavaş cevap veriyor (ortalama {s} sn)",
+  "notice.slowTitle": "Seçtiğin model {why}.",
+  "notice.slowAlt": " Son ölçümlerde {provider} ({model}) yaklaşık {s} sn'de cevap verdi.",
+  "notice.slowTip": " Ayarlar > Yapay zekâ'dan daha hızlı bir model seçebilirsin.",
+  "notice.openSettings": "Ayarlara git",
+  "notice.updateTitle": "Mira'nın yeni sürümü çıktı ({v}).",
+  "notice.updateHow": "Güncellemek için Kur.bat'ı yeniden çalıştır.",
+  "notice.whatsNew": "Neler yeni?",
+  "notice.versionTitle": "Sürüm",
+  "notice.thisPc": "Bu bilgisayardaki Mira: {v}.",
+  "notice.updateAvailable": "Yeni sürüm çıktı ({v}).",
+  "notice.checkOff": "Güncelleme denetimi kapalı (MIRA_UPDATE_CHECK=0).",
+  "notice.upToDate": "Yeni sürüm görünmüyor.",
+  // Sağlayıcı adları
+  "provider.nvidia": "NVIDIA NIM (ücretsiz)",
+  "provider.groq": "Groq (çok hızlı)",
+  "provider.openrouter": "OpenRouter (yüzlerce model)",
+  "provider.ollama": "Ollama (bu bilgisayarda, internetsiz)",
+  "provider.custom": "Özel (OpenAI uyumlu adres)",
 };

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { t, useLang } from "../i18n.js";
 
 /* Küçük uyarılar: seçili yapay zekâ modeli yavaşsa ve bilgisayar uygulamasının yeni sürümü çıktıysa.
    Bilgiler /api/hints'ten gelir (sunucu yalnız kayıtlı ölçümlere bakar; sürüm denetimini 12 saatte bir yapar). */
@@ -35,20 +36,21 @@ export function useHints(refreshKey) {
 
 function slowText(s) {
   const why = s.fail_rate >= 0.3 && (s.median_first_token_s == null || s.median_first_token_s <= 15)
-    ? `sık sık cevap veremiyor (son ${s.calls} denemenin %${Math.round(s.fail_rate * 100)}'i başarısız)`
-    : `yavaş cevap veriyor (ortalama ${s.median_first_token_s} sn)`;
+    ? t("notice.slowFail", { calls: s.calls, pct: Math.round(s.fail_rate * 100) })
+    : t("notice.slowSlow", { s: s.median_first_token_s });
   const alt = s.faster
-    ? ` Son ölçümlerde ${s.faster.provider} (${s.faster.model}) yaklaşık ${Math.max(1, s.faster.median_first_token_s)} sn'de cevap verdi.`
+    ? t("notice.slowAlt", { provider: s.faster.provider, model: s.faster.model, s: Math.max(1, s.faster.median_first_token_s) })
     : "";
   return { why, alt };
 }
 
 /** Sohbetin üstündeki bantlar. busy false'a dönünce (bir cevap bitince) yeniden bakılır. */
 export default function Notices({ busy, onOpenSettings }) {
+  useLang();
   const [tick, setTick] = useState(0);
   const wasBusy = useRef(busy);
   useEffect(() => {
-    if (wasBusy.current && !busy) setTick((t) => t + 1);
+    if (wasBusy.current && !busy) setTick((n) => n + 1);
     wasBusy.current = busy;
   }, [busy]);
   const { slow_model: slow, update } = useHints(tick);
@@ -64,19 +66,19 @@ export default function Notices({ busy, onOpenSettings }) {
       {showSlow && (
         <div className="banner" role="status">
           <span>
-            <b>Seçtiğin model {text.why}.</b>{text.alt} Ayarlar &gt; Yapay zekâ'dan daha hızlı bir model seçebilirsin.
+            <b>{t("notice.slowTitle", { why: text.why })}</b>{text.alt}{t("notice.slowTip")}
           </span>
-          <button type="button" className="btn btn-accent" onClick={onOpenSettings}>Ayarlara git</button>
-          <button type="button" className="btn btn-quiet" onClick={() => close(SLOW_KEY, slow.model)}>Kapat</button>
+          <button type="button" className="btn btn-accent" onClick={onOpenSettings}>{t("notice.openSettings")}</button>
+          <button type="button" className="btn btn-quiet" onClick={() => close(SLOW_KEY, slow.model)}>{t("common.close")}</button>
         </div>
       )}
       {showUpdate && (
         <div className="banner" role="status">
           <span>
-            <b>Mira'nın yeni sürümü çıktı ({update.latest}).</b> Güncellemek için Kur.bat'ı yeniden çalıştır.{" "}
-            <a href={update.url} target="_blank" rel="noreferrer">Neler yeni?</a>
+            <b>{t("notice.updateTitle", { v: update.latest })}</b> {t("notice.updateHow")}{" "}
+            <a href={update.url} target="_blank" rel="noreferrer">{t("notice.whatsNew")}</a>
           </span>
-          <button type="button" className="btn btn-quiet" onClick={() => close(UPDATE_KEY, update.latest)}>Kapat</button>
+          <button type="button" className="btn btn-quiet" onClick={() => close(UPDATE_KEY, update.latest)}>{t("common.close")}</button>
         </div>
       )}
     </>
@@ -85,19 +87,20 @@ export default function Notices({ busy, onOpenSettings }) {
 
 /** Ayarlar çekmecesinin altında sürüm satırı. */
 export function UpdateNote() {
+  useLang();
   const { update } = useHints(0);
   if (!update) return null;
   return (
     <section>
-      <h3>Sürüm</h3>
+      <h3>{t("notice.versionTitle")}</h3>
       <p className="muted">
-        Bu bilgisayardaki Mira: {update.current}.{" "}
+        {t("notice.thisPc", { v: update.current })}{" "}
         {update.available ? (
           <>
-            Yeni sürüm çıktı ({update.latest}). Güncellemek için Kur.bat'ı yeniden çalıştır.{" "}
-            <a href={update.url} target="_blank" rel="noreferrer">Neler yeni?</a>
+            {t("notice.updateAvailable", { v: update.latest })} {t("notice.updateHow")}{" "}
+            <a href={update.url} target="_blank" rel="noreferrer">{t("notice.whatsNew")}</a>
           </>
-        ) : update.disabled ? "Güncelleme denetimi kapalı (MIRA_UPDATE_CHECK=0)." : "Yeni sürüm görünmüyor."}
+        ) : update.disabled ? t("notice.checkOff") : t("notice.upToDate")}
       </p>
     </section>
   );
