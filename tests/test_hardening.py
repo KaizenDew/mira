@@ -482,6 +482,7 @@ def test_upsert_env_var_creates_and_updates(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(server, "PROJECT_ROOT", tmp_path)
     env = tmp_path / ".env"
+    monkeypatch.setenv("MIRA_ENCRYPT_SECRETS", "0")  # şifreleme tests/test_secret_store.py'de denenir
     server._upsert_env_var("GEMINI_API_KEY", "a")  # dosya yokken oluşturulur
     assert env.read_text(encoding="utf-8") == "GEMINI_API_KEY=a\n"
     env.write_text("# GEMINI_API_KEY=eski\nPORT=8765\n", encoding="utf-8")

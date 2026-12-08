@@ -8,6 +8,11 @@ ya da doğrudan Google Drive) veya ikisi birden. Ayrıntı: mira/cloud_backup.py
 Google/Spotify bağlantı jetonları, LAN sertifikası, tünel ayarı ve tarayıcı şifresi gizli
 bilgidir: bunlar yalnızca `BACKUP_INCLUDE_SECRETS=1` ise yedeğe girer. Girmezse geri yüklemeden
 sonra Google ve Spotify'a yeniden bağlanman yeterli olur; asıl kaybolmaz olan hafızadır.
+
+Google/Spotify jetonları diskte Windows'un kullanıcı şifrelemesiyle (DPAPI) saklanır ve yalnızca bu
+bilgisayardaki bu kullanıcı çözebilir. Yedeğe şifreli hâli girseydi yeni bilgisayarda geri yükleme sessizce
+işe yaramazdı; bu yüzden `BACKUP_INCLUDE_SECRETS=1` iken yedeğe çözülmüş hâli yazılır (bu seçenek eskiden de
+"jetonlar yedekte okunur durur" demekti). Geri yüklenen düz dosyayı Mira ilk okumada yeniden şifreler.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from mira import cloud_backup
+from mira import cloud_backup, secret_store
 from mira.config import Settings, _as_bool
 
 log = logging.getLogger("mira.backup")
@@ -36,6 +41,8 @@ SECRET_FILES = (
     "lan_key.pem",
     "cloudflared.yml",
 )
+# Bunlar diskte Windows'un kullanıcı şifrelemesiyle (DPAPI) saklanır (mira/secret_store.py)
+ENCRYPTED_FILES = ("google_token.json", "spotify_token.json")
 INTERVAL = timedelta(hours=24)
 
 
@@ -113,9 +120,18 @@ def create_backup(settings: Settings, folder: Path | None = None, include_secret
                 if include_secrets:
                     for name in SECRET_FILES:
                         path = settings.data_dir / name
-                        if path.is_file():
-                            zf.write(path, name)
-                            files.append(name)
+                        if not path.is_file():
+                            continue
+                        if name in ENCRYPTED_FILES:
+                            # Diskte DPAPI ile şifreli: yalnızca bu bilgisayarda çözülür. Yedeğe çözülmüş hali
+                            # girer ki yeni bilgisayarda geri yükleyince çalışsın (Mira ilk okumada yeniden şifreler).
+                            text = secret_store.read_secret_file(path)
+                            if text:
+                                zf.writestr(name, text)
+                                files.append(name)
+                            continue
+                        zf.write(path, name)
+                        files.append(name)
                 zf.writestr(
                     "BENIOKU.txt",
                     "Mira yedeği. Geri yüklemek için Mira'yı kapat, bu dosyaları data\\ klasörüne kopyala ve Mira'yı başlat.\n"

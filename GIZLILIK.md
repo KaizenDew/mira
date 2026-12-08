@@ -21,16 +21,19 @@ Hepsi `data/` klasöründe (ya da `.env`'deki `DATA_DIR` ile seçtiğin yerde) d
 | `memory.db` | Sohbet geçmişi ve özetleri, notlar, hatırlatıcılar, öğrendiği kalıcı bilgiler, beceriler |
 | `tool_calls.log` | Hangi aracın ne zaman çalıştığı (uzun metinler kısaltılır; sağlık ve rehber bilgisi yazılmaz) |
 | `logs/mira.log` | Sunucu kaydı: açılış, bağlantılar, hatalar. Sohbet ve mail metni yazılmaz. En fazla 4 MB tutulur |
-| `google_token.json`, `spotify_token.json` | Google ve Spotify bağlantı jetonları |
+| `google_token.json`, `spotify_token.json` | Google ve Spotify bağlantı jetonları (şifreli, aşağıya bak) |
 | `web_login.json` | Tarayıcı şifrenin özeti (şifrenin kendisi saklanmaz) |
 | `vosk-wake/`, `vosk-tr/` | "Hey Mira"yı internetsiz tanıyan ses modelleri |
 
 `.env` dosyasında da API anahtarların durur. `.env` ve `data/` hiçbir zaman GitHub'a gönderilmez (`.gitignore`).
 
-**Bu dosyalar şifrelenmez.** Hafıza (`memory.db`), API anahtarları (`.env`) ve Google/Spotify jetonları diskte düz metin durur. Koruması Windows hesabının korumasıdır: bilgisayarına senin oturumunla erişen biri (ya da senin hesabınla çalışan bir program) bunları okuyabilir. Bu yüzden:
+**Anahtarlar ve jetonlar şifreli, hafıza şifresiz.** `.env`'deki API anahtarları, erişim anahtarı, tünel jetonu ve client secret'lar ile Google/Spotify jetonları Windows'un kendi kullanıcı şifrelemesiyle (DPAPI) `dpapi:...` olarak saklanır. Bunları yalnızca bu bilgisayardaki senin Windows hesabın çözebilir: dosya başka bir bilgisayara ya da başka bir kullanıcıya kopyalanırsa işe yaramaz. Eski düz metin `.env` Mira ilk açıldığında kendiliğinden şifrelenir (`MIRA_ENCRYPT_SECRETS=0` yazarsan şifrelenmez).
+
+Hafıza ve sohbet geçmişi (`memory.db`) ile günlükler ise şifrelenmez, diskte düz durur. Ayrıca DPAPI hesabının kendisini korur, hesabın içindekilere karşı korumaz: bilgisayarına senin oturumunla erişen biri (ya da senin hesabınla çalışan bir program) anahtarları da çözebilir. Bu yüzden:
 
 - Windows hesabına şifre koy, bilgisayarın taşınabilirse disk şifrelemeyi (BitLocker ya da Cihaz şifrelemesi) aç.
-- `data/` klasörünü başka bir yere kopyalarken ya da paylaşırken içinde bunların olduğunu unutma. Bulut yedeğine jetonlar varsayılan olarak girmez.
+- `data/` klasörünü başka bir yere kopyalarken ya da paylaşırken içinde hafızanın olduğunu unutma. Bulut yedeğine jetonlar varsayılan olarak girmez; `BACKUP_INCLUDE_SECRETS=1` ile girerse yeni bilgisayarda da çalışsın diye yedekte **şifresiz** durur, o yedeği gizli tut.
+- Yeni bir bilgisayara geçince `.env`'deki anahtarları yeniden girmen gerekir (kurulum sihirbazı ya da Ayarlar).
 - Bilgisayarın çalınırsa ya da emin olamazsan Google ve Spotify hesaplarından Mira'nın erişimini kaldır, API anahtarlarını sağlayıcının sitesinden yenile.
 
 **Ekran görüntüleri diske kaydedilmez.** Bellekte alınır, yapay zekâya gönderilir ve atılır.

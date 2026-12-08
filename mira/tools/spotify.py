@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from mira import secret_store
 from mira.config import Settings
 from mira.tools.spotify_desktop import (  # noqa: F401  (testler ve diğer modüller bu adları buradan kullanır)
     _HARDWAREINPUT,
@@ -207,18 +208,16 @@ def _token_path(settings: Settings) -> Path:
 
 
 def _load_token(settings: Settings) -> dict[str, Any] | None:
-    p = _token_path(settings)
-    if not p.exists():
-        return None
+    # Dosya Windows'un kullanıcı şifrelemesiyle (DPAPI) şifreli; eski düz JSON dosyalar da okunur
+    text = secret_store.read_secret_file(_token_path(settings))
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        return json.loads(text) if text else None
     except Exception:
         return None
 
 
 def _save_token(settings: Settings, data: dict[str, Any]) -> None:
-    p = _token_path(settings)
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    secret_store.write_secret_file(_token_path(settings), json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def disconnect_spotify_api(settings: Settings) -> dict[str, Any]:
