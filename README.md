@@ -2,7 +2,7 @@
 
 *[English](README.en.md)*
 
-Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kontrol eden ve ekranını görebilen kişisel masaüstü asistanı. Varsayılan olarak ücretsiz **NVIDIA Nemotron 3 Ultra** ile çalışır; Claude, OpenAI, Gemini, Ollama ve diğer sağlayıcılarla da kullanılabilir.
+Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kontrol eden ve ekranını görebilen kişisel masaüstü asistanı. En kolayı ücretsiz bir **Google Gemini** anahtarıyla kullanmak ([aistudio.google.com](https://aistudio.google.com/apikey)); internetsiz çalışsın istersen bilgisayarında **yerel bir model** (Ollama) da kullanabilirsin. Claude, OpenAI ve diğer sağlayıcılar da desteklenir.
 
 ## Özellikler
 - **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira **cümle cümle canlı Türkçe sesle** (`edge-tts`, Emel/Ahmet seçilebilir) cevap versin. `Esc` veya **Sustur** butonuyla anında susturabilirsin.
@@ -15,7 +15,7 @@ Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kon
 - **Hafıza:** SQLite tabanlı notlar, zamanlı hatırlatıcılar ve kalıcı hafıza. Eski sohbetler arka planda birkaç cümlelik özetlere dönüşür; *"Geçen hafta tatil hakkında ne konuşmuştuk?"* diye sorabilirsin. *"Konuşmalarımızı unut"* deyince (onayla) sohbet geçmişi ve özetler silinir.
 - **Mail Yazma:** *"Ali'ye yarınki toplantıyı soran bir mail yaz"* taslak oluşturur; *"gönder"* ya da *"şu maile yanıt ver"* dersen gönderir. Gönderme her güvenlik modunda (otonom dahil) onay penceresi açar. Bu izin için Google'a bir kez yeniden bağlanman gerekir (`http://127.0.0.1:8765/api/google/login`).
 - **Otomatik Yedek (yerel / bulut / ikisi):** Hafıza günde bir kez zip olarak yedeklenir. Kurulumda seçilir (`BACKUP_MODE=local|cloud|both|auto`): yerel `backups\`, bulut OneDrive / Google Drive / Dropbox klasörü ya da doğrudan Google Drive'daki *Mira-Yedek* klasörü (Mira yalnızca kendi dosyalarını görür). Son 14 yedek tutulur; bağlantı jetonları varsayılan olarak yedeğe girmez.
-- **Çoklu Yapay Zekâ:** Claude, OpenAI, Gemini, NVIDIA, Groq, OpenRouter, DeepSeek, Mistral, xAI, Ollama (internetsiz) ya da OpenAI uyumlu herhangi bir adres. Biri düşerse sıradakine geçer; kod, ekranı görme ve arka plan özet işleri ayrı sağlayıcıya verilebilir (Ayarlar → Yapay zekâ).
+- **Çoklu Yapay Zekâ:** Gemini, Ollama (internetsiz), Claude, OpenAI, Groq, OpenRouter, DeepSeek, Mistral, xAI ya da OpenAI uyumlu herhangi bir adres. Biri düşerse sıradakine geçer; kod, ekranı görme ve arka plan özet işleri ayrı sağlayıcıya verilebilir (Ayarlar → Yapay zekâ).
 - **Gelişmiş Hafıza:** Konuşmalardan kalıcı bilgileri (aile, tercihler, hedefler…) kendisi öğrenir; kategorili ve önem puanlı tutar, her mesajda yalnızca ilgili olanları hatırlar. Şifre/kart gibi bilgileri kaydetmez. Ayarlar → Hafıza'dan sabitle/sil.
 - **Kendiliğinden Haber Verme:** Takvim yaklaşınca, önemli mail gelince, pil azalınca, disk dolunca sorulmadan söyler; sessiz saatlere uyar.
 - **Kendi Tarayıcısı:** *"Bana uygun fiyatlı bir kulaklık bul ve aç"* — görünmez tarayıcısıyla arar, sayfaları okur, bağlantılara tıklar, en iyisini senin ekranında açar.
@@ -52,7 +52,7 @@ Mira PowerShell çalıştırabilen, dosya yazabilen, mail gönderebilen ve telef
 Mira bazı özellikler için başka şirketlerin servislerini kullanır. Bunlar Mira'nın elinde değildir; değişebilir, sınırlanabilir ya da kapanabilir:
 - **Türkçe ses (`edge-tts`):** Microsoft Edge'in sesli okuma servisini kullanan, Microsoft'un **resmi olarak sunmadığı** ücretsiz bir yöntemdir. Bir gün çalışmayı bırakabilir. O durumda Ayarlar'dan Gemini sesleri, ElevenLabs (`ELEVENLABS_API_KEY`) ya da kendi ses sunucun (`LOCAL_TTS_URL`) seçilebilir.
 - **Web araması (`ddgs`):** DuckDuckGo sonuçlarını resmi bir API olmadan okur. Çok sık aramada geçici olarak sınırlanabilir.
-- **Yapay zekâ sağlayıcıları:** Ücretsiz katmanların (NVIDIA, Gemini, Groq) günlük ya da dakikalık sınırları vardır. Biri dolunca Mira sıradaki sağlayıcıya geçer, bu yüzden birden fazla anahtar girmek iyi olur.
+- **Yapay zekâ sağlayıcıları:** Ücretsiz katmanların (Gemini, Groq) günlük ya da dakikalık sınırları vardır. Biri dolunca Mira sıradaki sağlayıcıya geçer, bu yüzden birden fazla anahtar girmek iyi olur.
 - **Google (Gmail, Takvim, Drive...):** Herkes kendi Google Cloud projesini ve OAuth istemcisini açar (`GOOGLE_CLIENT_ID`). Proje "Testing" durumundayken kendi hesabını *test kullanıcısı* olarak eklemen gerekir ve Google bu durumda bağlantıyı **7 günde bir** yeniden istemeye başlar. Giriş ekranında "Google bu uygulamayı doğrulamadı" uyarısı görmen normaldir: uygulama senin kendi projendir.
 - **Spotify:** Kendi Spotify geliştirici uygulamanı açarsın (`SPOTIFY_CLIENT_ID`). Geliştirme modundaki uygulamada kendi hesabını kullanıcı olarak eklemen gerekebilir.
 - Hangi servise hangi verinin gittiği: **[GIZLILIK.md](GIZLILIK.md)**.
@@ -65,7 +65,7 @@ Mira bazı özellikler için başka şirketlerin servislerini kullanır. Bunlar 
 2. **`Kur.bat`'a çift tıkla.** Kurulum şunları kendisi yapar:
    - Eksikse **Python 3.12**, **Node.js LTS** (ve gerekirse Git) programlarını `winget` ile kurar,
    - `.venv` sanal ortamını ve paketleri (`requirements.txt`, test edilmiş sürümler `constraints.txt`) kurar, web arayüzünü derler (`npm ci` + `npm run build`),
-   - **Kolay kurulum sihirbazını** açar. Terminalde adım adım yapay zekâ anahtarı (Gemini, NVIDIA, Claude, OpenAI, Ollama…), ses, şehir, Google, Spotify, telefon bağlantısı, yedek ve açılışta başlatmayı sorar. Anahtar girilince hemen dener ve çalışıp çalışmadığını söyler. **Her adım Enter ile atlanabilir**; atladıklarını sonra web arayüzünün Ayarlar bölümünden ya da **`Ayarla.bat`** ile yaparsın,
+   - **Kolay kurulum sihirbazını** açar. Terminalde adım adım yapay zekâ anahtarı (Gemini önerilir; internetsiz Ollama, Claude, OpenAI…), ses, şehir, Google, Spotify, telefon bağlantısı, yedek ve açılışta başlatmayı sorar. Anahtar girilince hemen dener ve çalışıp çalışmadığını söyler. **Her adım Enter ile atlanabilir**; atladıklarını sonra web arayüzünün Ayarlar bölümünden ya da **`Ayarla.bat`** ile yaparsın,
    - Masaüstüne **Mira** kısayolu koyar,
    - Mira'yı başlatır; tarayıcı `http://127.0.0.1:8765` adresinde **Mira HUD**'u açar.
 3. Sonradan güncellemek için `Kur.bat`'ı tekrar çalıştırman yeter (`git pull` + paketler + derleme). Başlatmadan kurmak için: `Kur.bat -NoStart`.

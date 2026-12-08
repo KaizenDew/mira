@@ -390,7 +390,7 @@ def create_app(settings: Settings | None = None, brain_override: MiraBrain | Non
 
     async def tool_watch_start(args: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         if not hasattr(brain, "candidates") or not brain.candidates("vision"):
-            return {"ok": False, "error": "Ekranı görebilen bir yapay zekâ ayarlı değil (Gemini, Claude, OpenAI ya da NVIDIA görsel model)."}
+            return {"ok": False, "error": "Ekranı görebilen bir yapay zekâ ayarlı değil (Gemini, Claude, OpenAI ya da görebilen yerel bir model)."}
         if ctx.get("from_phone") and ctx.get("on_phone"):
             return {"ok": False, "error": "Ekran izleme bilgisayarın ekranı içindir; telefondan istenince 'bilgisayarda' demelisin."}
         return await coach.start(str(args.get("goal", "")), int(args.get("minutes") or 20))

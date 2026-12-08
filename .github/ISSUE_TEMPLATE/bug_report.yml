@@ -38,7 +38,7 @@ body:
     id: provider
     attributes:
       label: Yapay zekâ sağlayıcısı ve modeli / AI provider and model
-      placeholder: NVIDIA nemotron-3-ultra, Claude, Ollama ...
+      placeholder: Gemini 3.5 Flash, Ollama qwen3:8b, Claude ...
   - type: input
     id: versions
     attributes:

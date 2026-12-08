@@ -4,6 +4,7 @@ Kullanıcının fark edeceği değişiklikler burada. Ayrıntı için `git log`.
 *Notable user-facing changes. From 0.9.0-beta on, the PC, web and Android apps share one version number. Older entries are grouped by date, with the old Android app version in brackets.*
 
 ## Yayınlanmadı / Unreleased
+- Yeni kurulumlarda önerilen yapay zekâ ücretsiz Gemini anahtarı ya da internetsiz yerel model (Ollama): kurulum sihirbazı, `.env.example`, ilk açılış bandı ve Ayarlar'daki sıra bunlarla başlar. Ana sağlayıcı seçilmemişse Gemini kullanılır. Diğer sağlayıcılar aynen duruyor.
 - API anahtarları, erişim anahtarı, tünel jetonu ve Google/Spotify jetonları artık diskte Windows'un kullanıcı şifrelemesiyle (DPAPI) saklanıyor; eski düz `.env` ilk açılışta kendiliğinden şifrelenir (`MIRA_ENCRYPT_SECRETS=0` ile kapanır). Hafıza veritabanı hâlâ şifresiz.
 - Seçtiğin yapay zekâ modeli yavaşsa (son cevaplarda ilk kelime 15 sn'den geç geliyorsa) ya da sık sık başarısız oluyorsa arayüz bunu söyler; ayarlı başka bir model belirgin şekilde hızlıysa onu önerir. Bant bir gün için kapatılabilir.
 - Mira'nın yeni sürümü çıkınca arayüzde ve Ayarlar'ın altında küçük bir not çıkar (GitHub'a 12 saatte bir yalnızca sürüm numarası sorulur; `MIRA_UPDATE_CHECK=0` ile kapanır). Güncellemek için `Kur.bat`'ı yeniden çalıştırman yeter.

@@ -728,7 +728,7 @@ class MiraBrain:
     ) -> str:
         images = images or []
         if not self.has_model():
-            msg = "Yapay zekâ anahtarı girilmemiş. Ayarlar > Yapay zekâ bölümünden Claude, OpenAI, Gemini, NVIDIA ya da başka bir sağlayıcının anahtarını gir."
+            msg = "Yapay zekâ anahtarı girilmemiş. Ayarlar > Yapay zekâ bölümünden ücretsiz bir Gemini anahtarı gir ya da internetsiz çalışan yerel bir model (Ollama) seç."
             await on_event({"type": "error", "message": msg})
             return ""
 

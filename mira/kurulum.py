@@ -219,8 +219,8 @@ def header(index: int, total: int, title: str) -> None:
 
 # Kurulumda sunulan sağlayıcılar: en kolaydan başlayarak. Kimlikler mira.providers ile aynı.
 AI_CHOICES = [
-    ("1", "gemini", "Google Gemini", "ücretsiz katman, Türkçesi iyi, doğal ses de açar"),
-    ("2", "nvidia", "NVIDIA NIM", "ücretsiz"),
+    ("1", "gemini", "Google Gemini", "önerilen: ücretsiz katman, Türkçesi iyi, doğal ses de açar"),
+    ("2", "ollama", "Ollama", "internetsiz, bu bilgisayarda yerel model (güçlü ekran kartı ister)"),
     ("3", "anthropic", "Anthropic Claude", "ücretli, en dikkatli cevaplar"),
     ("4", "openai", "OpenAI (ChatGPT)", "ücretli"),
     ("5", "groq", "Groq", "ücretsiz katman, çok hızlı"),
@@ -228,7 +228,7 @@ AI_CHOICES = [
     ("7", "deepseek", "DeepSeek", "ucuz"),
     ("8", "mistral", "Mistral AI", ""),
     ("9", "xai", "xAI Grok", ""),
-    ("o", "ollama", "Ollama", "internetsiz, bu bilgisayarda (güçlü ekran kartı ister)"),
+    ("n", "nvidia", "NVIDIA NIM", ""),
 ]
 
 

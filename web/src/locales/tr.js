@@ -31,7 +31,7 @@ export default {
   "top.settings": "Ayarlar",
   "app.conversation": "Sohbet",
   "banner.noKeyTitle": "Önce bir yapay zekâ anahtarı gir.",
-  "banner.noKeyBody": "Claude, OpenAI, Gemini, NVIDIA ya da başka bir sağlayıcı olur; yeniden başlatman gerekmez.",
+  "banner.noKeyBody": "En kolayı ücretsiz bir Gemini anahtarı; internetsiz çalışsın istersen Ollama ile yerel bir model. Claude, OpenAI ve diğerleri de olur; yeniden başlatman gerekmez.",
   "banner.addKey": "Anahtar ekle",
   "banner.aiFailedTitle": "Yapay zekâ denemesi başarısız.",
   "banner.openSettings": "Ayarlara git",
@@ -362,8 +362,7 @@ export default {
   "notice.checkOff": "Güncelleme denetimi kapalı (MIRA_UPDATE_CHECK=0).",
   "notice.upToDate": "Yeni sürüm görünmüyor.",
   // Sağlayıcı adları
-  "provider.nvidia": "NVIDIA NIM (ücretsiz)",
-  "provider.groq": "Groq (çok hızlı)",
+    "provider.groq": "Groq (çok hızlı)",
   "provider.openrouter": "OpenRouter (yüzlerce model)",
   "provider.ollama": "Ollama (bu bilgisayarda, internetsiz)",
   "provider.custom": "Özel (OpenAI uyumlu adres)",

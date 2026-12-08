@@ -30,7 +30,7 @@ export default {
   "top.settings": "Settings",
   "app.conversation": "Conversation",
   "banner.noKeyTitle": "Add an AI key first.",
-  "banner.noKeyBody": "Claude, OpenAI, Gemini, NVIDIA or any other provider works, and you won't need to restart.",
+  "banner.noKeyBody": "The easiest is a free Gemini key; to run offline, a local model with Ollama. Claude, OpenAI and others work too, and you won't need to restart.",
   "banner.addKey": "Add key",
   "banner.aiFailedTitle": "The AI test failed.",
   "banner.openSettings": "Open settings",
@@ -361,8 +361,7 @@ export default {
   "notice.checkOff": "Update check is off (MIRA_UPDATE_CHECK=0).",
   "notice.upToDate": "You're on the latest version.",
   // Sağlayıcı adları
-  "provider.nvidia": "NVIDIA NIM (free)",
-  "provider.groq": "Groq (very fast)",
+    "provider.groq": "Groq (very fast)",
   "provider.openrouter": "OpenRouter (hundreds of models)",
   "provider.ollama": "Ollama (on this PC, offline)",
   "provider.custom": "Custom (OpenAI-compatible URL)",

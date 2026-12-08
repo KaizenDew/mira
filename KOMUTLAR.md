@@ -110,7 +110,7 @@ Aynı sözü yeniden öğretirsen güncellenir. Beceriler sol paneldeki **Beceri
 
 **Kendiliğinden haber verme:** takvimde etkinlik yaklaşınca, önemli mail gelince, pil azalınca ya da disk dolunca sorulmadan söyler; sabah ilk açılışta selam verir. Ayarlar → Kendiliğinden haber ver (sessiz saatler varsayılan 23-08).
 
-**Yapay zekâ sağlayıcıları:** Ayarlar → Yapay zekâ bölümünden Claude, OpenAI, Gemini, NVIDIA, Groq, OpenRouter, DeepSeek, Mistral, xAI, Ollama (internetsiz) ya da OpenAI uyumlu herhangi bir adres eklenebilir. Biri hata verirse sıradakine geçilir; kod ve ekranı görme işleri ayrı sağlayıcıya yönlendirilebilir.
+**Yapay zekâ sağlayıcıları:** Ayarlar → Yapay zekâ bölümünden Gemini, Ollama (internetsiz), Claude, OpenAI, Groq, OpenRouter, DeepSeek, Mistral, xAI ya da OpenAI uyumlu herhangi bir adres eklenebilir. Biri hata verirse sıradakine geçilir; kod ve ekranı görme işleri ayrı sağlayıcıya yönlendirilebilir.
 
 **Yedek:** kurulumda ya da Ayarlar → Yedek'ten *bu bilgisayar*, *bulut* (OneDrive / Google Drive / Dropbox klasörü ya da doğrudan Google Drive) veya *ikisi birden*.
 

@@ -51,16 +51,17 @@ class Provider:
         return self.id.upper()
 
 
+# Sıra arayüzdeki ve yedek denemedeki sıradır: önce önerilenler (Gemini, bu bilgisayarda Ollama)
 PROVIDERS: dict[str, Provider] = {
     p.id: p
     for p in (
         Provider(
-            "nvidia", "NVIDIA NIM (ücretsiz)", "https://integrate.api.nvidia.com/v1",
-            "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "https://build.nvidia.com", style="nvidia",
-            # Kimi K3.1 Pro: Türkçe ve araç çağırma çalışıyor; düşünme Mira'nın gönderdiği
-            # chat_template_kwargs.enable_thinking ile kapanıyor (açıkken cevap çok gecikiyor)
-            suggested_models=("nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3.1-pro"),
+            "gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/",
+            "gemini-3.5-flash", "gemini-3.5-flash", "https://aistudio.google.com/apikey", style="plain",
+        ),
+        Provider(
+            "ollama", "Ollama (bu bilgisayarda, internetsiz)", "http://127.0.0.1:11434/v1",
+            "qwen3:8b", "qwen2.5vl:7b", "https://ollama.com/download", needs_key=False, style="plain",
         ),
         Provider(
             "anthropic", "Anthropic Claude", "https://api.anthropic.com/v1/",
@@ -69,10 +70,6 @@ PROVIDERS: dict[str, Provider] = {
         Provider(
             "openai", "OpenAI (ChatGPT)", "https://api.openai.com/v1",
             "gpt-5-mini", "gpt-5-mini", "https://platform.openai.com/api-keys", style="openai",
-        ),
-        Provider(
-            "gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/",
-            "gemini-3.5-flash", "gemini-3.5-flash", "https://aistudio.google.com/apikey", style="plain",
         ),
         Provider(
             "groq", "Groq (çok hızlı)", "https://api.groq.com/openai/v1",
@@ -95,8 +92,12 @@ PROVIDERS: dict[str, Provider] = {
             "grok-4", "grok-4", "https://console.x.ai", style="plain",
         ),
         Provider(
-            "ollama", "Ollama (bu bilgisayarda, internetsiz)", "http://127.0.0.1:11434/v1",
-            "qwen3:8b", "qwen2.5vl:7b", "https://ollama.com/download", needs_key=False, style="plain",
+            "nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1",
+            "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "https://build.nvidia.com", style="nvidia",
+            # Kimi K3.1 Pro: Türkçe ve araç çağırma çalışıyor; düşünme Mira'nın gönderdiği
+            # chat_template_kwargs.enable_thinking ile kapanıyor (açıkken cevap çok gecikiyor)
+            suggested_models=("nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3.1-pro"),
         ),
         Provider(
             "custom", "Özel (OpenAI uyumlu adres)", "", "", "", needs_key=False, style="plain",
@@ -168,7 +169,7 @@ def is_configured(pid: str) -> bool:
 
 def primary() -> str:
     pid = _env("AI_PROVIDER").lower()
-    return pid if pid in PROVIDERS else "nvidia"
+    return pid if pid in PROVIDERS else "gemini"
 
 
 def fallbacks() -> list[str]:

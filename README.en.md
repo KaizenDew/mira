@@ -2,7 +2,7 @@
 
 *[Türkçe](README.md)*
 
-Mira is a personal desktop assistant that listens to you, speaks Turkish, controls your Windows PC and your Android phone, and can see your screen. By default it runs on the free **NVIDIA Nemotron 3 Ultra** model; Claude, OpenAI, Gemini, Groq, OpenRouter, DeepSeek, Mistral, xAI, Ollama (offline) and any OpenAI-compatible endpoint also work.
+Mira is a personal desktop assistant that listens to you, speaks Turkish, controls your Windows PC and your Android phone, and can see your screen. The easiest start is a free **Google Gemini** key ([aistudio.google.com](https://aistudio.google.com/apikey)); to run offline, use a **local model** on your PC with Ollama. Claude, OpenAI, Groq, OpenRouter, DeepSeek, Mistral, xAI and any OpenAI-compatible endpoint also work.
 
 > **Language note:** Mira's interface, voice commands and most documentation are in Turkish. The code and its comments are mostly Turkish too. Contributions that add other languages are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -24,7 +24,7 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 ## Requirements
 - **Windows 10 or 11.** PC control (audio, windows, Spotify app, clipboard) relies on Windows APIs, so Mira currently runs only on Windows.
 - Python 3.12 and Node.js LTS (the installer sets them up with `winget`).
-- An API key for at least one AI provider, e.g. a free `NVIDIA_API_KEY` from [build.nvidia.com](https://build.nvidia.com).
+- An AI model: a free Gemini key from [aistudio.google.com](https://aistudio.google.com/apikey), or a local model with [Ollama](https://ollama.com/download).
 - Optional: Android 10+ phone for the phone app.
 
 ## Quick install
@@ -50,7 +50,7 @@ Mira can run PowerShell, write files, send mail and control your phone, so treat
 Some features rely on other companies' services, which Mira does not control and which may change, be rate limited or shut down:
 - **Turkish voice (`edge-tts`)** uses Microsoft Edge's read-aloud service through an **unofficial** method. If it stops working, switch to Gemini voices, ElevenLabs (`ELEVENLABS_API_KEY`) or your own TTS server (`LOCAL_TTS_URL`) in Settings.
 - **Web search (`ddgs`)** reads DuckDuckGo results without an official API and may be throttled under heavy use.
-- **AI providers' free tiers** (NVIDIA, Gemini, Groq) have daily or per-minute limits. Mira falls back to the next provider, so adding more than one key helps.
+- **AI providers' free tiers** (Gemini, Groq) have daily or per-minute limits. Mira falls back to the next provider, so adding more than one key helps.
 - **Google** (Gmail, Calendar, Drive...): you create your own Google Cloud project and OAuth client (`GOOGLE_CLIENT_ID`). While the project is in "Testing", add your account as a *test user*. Google then asks you to reconnect **every 7 days**. The "Google hasn't verified this app" screen is expected: the app is your own project.
 - **Spotify**: you create your own Spotify developer app (`SPOTIFY_CLIENT_ID`). In development mode you may need to add your account as a user.
 

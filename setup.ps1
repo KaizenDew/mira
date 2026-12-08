@@ -86,5 +86,5 @@ if (-not (Test-Path ".env")) {
 }
 
 Write-Host "`n[+] Kurulum tamamlandı! Başlatmak için: .\start.ps1" -ForegroundColor Green
-Write-Host "    İlk açılışta Ayarlar > Yapay zekâ bölümünden bir anahtar gir (Claude, OpenAI, Gemini, NVIDIA..." -ForegroundColor White
+Write-Host "    İlk açılışta Ayarlar > Yapay zekâ bölümünden bir anahtar gir (en kolayı ücretsiz Gemini anahtarı" -ForegroundColor White
 Write-Host "    ya da internetsiz Ollama). Yeniden başlatmak gerekmez.`n" -ForegroundColor White
