@@ -4,6 +4,8 @@
 
 Seni duyabilen, Türkçe konuşabilen, bilgisayarını ve Android telefonunu kontrol eden ve ekranını görebilen kişisel masaüstü asistanı. En kolayı ücretsiz bir **Google Gemini** anahtarıyla kullanmak ([aistudio.google.com](https://aistudio.google.com/apikey)); internetsiz çalışsın istersen bilgisayarında **yerel bir model** (Ollama) da kullanabilirsin. Claude, OpenAI ve diğer sağlayıcılar da desteklenir.
 
+> **Şu anki sürüm: 0.9.1-beta (açık beta).** İndirme, Android APK'sı ve sürüm notları: **[Releases](https://github.com/KaizenDew/mira/releases)**. Bu sürümde yeni: İngilizce arayüz ve cevaplar, anahtarların ve hafızanın diskte şifrelenmesi, yavaş model uyarısı ve güncelleme notu ([tüm değişiklikler](CHANGELOG.md)). Hata görürsen *issue* aç ve `data/logs/mira.log`'u ekle (anahtar içermez).
+
 ## Özellikler
 - **Sesli & Yazılı Etkileşim:** Tarayıcı mikrofonuyla konuş (istersen *"Hey Mira"* sürekli dinleme moduyla), Mira **cümle cümle canlı Türkçe sesle** (`edge-tts`, Emel/Ahmet seçilebilir) cevap versin. `Esc` veya **Sustur** butonuyla anında susturabilirsin.
 - **Canlı Sohbet:** Bir kez *"Hey Mira"* de, sonra her seferinde adını söylemeden konuş; Mira konuşurken araya girersen susar. *"Görüşürüz"* deyince ya da sessiz kalınca biter. Gemini anahtarı varsa sohbet **Gemini Live** ile çok daha hızlı ve doğal olur (ücretsiz kota); kota bitince ücretsiz sese kendiliğinden döner. Bilgisayarda ve Android uygulamasında (1.5+) çalışır; telefonda ses bilgisayar üzerinden gider, Gemini anahtarı bilgisayarda kalır.

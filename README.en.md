@@ -6,6 +6,8 @@ Mira is a personal desktop assistant that listens to you, speaks Turkish, contro
 
 > **Language note:** Mira starts in Turkish. Switch the web UI to English in **Settings → Dil / Language**, and Mira then replies, listens and speaks in English too. The setup wizard, the Android app, Gemini Live voice chat and most documentation are still in Turkish, and so are most code comments. Contributions that add other languages are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+> **Current version: 0.9.1-beta (public beta).** Downloads, the Android APK and release notes: **[Releases](https://github.com/KaizenDew/mira/releases)**. New in this version: English UI and replies, keys and memory encrypted on disk, slow-model hint and update notice ([full changelog](CHANGELOG.md)). If something breaks, open an issue and attach `data/logs/mira.log` (it contains no keys).
+
 ## Features
 - **Voice and text:** say *"Hey Mira"* (offline wake word on PC and phone) and get spoken answers sentence by sentence. Live conversation mode lets you keep talking without repeating the wake word; with a Gemini key it uses Gemini Live.
 - **PC control:** open apps, volume and per-app volume, brightness, windows, media keys, clipboard, files and PDFs, system status.
