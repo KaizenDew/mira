@@ -83,6 +83,7 @@ Mira'nın Türkçe cevapları `edge-tts` ile sese çevrilir. Bunun için **Mira'
 - **Hava durumu:** Şehir adı `wttr.in` servisine gider.
 - **Müzik arama:** Şarkı adı Apple'ın iTunes arama servisine ve YouTube'a gidebilir.
 - **Ses modelleri:** İlk kullanımda Vosk modelleri `alphacephei.com`'dan bir kez indirilir.
+- **Güncelleme denetimi:** En çok 12 saatte bir GitHub'a (`api.github.com`) Mira'nın son sürüm numarası sorulur. Yalnızca herkese açık sürüm listesi istenir, kişisel hiçbir bilgi gitmez. `MIRA_UPDATE_CHECK=0` ile kapanır.
 
 ### Telefon ve uzaktan erişim
 

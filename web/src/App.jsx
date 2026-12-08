@@ -8,6 +8,7 @@ import StatusPanel from "./components/StatusPanel.jsx";
 import CommandPalette from "./components/CommandPalette.jsx";
 import SettingsDrawer from "./components/SettingsDrawer.jsx";
 import StatsDrawer from "./components/StatsDrawer.jsx";
+import Notices from "./components/Notices.jsx";
 
 function initialTheme() {
   try {
@@ -95,6 +96,7 @@ export default function App() {
               <button type="button" className="btn btn-accent" onClick={openSettings}>Ayarlara git</button>
             </div>
           )}
+          {config.has_api_key && <Notices busy={mira.busy} onOpenSettings={openSettings} />}
           <Transcript
             messages={mira.messages}
             name={config.assistant_name}

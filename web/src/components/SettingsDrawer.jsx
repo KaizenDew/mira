@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Loader2, Play, X } from "lucide-react";
 import { BackupSection, McpSection, PluginsSection, MemoriesSection, ProactiveSection, ProvidersSection } from "./SmartSettings.jsx";
+import { UpdateNote } from "./Notices.jsx";
 
 function Toggle({ checked, onChange, label, hint }) {
   return (
@@ -247,6 +248,7 @@ export default function SettingsDrawer({ open, onClose, mira }) {
             <dt>Veri klasörü</dt><dd>{config.data_dir || "—"}</dd>
           </dl>
         </section>
+        <UpdateNote />
       </aside>
     </div>
   );
